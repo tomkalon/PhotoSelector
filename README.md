@@ -32,7 +32,7 @@ Okno otwiera się zmaksymalizowane. Przycisk obok ustawień lub **F11** włącza
 |---|---|
 | Ostrość | Ilość drobnych detali w kontrastowych fragmentach. Silnik porównuje trzy skale i szacuje wpływ ziarna. Ostre tło może podnieść wynik nawet przy nieostrym głównym obiekcie. |
 | Twarze | Średnia ostrość głównych osób, najwyżej dwunastu. Pojawia się, gdy program znajdzie dość duże twarze. |
-| Ekspozycja | Punkty za jasność kadru z uwzględnieniem skrajnych świateł i cieni. Panel pokazuje też, jaki procent obrazu stanowią te obszary. |
+| Ekspozycja | 100 punktów, gdy korekta światła nie zmieniłaby ekspozycji. Każdy brakujący albo nadmiarowy 1 EV to 20 punktów mniej, a przepalenia i czernie odejmują dalsze. Gdy są twarze, liczy się głównie ich jasność. Panel pokazuje też, jaki procent obrazu stanowią te obszary. |
 | Szum σ | Szacunkowe wahania jasności na gładkich powierzchniach w skali 0–255. Mniejsza wartość oznacza mniej widocznego szumu. |
 | Kadr | Zaczyna od 100 punktów i odejmuje je za przechył (5 za stopień, najwyżej 25) oraz za twarze ucięte, zbyt blisko brzegu lub przy samym dole. Przechył da się zmierzyć tylko wtedy, gdy w kadrze są wyraźne piony lub horyzont. |
 | Kompozycja | Jak blisko linii wybranego wzorca leży główny temat: trójpodział, złoty podział, centralna albo automatycznie lepsza z dwóch: trójpodziału i centralnej. Temat to twarze, a bez nich najbardziej wyrazisty fragment. |
@@ -95,6 +95,27 @@ odrzuci oryginału z RAW-em. Czerwony przycisk odrzuca całą serię razem z kad
 
 Prostowanie działa ostrożnie: bez wyraźnych pionów lub horyzontu program zostawia zdjęcie bez obrotu.
 Zdjęć mających tylko RAW nie da się tu kadrować.
+
+## Światło JPG
+
+Przycisk ze słońcem na dużym zdjęciu (**L**) otwiera prostą korektę. Program od razu proponuje ekspozycję,
+patrząc przede wszystkim na jasność twarzy, a dobrze naświetlone zdjęcie zostawia w spokoju.
+
+- **Ekspozycja** zmienia ciemne i średnie tony, a im bliżej bieli, tym słabiej, żeby nie powstawały nowe przepalenia.
+- **Światła** i **Cienie** mają po cztery warianty, a program pamięta wybór:
+  - **Zwykłe**: zmieniają się razem z ekspozycją.
+  - **Zostaw**: jasne albo ciemne miejsca zostają takie, jak były, a zmienia się reszta zdjęcia.
+  - **Auto**: program chroni światła przed przepaleniem, a z cieni wydobywa szczegóły.
+  - **Ręcznie**: pokazuje suwak.
+- **Nasycenie** słabiej zmienia kolory, które już są mocne.
+- **A** dobiera ekspozycję od nowa, a przytrzymana **spacja** pokazuje oryginał.
+
+**Zapisz kopię** (Enter) tworzy obok plik z dopiskiem `_korekta`, traktowany tak samo jak zapisany kadr.
+**Nadpisz JPG** zastępuje zdjęcie, a poprzednia wersja trafia do Kosza Windows. Oznaczenie i para z RAW-em zostają.
+Na dyskach bez Kosza działa tylko zapis kopii.
+
+Kopie i kadry są zapisywane w najwyższej jakości JPG, więc bywają około dwa razy większe od oryginału. Bieli bez
+szczegółów nie da się odzyskać z JPG. Do dużych zmian lepszy jest RAW.
 
 ## Najpierw JPG, później RAW
 

@@ -3,7 +3,7 @@
 mod log;
 mod shell;
 mod update;
-use photoselector_core::{analyze::{self, Analysis}, crop::{self, Crop}, lock, scan::{self, FileRef, Shot}, series, store::{Fate, Mark, Marks, SavedMark, Store}, trashing::{self, Report}};
+use photoselector_core::{analyze::{self, Analysis}, crop::{self, Crop}, light::{self, Light, Tones, Scene}, lock, scan::{self, FileRef, Shot}, series, store::{Fate, Mark, Marks, SavedMark, Store}, trashing::{self, Report}};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -34,11 +34,21 @@ struct App {
     view_pool: rayon::ThreadPool,
     /// Poprzednie uruchomienie skończyło się awarią. Pokazujemy to raz.
     crashed: AtomicBool,
+    /// Zdjęcie otwarte w poprawianiu światła, już zdekodowane.
+    lit: Mutex<Option<Arc<Lit>>>,
     /// Nowsza wersja znaleziona przy starcie.
     release: Mutex<Option<update::Release>>,
 }
 
 type Job = Box<dyn FnOnce() + Send>;
+
+struct Lit {
+    file: FileRef,
+    root: PathBuf,
+    img: photoselector_core::RgbImage,
+    icc: Option<Vec<u8>>,
+    scene: Scene,
+}
 
 struct Moved {
     root: PathBuf,
@@ -70,6 +80,7 @@ struct Opened {
 struct Score {
     sharp: f32,
     expo: f32,
+    ev: f32,
     total: f32,
     noise: Option<f32>,
     clarity: Option<f32>,
@@ -226,7 +237,7 @@ fn snapshot(level: u8, app: Shared) -> Option<Snapshot> {
         turn: app.turn.load(Ordering::SeqCst),
         series: series::group(&p.shots, &p.info, series::level(level)),
         info: p.info.iter().map(|a| a.as_ref().map(|a| Score {
-            sharp: a.sharp, expo: a.expo, total: a.total, blown: a.blown, crushed: a.crushed, faces: a.faces, face: a.face, closed: a.closed,
+            sharp: a.sharp, expo: a.expo, ev: a.ev, total: a.total, blown: a.blown, crushed: a.crushed, faces: a.faces, face: a.face, closed: a.closed,
             frame: a.frame, tilt: a.tilt, cut: a.cut, spot: a.spot,
             noise: a.noise, clarity: a.clarity(), width: a.width, height: a.height,
         })).collect(),
@@ -391,9 +402,14 @@ fn save_crop(turn: u64, id: usize, crop: Crop, app: Shared) -> Result<Saved, Str
     let (root, file) = jpg(&app, turn, id)?;
     let _task = log::task(format!("zapis kadru {}", root.join(&file.rel).display()));
     let path = crop::save(&root.join(&file.rel), &crop)?;
+    append(&app, root, path)
+}
+
+/// Dopisuje zapisaną kopię do otwartego katalogu razem z oceną. Wołający trzyma blokadę `operation`.
+fn append(app: &App, root: PathBuf, path: PathBuf) -> Result<Saved, String> {
     let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().into_owned();
-    log::write("KADR", &format!("zapisano {}", path.display()));
-    let mut shot = scan::one(&root, &path).map_err(|e| format!("Kadr jest zapisany jako {rel}, ale nie udało się go wczytać: {e}"))?;
+    log::write("KOPIA", &format!("zapisano {}", path.display()));
+    let mut shot = scan::one(&root, &path).map_err(|e| format!("Kopia jest zapisana jako {rel}, ale nie udało się go wczytać: {e}"))?;
     let rated = app.store.analysis(&root, shot.source());
     // blokada `operation` pilnuje, że katalogu nie wczytano w tym czasie od nowa
     let mut p = lock(&app.project);
@@ -406,6 +422,88 @@ fn save_crop(turn: u64, id: usize, crop: Crop, app: Shared) -> Result<Saved, Str
     }
     p.info.push(rated.ok());
     Ok(Saved { rel, shot })
+}
+
+/// Podgląd i pomiar światła, liczone raz na zdjęcie.
+fn lit(app: &App, turn: u64, id: usize) -> Result<Arc<Lit>, String> {
+    let (root, file) = jpg(app, turn, id)?;
+    let mut last = lock(&app.lit);
+    if let Some(l) = last.as_ref().filter(|l| l.root == root && l.file == file) {
+        return Ok(l.clone());
+    }
+    let noise = lock(&app.project).as_ref().and_then(|p| p.info.get(id)?.as_ref()?.noise);
+    let (img, icc) = analyze::upright(&app.store.view(&root, &file)?.0)?;
+    let img = analyze::screen(&img)?.unwrap_or(img);
+    let l = Arc::new(Lit { scene: Scene::new(&img, noise), file, root, img, icc });
+    *last = Some(l.clone());
+    Ok(l)
+}
+
+#[derive(Serialize)]
+struct Plan {
+    exposure: f32,
+    light: Light,
+    faces: usize,
+}
+
+/// Ustawienia dla podanej ekspozycji. Bez niej program sam ocenia, ile potrzeba.
+#[tauri::command(async)]
+fn light_plan(turn: u64, id: usize, exposure: Option<f32>, tones: Tones, app: Shared) -> Result<Plan, String> {
+    let l = lit(&app, turn, id)?;
+    let exposure = exposure.unwrap_or_else(|| (l.scene.wanted() * 20.0).round() / 20.0);
+    let light = l.scene.link(exposure, tones);
+    if light.valid() { Ok(Plan { exposure, light, faces: l.scene.faces }) } else { Err("Nieprawidłowe ustawienia światła".into()) }
+}
+
+#[tauri::command(async)]
+fn light_view(turn: u64, id: usize, light: Light, app: Shared) -> Result<tauri::ipc::Response, String> {
+    if !light.valid() {
+        return Err("Nieprawidłowe ustawienia światła".into());
+    }
+    let l = lit(&app, turn, id)?;
+    let mut img = l.img.clone();
+    light::apply(&mut img, &light);
+    Ok(tauri::ipc::Response::new(analyze::encode_view(img, l.icc.as_deref(), 1)?))
+}
+
+/// Zapisuje poprawione zdjęcie jako kopię albo w miejscu starego, które trafia do Kosza.
+#[tauri::command(async)]
+fn save_light(turn: u64, id: usize, light: Light, over: bool, app: Shared) -> Result<Saved, String> {
+    let _operation = lock(&app.operation);
+    let (root, file) = jpg(&app, turn, id)?;
+    let path = root.join(&file.rel);
+    let _task = log::task(format!("zapis korekty {}", path.display()));
+    if !over {
+        return append(&app, root, light::save(&path, &light)?);
+    }
+    // ocena w tle nie może później wpisać wyniku starego pliku
+    let sig = lock(&app.project).as_ref().and_then(|p| p.info.get(id)?.as_ref().map(|a| a.sig.clone())).ok_or("To zdjęcie nie ma jeszcze oceny. Spróbuj za chwilę.")?;
+    light::overwrite(&root, &file, &light).inspect_err(|e| log::write("BŁĄD", &format!("nadpisanie {}: {e}", path.display())))?;
+    log::write("KOREKTA", &format!("nadpisano {}, poprzednia wersja jest w Koszu", path.display()));
+    let (size, mtime) = scan::stat(&path).map_err(|e| format!("Zdjęcie jest zapisane, ale nie udało się go wczytać: {e}"))?;
+    let new = FileRef { size, mtime, ..file };
+    let rated = app.store.corrected(&root, &new, sig);
+    let mut p = lock(&app.project);
+    let p = p.as_mut().ok_or("Nie otwarto katalogu")?;
+    let old = p.shots[id].clone();
+    let shot = Shot { jpg: Some(new.clone()), ..old.clone() };
+    Arc::make_mut(&mut p.shots)[id] = shot.clone();
+    match rated {
+        Ok(a) => p.info[id] = Some(a),
+        Err(e) => {
+            log::write("BŁĄD", &format!("ocena {}: {e}", path.display()));
+            p.info[id] = None;
+            p.failed.insert(id, e);
+        }
+    }
+    // oznaczenie dotyczyło starego pliku, a zdjęcie jest to samo
+    if let Some(mark) = p.marks.get(&new.rel).and_then(|m| m.for_shot(&old)) {
+        p.marks.insert(new.rel.clone(), SavedMark::new(&shot, mark));
+        if let Err(e) = app.store.save_marks(&root, &p.marks) {
+            log::write("BŁĄD", &format!("oznaczenie po nadpisaniu: {e}"));
+        }
+    }
+    Ok(Saved { rel: new.rel, shot })
 }
 
 #[tauri::command(async)]
@@ -520,7 +618,7 @@ fn main() {
             let crashed = log::start(dir.join("logs"));
             let session = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
             let view_pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
-            let app = Arc::new(App { views: Mutex::default(), view_pool, store: Store::new(dir)?, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None) });
+            let app = Arc::new(App { views: Mutex::default(), view_pool, store: Store::new(dir)?, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None), lit: Mutex::new(None) });
             t.manage(app.clone());
             std::thread::spawn(move || {
                 let n = app.store.tidy();
@@ -568,7 +666,7 @@ fn main() {
                 });
             });
         })
-        .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, save_crop, fullscreen, version, check_update, install_update, release_page, report, show_log])
+        .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, save_crop, light_plan, light_view, save_light, fullscreen, version, check_update, install_update, release_page, report, show_log])
         .build(tauri::generate_context!());
     match window {
         Ok(w) => w.run(|_, e| {

@@ -319,6 +319,13 @@ async function extras(browser) {
       if (method === 'snapshot') return { turn: 1, info, failed: {}, series: args.level === 0 ? [[0], [1], [2]] : [window.grew ? [0, 3, 1, 2] : [0, 1, 2]] };
       if (method === 'charts') return { hist: [], map: [], cols: 0 };
       if (method === 'frame') return { crop: { angle: -2, x: 0, y: 0, w: .9, h: .9 }, faces: 3, kept: args.ratio === 1 ? 2 : 3 };
+      if (method === 'light_plan') { const e = args.exposure ?? .5, v = t => t.own ?? { plain: 0, keep: -.4, auto: .3 }[t]; return { exposure: e, faces: 2, light: { exposure: e, highlights: v(args.tones.highlights), shadows: v(args.tones.shadows), saturation: 0 } }; }
+      if (method === 'light_view') return new TextEncoder().encode('obraz').buffer;
+      if (method === 'save_light') {
+        if (window.fail) throw new Error('test zapisu światła');
+        if (args.over) { shots[args.id] = { ...shots[args.id], jpg: { ...shots[args.id].jpg, size: 7e6 } }; return { rel: shots[args.id].jpg.rel, shot: shots[args.id] }; }
+        throw new Error('kopię sprawdza kadrowanie');
+      }
       if (method === 'version') return window.ver ?? '0.1.0';
       if (method === 'check_update') return '0.2.0';
       if (method === 'install_update') throw new Error('test aktualizacji');
@@ -463,6 +470,60 @@ async function extras(browser) {
   assert.equal(await page.locator('[data-tool=crop]').count(), 0);
   await key('c');
   assert.ok(await page.locator('#crop').isHidden());
+  assert.equal(await page.locator('[data-tool=light]').count(), 0);
+
+  // światło: domyślnie sama ekspozycja, a światła i cienie zostają bez zmian po włączeniu
+  await page.evaluate(() => { S.cur = 0; render(); });
+  await key('l');
+  const v = () => page.evaluate(() => L.v), slide = (id, v) => page.locator('#' + id).evaluate((e, v) => { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }, v);
+  await page.waitForFunction(() => document.querySelector('#lightSaid').textContent.includes('Twarze będą jaśniejsze o 0,5 EV') && document.querySelector('#lightPhoto').src.startsWith('blob:'));
+  assert.deepEqual(await v(), { exposure: .5, highlights: 0, shadows: 0, saturation: 0 });
+  assert.ok(await page.locator('#light-shadows').isHidden());
+  await slide('light-exposure', .8); await slide('light-saturation', .15);
+  await page.waitForFunction(() => L.v.exposure === .8);
+  const mode = (k, m) => page.click(`[data-tone=${k}] [data-mode=${m}]`);
+  await mode('shadows', 'keep');
+  await page.waitForFunction(() => L.v.shadows === -.4);
+  await mode('shadows', 'auto');
+  await page.waitForFunction(() => L.v.shadows === .3);
+  assert.deepEqual(await v(), { exposure: .8, highlights: 0, shadows: .3, saturation: .15 });
+  assert.ok(await page.locator('#light-shadows').isHidden() && await page.locator('#light-highlights').isHidden());
+  // „Ręcznie” zaczyna od tego, co było, i dopiero suwak coś zmienia
+  await mode('shadows', 'own');
+  assert.ok(await page.locator('#light-shadows').isVisible());
+  await page.waitForFunction(() => document.querySelector('#light-shadows-text').textContent === '+30');
+  await slide('light-shadows', -.2);
+  await page.waitForFunction(() => L.v.shadows === -.2);
+  await mode('highlights', 'keep');
+  await page.waitForFunction(() => L.v.highlights === -.4);
+  await page.waitForFunction(() => !L.busy);
+  assert.deepEqual((await calls('light_view')).at(-1).light, { exposure: .8, highlights: -.4, shadows: -.2, saturation: .15 });
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('settings')).tones), { highlights: 'keep', shadows: 'own' });
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/light.png' });
+  await page.focus('#light');
+  await page.keyboard.down(' ');
+  assert.ok((await page.locator('#lightPhoto').getAttribute('src')).includes('/view/1/0') && await page.locator('#lightTag').isVisible());
+  await page.keyboard.up(' ');
+  assert.ok((await page.locator('#lightPhoto').getAttribute('src')).startsWith('blob:'));
+  const kept = (await calls('mark')).length;
+  await key('Delete'); await key('k'); await key('c');
+  assert.ok((await calls('mark')).length === kept && await page.locator('#crop').isHidden());
+  await page.evaluate(() => window.fail = true);
+  await page.click('#lightOver');
+  await page.waitForFunction(() => document.querySelector('#lightSaid').textContent.includes('test zapisu światła'));
+  await page.evaluate(() => window.fail = false);
+  await page.click('#lightOver');
+  await page.waitForSelector('#light', { state: 'hidden' });
+  const lit = (await calls('save_light')).at(-1);
+  assert.ok(lit.over && lit.id === 0 && lit.light.exposure === .8);
+  assert.ok((await text('#message')).includes('w Koszu') && (await page.locator('.photo .full').getAttribute('src')).endsWith('/view/1/0?1'));
+  await key('l');
+  await page.waitForFunction(() => L?.v.exposure === .5);
+  await page.click('#lightZero');
+  await page.waitForFunction(() => Object.values(L.v).every(v => !v) && S.tones.highlights === 'plain' && S.tones.shadows === 'plain');
+  assert.ok(await page.locator('#lightCopy').isDisabled() && await page.locator('#lightOver').isDisabled());
+  await key('Escape');
+  assert.ok(await page.locator('#light').isHidden());
   // powiadomienie o nowej wersji; nieudana aktualizacja niczego nie psuje
   assert.ok((await text('#update')).includes('0.2.0'));
   assert.equal(await text('#version'), 'Wersja 0.1.0');

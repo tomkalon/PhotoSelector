@@ -12,7 +12,7 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 /// Podnieść po zmianie sposobu oceniania, podglądu lub miniatury.
-const VERSION: u32 = 12;
+const VERSION: u32 = 13;
 /// Miejsce na podglądy ekranowe, ok. 4–6 tysięcy zdjęć. Usunięty podgląd powstanie znów, gdy będzie potrzebny.
 const VIEWS_LIMIT: u64 = 3_000_000_000;
 
@@ -222,6 +222,12 @@ impl Store {
             replace(&th, &a.thumb, false).and_then(|()| replace(&js, &serde_json::to_vec(&a.info).unwrap_or_default(), false)).map_err(|e| e.to_string())?;
             Ok(a.info)
         })
+    }
+    /// Ocena zdjęcia nadpisanego poprawioną wersją. Podpis zostaje po starej, żeby nie wypadło ze swojej serii.
+    pub fn corrected(&self, root: &Path, f: &FileRef, sig: Vec<f32>) -> Result<Analysis, String> {
+        let a = Analysis { sig, ..self.analysis(root, f)? };
+        replace(&self.key(root, f).with_extension("json"), &serde_json::to_vec(&a).unwrap_or_default(), false).map_err(|e| e.to_string())?;
+        Ok(a)
     }
     pub fn last_root(&self) -> Option<PathBuf> {
         std::fs::read_to_string(self.dir.join("last.txt")).ok().map(PathBuf::from).filter(|p| p.is_dir())

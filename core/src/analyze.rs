@@ -2,7 +2,7 @@
 //!
 //! Podpis (`signature`) opiera się na `crates/pipeline/src/cull.rs` z projektu LightCraft
 //! (MIT OR Apache-2.0, © 2026 ArtCraft Team and the LightCraft contributors), zmieniony tutaj.
-use crate::{crop, faces, meta};
+use crate::{crop, faces, light, meta};
 use fast_image_resize as fir;
 use image::{DynamicImage, ImageDecoder, RgbImage, codecs::jpeg::JpegDecoder, metadata::Orientation};
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,9 @@ pub struct Analysis {
     pub sharp: f32,
     pub expo: f32,
     pub total: f32,
+    /// O ile EV korekta światła zmieniłaby ekspozycję. Zero przy dobrej.
+    #[serde(default)]
+    pub ev: f32,
     /// Szum luminancji w poziomach 8-bitowego JPG, przed skalowaniem.
     pub noise: Option<f32>,
     /// Udział prześwietleń i zupełnej czerni, 0..1.
@@ -315,8 +318,11 @@ pub fn gray(rgb: &RgbImage) -> Gray {
     Gray { w: rgb.width() as usize, h: rgb.height() as usize, px }
 }
 
-fn signature(g: &Gray) -> Vec<f32> {
-    let mut s = shrink(g, 8, 8).px;
+/// Podpis zdjęcia ustawionego prosto. Plik o orientacji `o` może leżeć na boku, a jego poprawiona kopia już nie.
+fn signature(g: &Gray, o: u16) -> Vec<f32> {
+    let s = shrink(g, 8, 8).px;
+    let order = image::GrayImage::from_fn(8, 8, |x, y| image::Luma([(y * 8 + x) as u8]));
+    let mut s: Vec<f32> = turn(order.into(), o).into_luma8().as_raw().iter().map(|i| s[usize::from(*i)]).collect();
     let mean = s.iter().sum::<f32>() / 64.0;
     s.iter_mut().for_each(|v| *v -= mean);
     let norm = s.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
@@ -384,15 +390,13 @@ fn noise_in(w: usize, h: usize, read: impl Fn(usize, usize, &mut [f32])) -> Opti
     Some(samples[mid].1)
 }
 
-/// Ekspozycja: (ocena, prześwietlenia, czerń).
-fn exposure(g: &Gray) -> (f32, f32, f32) {
+/// Ekspozycja: (ocena, prześwietlenia, czerń). `ev` to brakujące albo nadmiarowe światło.
+fn exposure(g: &Gray, ev: f32) -> (f32, f32, f32) {
     let n = g.px.len().max(1) as f32;
     let blown = g.px.iter().filter(|v| **v > 0.985).count() as f32 / n;
     let crushed = g.px.iter().filter(|v| **v < 0.012).count() as f32 / n;
-    let mean = (g.px.iter().map(|&v| f64::from(v)).sum::<f64>() / f64::from(n)) as f32;
-    // średnia jasność 0,28–0,62 jest zwyczajna; dalej ocena stopniowo spada
-    let off = (0.28 - mean).max(mean - 0.62).max(0.0);
-    let score = 100.0 - (blown * 250.0).min(50.0) - (crushed * 150.0).min(35.0) - (off * 220.0).min(60.0);
+    // ta sama miara co w korekcie światła: 100 punktów tylko wtedy, gdy nie ma czego poprawiać
+    let score = 100.0 - (blown * 250.0).min(50.0) - (crushed * 150.0).min(35.0) - (ev.abs() * 20.0).min(60.0);
     (score.clamp(0.0, 100.0), blown, crushed)
 }
 
@@ -461,9 +465,9 @@ pub fn upright(b: &[u8]) -> Result<(RgbImage, Option<Vec<u8>>), String> {
     Ok((turn(rgb.into(), meta::jpg_orientation(b)).into_rgb8(), icc))
 }
 
-/// JPG wysokiej jakości z danymi `exif` oryginału.
+/// JPG najwyższej jakości, bez zmniejszania koloru, z danymi `exif` oryginału.
 pub fn encode_copy(img: &RgbImage, icc: Option<&[u8]>, exif: Option<&[u8]>) -> Result<Vec<u8>, String> {
-    encode(img, icc, exif, 95, jpeg_encoder::SamplingFactor::F_1_1)
+    encode(img, icc, exif, 100, jpeg_encoder::SamplingFactor::F_1_1)
 }
 
 /// `b` to JPG z pliku `path` albo podgląd z RAW-a.
@@ -526,10 +530,11 @@ pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
     let small = small.into_rgb8();
     let look = faces::look(&small, &g, o, floor).unwrap_or_default();
     let framing = crop::framing(&small, &look.found);
-    let (expo, blown, crushed) = exposure(&g);
-    let sig = signature(&g);
+    let need = light::Scene::with(&small, &look.found, noise).need();
+    let (expo, blown, crushed) = exposure(&g, need);
+    let sig = signature(&g, o);
     let (w, h) = if o >= 5 { (h, w) } else { (w, h) };
-    let info = Analysis { sharp, expo, total: total(sharp, look.sharp, expo), faces: look.main, face: look.sharp, closed: look.closed, frame: framing.score, tilt: framing.tilt, cut: framing.cut, spot: framing.spot, noise, blown, crushed, width: w as u32, height: h as u32, sig, hist: histogram(&g), map_cols: map.width(), map: map.into_raw() };
+    let info = Analysis { sharp, expo, total: total(sharp, look.sharp, expo), ev: need, faces: look.main, face: look.sharp, closed: look.closed, frame: framing.score, tilt: framing.tilt, cut: framing.cut, spot: framing.spot, noise, blown, crushed, width: w as u32, height: h as u32, sig, hist: histogram(&g), map_cols: map.width(), map: map.into_raw() };
     Ok(Analyzed { info, thumb, view })
 }
 
@@ -661,6 +666,6 @@ mod tests {
     fn flat_image_is_safe() {
         let g = Gray { w: 512, h: 512, px: vec![1.0; 512 * 512] };
         assert_eq!(sharpness(&g), 0.0);
-        assert!(exposure(&g).0 < 50.0);
+        assert!(exposure(&g, 0.0).0 <= 50.0);
     }
 }

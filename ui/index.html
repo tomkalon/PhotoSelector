@@ -56,6 +56,30 @@
       <div class="twin"><button id="cropCancel" class="soft" title="Zamknij bez zapisu (Esc)">Anuluj</button><button id="cropSave" class="main" title="Zapisz (Enter)">Zapisz kopię</button></div></div>
   </aside>
 </div>
+<div id="light" role="dialog" tabindex="-1" aria-modal="true" aria-label="Światło" hidden>
+  <div id="lightArea"><img id="lightPhoto" alt="Podgląd poprawionego zdjęcia" draggable="false"><span id="lightTag" class="tag" hidden>Przed</span></div>
+  <aside class="panel">
+    <div><h2>Światło</h2><p id="lightName" class="dim"></p></div>
+    <div class="twin"><button id="lightAuto" class="soft" title="Dobierz światło od nowa (A)">Auto</button><button id="lightZero" class="soft">Wyzeruj</button></div>
+    <p id="lightSaid" role="status"></p>
+    <div class="slide lead"><label for="light-exposure"><span>Ekspozycja</span><b id="light-exposure-text"></b></label>
+      <input id="light-exposure" type="range" min="-1.5" max="1.5" step="0.05" title="Dwa kliknięcia wracają do zera"></div>
+    <div class="tone"><h3 id="tone-highlights">Światła</h3>
+      <div class="modes" role="group" aria-labelledby="tone-highlights" data-tone="highlights"></div>
+      <div class="slide"><label for="light-highlights"><span>Światła, siła</span><b id="light-highlights-text"></b></label>
+        <input id="light-highlights" type="range" min="-1" max="1" step="0.01" title="Dwa kliknięcia wracają do zera"></div></div>
+    <div class="tone"><h3 id="tone-shadows">Cienie</h3>
+      <div class="modes" role="group" aria-labelledby="tone-shadows" data-tone="shadows"></div>
+      <div class="slide"><label for="light-shadows"><span>Cienie, siła</span><b id="light-shadows-text"></b></label>
+        <input id="light-shadows" type="range" min="-1" max="1" step="0.01" title="Dwa kliknięcia wracają do zera"></div></div>
+    <div class="slide"><label for="light-saturation"><span>Nasycenie</span><b id="light-saturation-text"></b></label>
+      <input id="light-saturation" type="range" min="-1" max="1" step="0.01" title="Dwa kliknięcia wracają do zera"></div>
+    <button id="lightHold" class="soft" title="Przytrzymaj przycisk albo spację">Przytrzymaj, aby zobaczyć oryginał</button>
+    <div class="last"><p id="lightNote" class="dim">Przy nadpisaniu poprzednia wersja trafi do Kosza Windows. RAW się nie zmienia.</p>
+      <button id="lightCopy" class="main" title="Zapisz (Enter)">Zapisz kopię</button>
+      <div class="twin"><button id="lightCancel" class="soft" title="Zamknij bez zapisu (Esc)">Anuluj</button><button id="lightOver" class="soft">Nadpisz JPG</button></div></div>
+  </aside>
+</div>
 <dialog id="confirm">
   <h2>Przenieść zdjęcia do Kosza?</h2>
   <p id="summary"></p>
@@ -65,5 +89,6 @@
 <div id="busy" hidden><p id="busytext" class="panel"></p></div>
 <script src="app.js"></script>
 <script src="crop.js"></script>
+<script src="light.js"></script>
 </body>
 </html>

@@ -7,9 +7,9 @@ const mb = n => n >= 1e9 ? decimal(n / 1e9) + ' GB' : n >= 1e6 ? decimal(n / 1e6
 const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c);
 
 /** Zapamiętywane między uruchomieniami. Pojedyncza wartość spoza listy nie psuje pozostałych. */
-const DEFAULTS = { sort: 'total', level: 1, only: false, use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', zoom: ' ', info: 'i', map: 'm', grid: 'g', crop: 'c' }, over: '', details: false, full: false, updates: true };
+const DEFAULTS = { sort: 'total', level: 1, only: false, use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', zoom: ' ', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l' }, over: '', details: false, full: false, updates: true, tones: { highlights: 'plain', shadows: 'plain' } };
 const S = { root: '', turn: 0, shots: [], info: [], series: [], marks: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
-const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}`;
+const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
 const key = id => (S.shots[id].jpg || S.shots[id].raw).rel;
 const markOf = id => S.marks[key(id)];
 const MARKS = { drop: 'Odrzucone', keep: 'Zostaje', edit: 'Do edycji' };
@@ -64,6 +64,7 @@ const ICONS = {
   full: 'M4 9V6.500A2.500 2.500 0 0 1 6.500 4H9M15 4h2.500A2.500 2.500 0 0 1 20 6.500V9M20 15v2.500a2.500 2.500 0 0 1-2.500 2.500H15M9 20H6.500A2.500 2.500 0 0 1 4 17.500V15', small: 'M9 4v2.500A2.500 2.500 0 0 1 6.500 9H4M20 9h-2.500A2.500 2.500 0 0 1 15 6.500V4M15 20v-2.500a2.500 2.500 0 0 1 2.500-2.500H20M4 15h2.500A2.500 2.500 0 0 1 9 17.500V20',
   sharp: 'M12 4.500 20.500 19h-17z', face: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM9 10v.010M15 10v.010M8.500 14.200a4.300 4.300 0 0 0 7 0', expo: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400',
   clarity: 'M6 6v.010M12 5v.010M18 7v.010M8.500 10.500v.010M14.500 10v.010M5 14v.010M11.500 14.500v.010M18.500 13.500v.010M7.500 18.500v.010M14 19v.010M19 18.500v.010', frame: 'M3.500 5h17v14h-17zM8 9.500h8v5H8z', comp: 'M9 4v16M15 4v16M4 9h16M4 15h16',
+  light: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400',
   crop: 'M7 3v11.500a2.500 2.500 0 0 0 2.500 2.500H21M3 7h11.500A2.500 2.500 0 0 1 17 9.500V21', swap: 'M4 9h14M14 5l4 4-4 4M20 16H6M10 12l-4 4 4 4',
   zoom: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16.500 16.500 21 21M11 8v6M8 11h6', map: 'M4 8.500V6.500A2.500 2.500 0 0 1 6.500 4h2M15.500 4h2A2.500 2.500 0 0 1 20 6.500v2M20 15.500v2a2.500 2.500 0 0 1-2.500 2.500h-2M8.500 20h-2A2.500 2.500 0 0 1 4 17.500v-2M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   grid: 'M9 4v16M15 4v16M4 9h16M4 15h16', info: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 11.500V16M12 8v.010',
@@ -75,9 +76,9 @@ function ranked(series) {
   if (S.sort === 'noise') return [...series].sort((a, b) => (score(a, 'noise') ?? Infinity) - (score(b, 'noise') ?? Infinity) || a - b);
   return [...series].sort((a, b) => (score(b, S.sort) ?? -1) - (score(a, S.sort) ?? -1) || a - b);
 }
-/** Zapisany kadr, którego oryginał jest w tej samej serii. Nie konkuruje z oryginałem, bo wygrana odrzuciłaby parę z RAW-em. */
+/** Zapisany kadr albo korekta, których oryginał jest w tej samej serii. Nie konkuruje z oryginałem, bo wygrana odrzuciłaby parę z RAW-em. */
 const isCrop = (id, list) => {
-  const base = S.shots[id].raw ? null : /^(.+)_kadr\d*$/i.exec(S.shots[id].name)?.[1].toLowerCase();
+  const base = S.shots[id].raw ? null : /^(.+)_(?:kadr|korekta)\d*$/i.exec(S.shots[id].name)?.[1].toLowerCase();
   return !!base && list.some(i => i !== id && S.shots[i].name.toLowerCase() === base);
 };
 // Mniejsza różnica punktów niczego nie dowodzi, więc takich zdjęć nie rozstrzygamy.
@@ -111,13 +112,13 @@ function flag(id) {
 const tag = m => m ? `<span class="tag ${m}">${icon(m)}${MARKS[m]}</span>` : '';
 /** Krzyżyk i ptaszek na zdjęciu. */
 const quickButtons = id => [['drop', 'Odrzuć'], ['keep', 'Zostaw']].map(([k, label]) => `<button class="bar round k-${k}" data-${k}="${id}" aria-pressed="${markOf(id) === k}" aria-label="${label} ${esc(S.shots[id].name)}" title="${label}">${icon(k)}</button>`).join('');
-const CROPPED = '<span class="tag">Kadr</span>';
+const copyTag = id => `<span class="tag">${/_kadr\d*$/i.test(S.shots[id].name) ? 'Kadr' : 'Korekta'}</span>`;
 /** Małe zdjęcie. `quick`: przyciski do decyzji bez otwierania. */
 function card(id, { tied = false, crop = false, quick = false, tall = false } = {}) {
   const m = markOf(id), name = S.shots[id].name;
   return { id, cls: `card${m === 'drop' ? ' drop' : ''}${id === S.cur ? ' sel' : ''}${aspect(id) < 1 !== tall ? ' whole' : ''}`,
     html: `<button class="open" data-pick="${id}" title="${esc(key(id))}" aria-label="${esc(name)}, ocena ${metric(id, S.sort)}${m ? ', ' + MARKS[m] : ''}">${thumb(id)}</button>
-    <div class="badges">${tag(m)}${crop ? CROPPED : ''}${tied && !m ? '<span class="tag tied">Równorzędne</span>' : ''}</div>
+    <div class="badges">${tag(m)}${crop ? copyTag(id) : ''}${tied && !m ? '<span class="tag tied">Równorzędne</span>' : ''}</div>
     <div class="foot${quick ? '' : ' free'}"><b class="num">${metric(id, S.sort)}</b><span class="flag">${flag(id)}</span></div>
     ${quick ? `<div class="quick">${quickButtons(id)}</div>` : ''}` };
 }
@@ -170,6 +171,7 @@ function why(id, list) {
   if (a.closed) t.push(a.faces > 1 ? `Możliwe zamknięte oczy lub wzrok w dół: ${a.closed} z ${a.faces} twarzy.` : 'Możliwe zamknięte oczy lub wzrok w dół.');
   if (a.cut) t.push(a.cut > 1 ? `Ucięte lub za blisko brzegu: ${a.cut} twarze.` : 'Twarz ucięta lub za blisko brzegu.');
   if (Math.abs(a.tilt) >= .5) t.push(`Przechylone o ${decimal(Math.abs(a.tilt))}°.`);
+  if (a.ev) t.push(`${a.ev > 0 ? 'Za ciemne' : 'Za jasne'} o ok. ${decimal(Math.abs(a.ev))} EV.`);
   if (a.blown > .02) t.push(`Prześwietlone ${Math.round(a.blown * 100)}% kadru.`);
   if (a.crushed > .05) t.push(`Zupełnie czarne ${Math.round(a.crushed * 100)}% kadru.`);
   return t.join(' ');
@@ -197,7 +199,7 @@ function dress(stage, list) {
   stage.forEach((id, i) => {
     const el = box[i], x = S.shots[id], m = markOf(id), tools = el.querySelector('.tools');
     put(el.querySelector('.cap'), `<b class="num">${metric(id, S.sort)}</b><span><b>${esc(x.name)}${flag(id) ? ` <span class="note">${flag(id)}</span>` : ''}</b>${S.sort === 'total' || S.sort === 'time' ? '' : `<span class="note">${labels[S.sort]}</span> `}${settings(x.settings) || esc(x.camera)}</span>`);
-    put(el.querySelector('.badges'), (stage.length > 1 ? `<span class="tag letter">${'AB'[i]}</span>` : '') + tag(m) + (isCrop(id, list) ? CROPPED : '')
+    put(el.querySelector('.badges'), (stage.length > 1 ? `<span class="tag letter">${'AB'[i]}</span>` : '') + tag(m) + (isCrop(id, list) ? copyTag(id) : '')
       + (list.length > 1 && top.includes(id) ? `<span class="tag">${top.length > 1 ? 'Równorzędne najlepsze' : 'Najlepsze w serii'}</span>` : '')
       + (x.warning ? `<span class="tag note" title="${esc(x.warning)}">Sprawdź pliki</span>` : ''));
     // dolny pasek dotyczy tylko zdjęcia A, więc w porównaniu każde ma własne przyciski
@@ -211,7 +213,7 @@ function dress(stage, list) {
       ? `<div class="map" style="grid-template:repeat(${c.map.length / c.cols},1fr)/repeat(${c.cols},1fr)">${c.map.map(v => `<i style="width:${Math.round(Math.max(0, (v - 30) / 70) ** 1.6 * 62)}%"></i>`).join('')}</div>` : '');
     if (i === stage.length - 1) {
       if (!tools) el.insertAdjacentHTML('beforeend', '<div class="bar tools" role="group" aria-label="Narzędzia podglądu"></div>');
-      put(el.querySelector('.tools'), [['zoom', `Powiększ 100% (${hint('zoom')})`, !!S.zoom], ['map', `Mapa ostrości: im większa kropka, tym ostrzej (${hint('map')})`, S.over === 'map'], ['grid', `Linie kompozycji (${hint('grid')})`, S.over === 'grid'], ['info', `Szczegóły oceny i pliki (${hint('info')})`, S.details], ...(x.jpg ? [['crop', `Kadruj JPG (${hint('crop')})`, false]] : [])]
+      put(el.querySelector('.tools'), [['zoom', `Powiększ 100% (${hint('zoom')})`, !!S.zoom], ['map', `Mapa ostrości: im większa kropka, tym ostrzej (${hint('map')})`, S.over === 'map'], ['grid', `Linie kompozycji (${hint('grid')})`, S.over === 'grid'], ['info', `Szczegóły oceny i pliki (${hint('info')})`, S.details], ...(x.jpg ? [['crop', `Kadruj JPG (${hint('crop')})`, false], ['light', `Popraw światło JPG (${hint('light')})`, false]] : [])]
         .map(([k, label, on]) => `<button class="h" data-tool="${k}" aria-pressed="${on}" aria-label="${label}" title="${label}">${icon(k)}</button>`).join(''));
     } else tools?.remove();
   });
@@ -284,7 +286,7 @@ function renderDetails(ids, list) {
     ${fallback ? '<p class="note">Brak dość jednolitych fragmentów do oceny szumu, więc nie wchodzi on do oceny.</p>' : ''}
     <p class="dim formula">${formula}</p>
     <details id="help"><summary>Jak czytać oceny?</summary>
-      <p>Im więcej punktów, tym lepiej. Ostrość zależy od detali w kontrastowych częściach kadru. Ekspozycja uwzględnia jasność i skrajnie jasne lub ciemne obszary.</p>
+      <p>Im więcej punktów, tym lepiej. Ostrość zależy od detali w kontrastowych częściach kadru. Ekspozycja ma 100, gdy zdjęcia nie trzeba rozjaśniać ani przyciemniać. Liczy się głównie jasność twarzy oraz przepalenia i czernie.</p>
       <p>Twarze to średnia ostrość głównych osób. Gdy program je znajdzie, liczą się bardziej niż ostre tło. Zamknięte oczy są tylko ostrzeżeniem i nie zmieniają punktów.</p>
       <p>Szum σ to przybliżony poziom wahań jasności w skali 0–255. Mniej znaczy lepiej. Czystość przelicza go na punkty (σ 0 → 100, σ 6 → 50).</p>
       <p>Kadr traci punkty za twarze ucięte lub przy samym brzegu, twarze bardzo nisko i za przechył. Kompozycja mierzy, jak blisko linii wzorca leży temat: główne osoby, a bez nich miejsce skupiające szczegóły. To podpowiedź, nie zasada.</p>
@@ -672,6 +674,7 @@ function onward(s) {
 }
 function toggle(tool) {
   if (tool === 'crop') return openCrop(S.view === 'two' ? shownLast() : S.cur);
+  if (tool === 'light') return openLight(S.view === 'two' ? shownLast() : S.cur);
   if (tool === 'zoom') S.zoom = S.zoom ? null : { x: .5, y: .5 };
   else if (tool === 'info') S.details = !S.details;
   else { S.over = S.over === tool ? '' : tool; S.zoom = null; }
@@ -688,8 +691,9 @@ function recall() {
   try { old = JSON.parse(localStorage.getItem('settings')); } catch { /* zostają domyślne */ }
   if (!old) return;
   const allowed = { pattern: Object.keys(PATTERNS), sort: Object.keys(labels), level: [0, 1, 2], over: ['', 'map', 'grid'] };
-  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
+  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
   for (const k in USES) if (typeof old.use?.[k] === 'boolean') S.use[k] = old.use[k];
+  for (const k in S.tones) if (['plain', 'keep', 'auto', 'own'].includes(old.tones?.[k])) S.tones[k] = old.tones[k];
   if (!Object.values(S.use).some(Boolean)) S.use = { ...DEFAULTS.use };
   const keys = { ...DEFAULTS.keys }, own = Object.keys(keys).filter(a => old.keys?.[a]);
   for (const a of own) keys[a] = old.keys[a];
@@ -707,7 +711,7 @@ function reset() {
   selectVisible(); render();
   refresh().catch(showError);
 }
-const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', zoom: 'powiększ', info: 'szczegóły', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG' };
+const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', zoom: 'powiększ', info: 'szczegóły', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło' };
 const FIXED = { '← →': 'zdjęcie', '↑ ↓': 'seria', F11: 'pełny ekran' };
 const NAMES = { ' ': 'Spacja', delete: 'Del', enter: 'Enter', backspace: 'Backspace', insert: 'Ins', pageup: 'PgUp', pagedown: 'PgDn', home: 'Home', end: 'End' };
 const hint = action => NAMES[S.keys[action]] ?? S.keys[action].toUpperCase();
@@ -901,7 +905,7 @@ document.addEventListener('keydown', e => {
     e.preventDefault(); if (!e.repeat) assign(e.key.toLowerCase()); return;
   }
   if (e.key === 'F11') { e.preventDefault(); if (!e.repeat) fullscreen(!S.full); return; }
-  if (!$('crop').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open) return;
+  if (!$('crop').hidden || !$('light').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open) return;
   const k = e.key.toLowerCase();
   if (k === 'escape' && !$('tools').hidden) return options(false);
   if (k === 'escape' && S.details) return toggle('info');

@@ -516,13 +516,16 @@ fn cubic(t: f32) -> [f32; 4] {
     [(-t3 + 2.0 * t2 - t) / 2.0, (3.0 * t3 - 5.0 * t2 + 2.0) / 2.0, (-3.0 * t3 + 4.0 * t2 + t) / 2.0, (t3 - t2) / 2.0]
 }
 
-/// Końcówka nazwy przyciętej kopii. Po niej poznajemy, do której serii należy.
+/// Końcówki nazw zapisanych kopii. Po nich poznajemy, do której serii należą.
 const SUFFIX: &str = "_kadr";
+pub(crate) const LIGHT_SUFFIX: &str = "_korekta";
 
-/// Nazwa oryginału (bez rozszerzenia), jeśli `stem` to nazwa przyciętej kopii.
+/// Nazwa oryginału (bez rozszerzenia), jeśli `stem` to nazwa kopii zapisanej w programie.
 pub fn original(stem: &str) -> Option<&str> {
-    let (base, n) = stem.rsplit_once(SUFFIX)?;
-    (!base.is_empty() && n.chars().all(|c| c.is_ascii_digit())).then_some(base)
+    [SUFFIX, LIGHT_SUFFIX].iter().find_map(|s| {
+        let (base, n) = stem.rsplit_once(s)?;
+        (!base.is_empty() && n.chars().all(|c| c.is_ascii_digit())).then_some(base)
+    })
 }
 
 /// Zapisuje kadr obok oryginału jako nowy plik i zwraca jego ścieżkę. Oryginału nie zmienia.
@@ -535,26 +538,30 @@ pub fn save(path: &Path, crop: &Crop) -> Result<PathBuf, String> {
     let out = cut(&img, crop)?;
     drop(img);
     let exif = meta::exif_for_copy(&bytes, out.width(), out.height());
-    let data = analyze::encode_copy(&out, icc.as_deref(), exif.as_deref())?;
+    beside(path, &analyze::encode_copy(&out, icc.as_deref(), exif.as_deref())?, SUFFIX)
+}
+
+/// Zapisuje kopię obok `path`, pod pierwszą wolną nazwą z końcówką `suffix`.
+pub(crate) fn beside(path: &Path, data: &[u8], suffix: &str) -> Result<PathBuf, String> {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = path.extension().map_or_else(|| "jpg".into(), |e| e.to_string_lossy().into_owned());
     for n in 1..1000 {
-        let name = if n == 1 { format!("{stem}{SUFFIX}.{ext}") } else { format!("{stem}{SUFFIX}{n}.{ext}") };
+        let name = if n == 1 { format!("{stem}{suffix}.{ext}") } else { format!("{stem}{suffix}{n}.{ext}") };
         let target = path.with_file_name(name);
         // `create_new` nigdy nie nadpisze istniejącego pliku
         let mut f = match std::fs::OpenOptions::new().write(true).create_new(true).open(&target) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("Nie udało się zapisać kadru: {e}")),
+            Err(e) => return Err(format!("Nie udało się zapisać kopii: {e}")),
         };
-        if let Err(e) = f.write_all(&data).and_then(|()| f.sync_all()) {
+        if let Err(e) = f.write_all(data).and_then(|()| f.sync_all()) {
             drop(f);
             let _ = std::fs::remove_file(&target);
-            return Err(format!("Nie udało się zapisać kadru: {e}"));
+            return Err(format!("Nie udało się zapisać kopii: {e}"));
         }
         return Ok(target);
     }
-    Err("Jest już bardzo dużo kadrów tego zdjęcia".into())
+    Err("Jest już bardzo dużo kopii tego zdjęcia".into())
 }
 
 #[cfg(test)]
@@ -646,6 +653,9 @@ mod tests {
     fn names_of_copies() {
         assert_eq!(original("DSCF1_kadr"), Some("DSCF1"));
         assert_eq!(original("DSCF1_kadr12"), Some("DSCF1"));
+        assert_eq!(original("DSCF1_korekta2"), Some("DSCF1"));
+        assert_eq!(original("DSCF1_kadr_korekta"), Some("DSCF1_kadr"));
+        assert_eq!(original("DSCF1_korekta_kadr"), Some("DSCF1_korekta"));
         assert_eq!(original("DSCF1_kadry"), None);
         assert_eq!(original("_kadr"), None);
         assert_eq!(original("DSCF1"), None);

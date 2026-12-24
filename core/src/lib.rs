@@ -2,11 +2,15 @@
 pub mod analyze;
 pub mod crop;
 pub mod faces;
+pub mod light;
 pub mod meta;
 pub mod scan;
 pub mod series;
 pub mod store;
 pub mod trashing;
+
+/// Obraz w pamięci, używany też przez okno programu.
+pub use image::RgbImage;
 
 /// Blokada także po awarii innego wątku: dane pod nią są zawsze w całości stare albo nowe.
 pub fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
