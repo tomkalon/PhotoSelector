@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="pl">
-<head><meta charset="utf-8"><title>PhotoSelector</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="library.css"></head>
+<head><meta charset="utf-8"><title>PhotoSelector</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="versions.css"><link rel="stylesheet" href="library.css"><link rel="stylesheet" href="import.css"></head>
 <body class="lib">
 <canvas id="backdrop" width="96" height="64" aria-hidden="true"></canvas>
 <header>
@@ -18,6 +18,9 @@
 <div id="tools" class="panel" hidden>
   <div id="places"></div>
   <label><span>Pokaż tylko serie</span><input type="checkbox" id="only"></label>
+  <label><span>Usuwaj RAW razem z JPG</span><input type="checkbox" id="pairs"></label>
+  <label><span>Pokazuj zdjęcia</span><select id="show"><option value="jpg">tylko JPG</option><option value="raw">tylko z RAW</option><option value="all">wszystkie</option></select></label>
+  <p class="dim" id="showHelp"></p>
   <label><span>Sprawdzaj przy starcie, czy jest nowa wersja</span><input type="checkbox" id="updates"></label>
   <h3>Skróty klawiszowe</h3>
   <p class="dim" id="keyhelp"></p>
@@ -47,6 +50,24 @@
   <div class="low" data-r="low"></div>
   <div class="slotbox" data-r="slot"></div>
   <div class="head2"><div class="brand" data-r="brand"></div><nav class="bar" data-r="toggle" aria-label="Widok biblioteki"></nav><div class="right2" data-r="right"></div></div>
+</div>
+<div id="camera" tabindex="-1" hidden>
+  <div class="bg" data-c="bg" aria-hidden="true"></div>
+  <main class="cgrid" data-c="grid" tabindex="-1"><div class="cbox" data-c="box"></div></main>
+  <div class="lempty" data-c="none"></div>
+  <section class="cstage"><p class="eye" data-c="eye"></p><h1 data-c="title"></h1><p class="lead" data-c="lead" role="status"></p><ol class="steps" data-c="steps"></ol><div class="rows" data-c="rows"></div><div class="acts" data-c="acts"></div></section>
+  <div class="ctape" data-c="tape" aria-hidden="true"></div>
+  <div class="chead"><div class="brand" data-c="brand"></div><nav class="bar" data-c="see" aria-label="Które zdjęcia"></nav><div class="right2" data-c="right"></div></div>
+  <button class="shade" data-cam="menu" data-c="shade" aria-label="Zamknij wybór folderu"></button>
+  <div class="cdock" data-c="dock"></div>
+  <section id="camTo" class="panel" aria-label="Dokąd zapisać zdjęcia">
+    <h2>Dokąd</h2>
+    <div class="lseg" role="group" aria-label="Folder"><button id="camNew" data-cam="fresh:1">Nowa sesja</button><button id="camOld" data-cam="fresh:">Istniejąca</button></div>
+    <div class="part" id="camFresh"><label class="fld"><span>Nazwa sesji i folderu</span><input id="camName" type="text" maxlength="120" spellcheck="false" placeholder="Np. Wyjazd nad morze"></label>
+      <div class="fld grow"><span>Gdzie utworzyć</span><div class="pickl" id="camPlaces" role="group" aria-label="Gdzie utworzyć"></div></div></div>
+    <div class="part" id="camThere"><div class="fld grow"><span>Dograj do sesji</span><div class="pickl tall" id="camTargets" role="group" aria-label="Dograj do sesji"></div></div></div>
+    <p id="camSaid" role="status"></p>
+  </section>
 </div>
 <div id="work">
   <aside id="list" class="glass" aria-label="Serie"><div id="progress" aria-live="polite"></div>
@@ -134,9 +155,11 @@
   <div class="actions"><button id="movesForget" class="soft" title="Oznaczenia tych zdjęć przepadną, a program nie zapyta o nie więcej">Nie przypisuj</button><button id="movesClose" class="soft" autofocus>Zamknij</button><button id="movesYes" class="main">Zaktualizuj</button></div>
 </dialog>
 <div id="busy" hidden><p id="busytext" class="panel"></p></div>
+<script src="versions.js"></script>
 <script src="app.js"></script>
 <script src="crop.js"></script>
 <script src="light.js"></script>
+<script src="import.js"></script>
 <script src="library.js"></script>
 </body>
 </html>

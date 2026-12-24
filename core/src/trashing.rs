@@ -34,28 +34,46 @@ fn path_key(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
 }
 
+/// Ujęcia z jednej sesji. Usuwa się cały zestaw plików ujęcia albo żaden.
+pub fn to_bin(root: &Path, shots: &[Vec<FileRef>]) -> Result<Report, String> {
+    if !has_bin(&std::path::absolute(root).map_err(|e| e.to_string())?) {
+        return Err(NO_BIN.into());
+    }
+    send(&[(root, shots)], |_, rel| rel.to_string())
+}
+
+/// Ujęcia z wielu sesji za jednym razem: odczyt Kosza trwa, więc nie powtarzamy go dla każdej.
+/// W raporcie są pełne ścieżki. Sesje z dysków bez Kosza są pomijane.
+pub fn to_bin_all(groups: &[(&Path, &[Vec<FileRef>])]) -> Result<Report, String> {
+    let (with, without): (Vec<_>, Vec<_>) = groups.iter().copied().partition(|(root, _)| has_bin(root));
+    let mut rep = send(&with, |root, rel| root.join(rel).to_string_lossy().into_owned())?;
+    rep.failed.extend(without.iter().map(|(root, _)| format!("{}: {NO_BIN}", root.display())));
+    Ok(rep)
+}
+
+const NO_BIN: &str = "Na dysku sieciowym lub wymiennym Windows nie ma Kosza. Niczego nie usunięto.";
+
 /// trash 5.4.2 używa na Windows RecycleItem. Gdy plik nie może trafić do Kosza,
 /// system zwraca błąd. Nie trzeba tworzyć ani kasować pliku próbnego wśród zdjęć.
-pub fn to_bin(root: &Path, shots: &[Vec<FileRef>]) -> Result<Report, String> {
-    let root = std::path::absolute(root).map_err(|e| e.to_string())?;
-    if !has_bin(&root) {
-        return Err("Na dysku sieciowym lub wymiennym Windows nie ma Kosza. Niczego nie usunięto.".into());
-    }
+fn send(groups: &[(&Path, &[Vec<FileRef>])], label: impl Fn(&Path, &str) -> String) -> Result<Report, String> {
     let mut rep = Report::default();
     let mut paths = Vec::new();
     let mut seen = HashSet::new();
-    for files in shots {
-        for f in files {
-            if f.rel.is_empty() || !Path::new(&f.rel).components().all(|c| matches!(c, Component::Normal(_)))
-                || !seen.insert(path_key(&root.join(&f.rel)))
-            {
-                return Err("Niepoprawna lub podwójna ścieżka. Niczego nie usunięto.".into());
+    for (root, shots) in groups {
+        let root = std::path::absolute(root).map_err(|e| e.to_string())?;
+        for files in *shots {
+            for f in files {
+                if f.rel.is_empty() || !Path::new(&f.rel).components().all(|c| matches!(c, Component::Normal(_)))
+                    || !seen.insert(path_key(&root.join(&f.rel)))
+                {
+                    return Err("Niepoprawna lub podwójna ścieżka. Niczego nie usunięto.".into());
+                }
             }
-        }
-        let changed = files.iter().find(|f| stat(&root.join(&f.rel)).ok() != Some((f.size, f.mtime)));
-        match changed {
-            Some(f) => rep.failed.push(format!("{}: plik zmienił się lub zniknął od czasu wczytania, pominięto ujęcie", f.rel)),
-            None => paths.extend(files.iter().map(|f| (f.rel.clone(), root.join(&f.rel)))),
+            let changed = files.iter().find(|f| stat(&root.join(&f.rel)).ok() != Some((f.size, f.mtime)));
+            match changed {
+                Some(f) => rep.failed.push(format!("{}: plik zmienił się lub zniknął od czasu wczytania, pominięto ujęcie", label(&root, &f.rel))),
+                None => paths.extend(files.iter().map(|f| (label(&root, &f.rel), root.join(&f.rel)))),
+            }
         }
     }
     if paths.is_empty() {

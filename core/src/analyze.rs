@@ -219,8 +219,12 @@ fn sharpness_map(g: &Gray, cols: usize, rows: usize) -> (f32, Floor, Vec<u8>) {
 /// Ostrość małego wycinka, na przykład twarzy, w skali tej samej co całe zdjęcie.
 /// Szum trzeba zmierzyć na całym zdjęciu, bo wycinek ma na to za mało gładkich pól.
 pub fn sharpness_in(g: &Gray, floor: Floor) -> Option<f32> {
-    if g.w < 64 || g.h < 64 { None } else { Layers::new(g, 16).score(floor, 3) }
+    if g.w < SMALL || g.h < SMALL { None } else { Layers::new(g, 16).score(floor, 3) }
 }
+
+/// Najmniejszy wycinek, który da się zmierzyć. Na zdjęciach grupowych twarze mają po 40–70 px, a przy progu 64 px
+/// ułamek piksela decydował, czy ocena w ogóle uwzględnia twarze. Poniżej 40 px wynik jest przypadkowy.
+const SMALL: usize = 40;
 
 /// Energia szumu w skali pełnej, 1/2 i 1/4.
 pub type Floor = [f32; 3];
@@ -581,6 +585,17 @@ mod tests {
             }
         }
         Gray { w, h, px }
+    }
+    /// Twarze na zdjęciu grupowym są małe, a mimo to muszą się liczyć i odróżniać ostre od rozmytych.
+    #[test]
+    fn small_faces_are_measured() {
+        let (sharp, blurred) = (noise(80, 80), soft(&noise(80, 80), 3));
+        let cut = |g: &Gray, n: usize| Gray { w: n, h: n, px: (0..n).flat_map(|y| g.px[y * g.w..][..n].to_vec()).collect() };
+        for n in [40, 52, 63, 64] {
+            let (a, b) = (sharpness_in(&cut(&sharp, n), [0.0; 3]).unwrap(), sharpness_in(&cut(&blurred, n), [0.0; 3]).unwrap());
+            assert!(a > b + 25.0, "{n}: {a} {b}");
+        }
+        assert_eq!(sharpness_in(&cut(&sharp, 39), [0.0; 3]), None);
     }
     #[test]
     fn one_pass_shrinking_matches_the_plain_definition() {

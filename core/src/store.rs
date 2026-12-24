@@ -12,7 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 /// Podnieść po zmianie sposobu oceniania, podglądu lub miniatury.
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 14;
 /// Miejsce na podglądy ekranowe, ok. 4–6 tysięcy zdjęć. Usunięty podgląd powstanie znów, gdy będzie potrzebny.
 const VIEWS_LIMIT: u64 = 3_000_000_000;
 

@@ -1,0 +1,70 @@
+/* Wersje jednego zdjęcia: wspólna ramka z ogniwem albo stos z przełącznikiem. Dla selekcji i biblioteki. */
+.vers{display:flex;gap:2px;max-width:100%;padding:3px;border-radius:19px;background:rgba(16,17,20,.72);box-shadow:var(--line);font-size:12.5px;font-weight:600}
+.vers button{display:flex;align-items:center;gap:6px;flex:0 1 auto;height:32px;padding:0 10px;border-radius:16px;white-space:nowrap}
+.vers button:hover{box-shadow:var(--hover)}
+.vers button[aria-pressed=true]{background:#fff;color:var(--ink)}
+.vers span{overflow:hidden;text-overflow:ellipsis}
+.vers i{flex:none;width:8px;height:8px;border-radius:50%;box-shadow:0 0 0 1.5px rgba(16,17,20,.45)}
+.vers i.keep{background:var(--keep)}.vers i.edit{background:var(--edit)}.vers i.drop{background:var(--drop)}
+/* przy wielu wersjach pełną nazwę ma tylko ta pokazana */
+.vers.dense button[aria-pressed=false] span{display:none}
+:is(.foot,.lab) em{font-style:normal;font-weight:700;color:#c9ccd2}
+:is(.foot,.lab) em.up{color:var(--keep)}
+
+.knot{position:relative;display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:50%;background:#fff;color:var(--ink);box-shadow:0 0 0 3px rgba(16,17,20,.35),0 6px 18px rgba(0,0,0,.4)}
+.knot::after{content:"";position:absolute;inset:-4px}
+.knot:hover{transform:scale(1.08)}
+.knot svg{width:19px;height:19px;stroke-width:2.2}
+.pilebtn{display:flex;align-items:center;gap:7px;height:32px;padding:0 12px 0 10px;border-radius:16px;background:rgba(26,27,32,.78);box-shadow:var(--line);font-size:13px;font-weight:700;white-space:nowrap}
+.pilebtn:hover{background:#fff;color:var(--ink)}
+.pilebtn svg{width:17px;height:17px}
+
+/* Strona „Wszystkie zdjęcia” w selekcji */
+.join{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:-6px 0;padding:6px;border-radius:28px;background:rgba(255,255,255,.15);box-shadow:inset 0 0 0 1px rgba(255,255,255,.2)}
+.join .knot{z-index:1;margin:0 -21px}
+.card.pile{overflow:visible;box-shadow:0 0 0 1px rgba(255,255,255,.14),0 -9px 0 -4px #6c6f78,0 -17px 0 -9px #484a52,0 14px 30px rgba(0,0,0,.28)}
+.card.pile.sel{box-shadow:0 0 0 3px #fff,0 -11px 0 -4px #6c6f78,0 -19px 0 -9px #484a52}
+.card.pile :is(img,.open){border-radius:inherit}
+.card.pile .foot{border-radius:0 0 22px 22px}
+.card.pile>.pilebtn{position:absolute;right:10px;top:10px}
+.all .card.pile>.vers{position:absolute;left:8px;bottom:8px;max-width:calc(100% - 16px)}
+.all .card.pile .foot{padding-bottom:52px}
+.all .card.pile .foot :is(.num,em){display:none}
+.all .grid:has(.pile){row-gap:22px}
+
+/* Pasek serii: sąsiednie wersje stykają się wspólną obwódką */
+#strip .card.kin{box-shadow:0 0 0 6px rgba(255,255,255,.2),0 14px 30px rgba(0,0,0,.28)}
+#strip .card>.knot{position:absolute;right:10px;top:10px}
+#strip .card:is(.kin,.pile)>.badges{right:54px}
+#strip .card.pile>.badges{right:52px}
+#strip .card.pile>.pilebtn span{display:none}
+#strip .card.pile>.pilebtn{padding:0 8px}
+[data-lay$=many] #strip:has(.kin,.pile){padding:18px 7px 7px;margin:-18px -7px -7px}
+[data-lay$=many] #strip .card.kin.sel{box-shadow:0 0 0 3px #fff,0 0 0 6px rgba(255,255,255,.3)}
+
+/* Duże zdjęcie */
+div.kinbar{position:absolute;right:14px;bottom:14px;align-items:center;gap:4px;max-width:calc(100% - 28px);padding:4px;backdrop-filter:blur(20px) saturate(1.4);cursor:default}
+.kinbar .h{width:44px;padding:0;flex:none}
+.kinbar .vers{padding:0;background:none;box-shadow:none;font-size:14px}
+.kinbar .vers button{height:44px;padding:0 14px;border-radius:22px}
+.photo:not(.slim) .vers:not(:has(:nth-child(5))) button[aria-pressed=false] span{display:inline}
+.photo:not(.zoom):has(.kinbar) .cap{padding-right:min(410px,56%)}
+.photo.slim:not(.zoom):has(.kinbar) .cap{padding:70px 20px 78px}
+
+/* Ściana zdjęć w bibliotece */
+.kinplate{position:absolute;top:-5px;bottom:-5px;border-radius:14px;background:rgba(255,255,255,.26);box-shadow:0 0 0 1px rgba(255,255,255,.12)}
+.knotat{position:absolute;z-index:2;top:50%;margin:-18px 0 0 -18px}
+.lab{position:absolute;left:8px;bottom:8px;display:flex;align-items:center;gap:7px;max-width:calc(100% - 16px);height:28px;padding:0 11px;border-radius:14px;background:rgba(16,17,20,.66);font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;pointer-events:none}
+#library .ph.pile{top:11px;height:calc(100% - 11px);overflow:visible;box-shadow:0 -9px 0 -4px #6c6f78,0 -17px 0 -9px #484a52}
+.ph.pile>:is(img,.hit){border-radius:inherit}
+.ph.pile>.pilebtn{position:absolute;left:8px;top:8px;height:28px;padding:0 10px 0 8px;font-size:12.5px}
+.ph.pile>.mk:not(.none)~.pilebtn{left:40px}
+.ph.pile>.vers{position:absolute;left:7px;bottom:7px;max-width:calc(100% - 50px)}
+.ph>.vers button{height:28px;padding:0 9px}
+.ph.narrow .vers button[aria-pressed=false] span,.ph.tiny .pilebtn span{display:none}
+.ph.narrow .vers button{gap:4px;padding:0 6px}
+.ph.tiny .pilebtn{padding:0 7px}
+.ph.tiny .vers{max-width:calc(100% - 14px)}
+.ph.narrow .lab em{display:none}
+#look .tags{align-items:center}
+#look .vers:not(:has(:nth-child(5))) button[aria-pressed=false] span{display:inline}

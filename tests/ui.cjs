@@ -176,11 +176,28 @@ async function check(browser) {
   await key('Escape');
   assert.equal(await page.locator('.review .card').count(), 1);
   assert.ok((await page.locator('.review').textContent()).includes('RAW\\DSCF1001.RAF'));
+  // bez usuwania par na liście i w poleceniu zostaje sam JPG
+  const pairs = async on => { await page.click('#more'); await page.setChecked('#pairs', on); await page.keyboard.press('Escape'); };
+  assert.ok(await page.evaluate(() => S.pairs && S.show === 'jpg'));
+  await pairs(false);
+  assert.ok(!(await page.locator('.review').textContent()).includes('.RAF'));
+  assert.ok((await page.locator('#page .lead').textContent()).includes('JPG: 1, RAW: 0') && (await page.locator('#page .lead').textContent()).includes('zostaną na dysku'));
+  await take('bez-raw');
+  await page.click('#purge');
+  assert.ok((await page.locator('#summary').textContent()).includes('RAW: 0'));
+  await page.click('#confirmPurge');
+  await page.waitForSelector('#busy', {state:'hidden'});
+  await page.click('[data-view="one"]');
+  await page.evaluate(() => { S.cur = 1; render(); });
+  await key('Delete');
+  await waitSave();
+  await page.click('[data-view="drop"]');
+  await pairs(true);
   await page.click('#purge');
   await page.click('#confirmPurge');
   await page.waitForSelector('#busy', {state:'hidden'});
   const purge = await page.evaluate(() => window.calls.filter(c => c.method === 'purge'));
-  assert.deepEqual(purge.map(c => c.args.ids), [[1]]);
+  assert.deepEqual(purge.map(c => [c.args.ids, c.args.raw]), [[[1], false], [[1], true]]);
   await page.click('[data-view="one"]');
   await page.evaluate(() => window.fail = true);
   await key('Delete');
@@ -233,6 +250,11 @@ async function late(browser) {
   await page.waitForSelector('#strip .card');
   const message = await page.locator('#message').textContent();
   assert.ok(message.includes('nie zamknął się normalnie') && message.includes('RAW bez JPG'));
+  // RAW bez JPG jest ukryty, chyba że ma „Do edycji”
+  const seen = value => page.evaluate(v => { if (v) showOnly(v); return S.series.flat(); }, value);
+  assert.deepEqual(await seen(), [0, 1, 2, 3, 6]);
+  assert.deepEqual(await seen('all'), [0, 1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(await seen('jpg'), [0, 1, 2, 3, 6]);
   await page.keyboard.press('i');
   // 80 i 78 to remis, 60 i 40 są wyraźnie słabsze; „Do edycji” chroni 40
   assert.deepEqual(await small(), ['Równorzędne', '', '']);
@@ -341,6 +363,8 @@ async function extras(browser) {
   });
   const open = async () => { await page.goto(pathToFileURL(path.resolve(__dirname, '../ui/index.html')).href); await page.waitForSelector('#strip .card'); };
   await open();
+  // trzecie zdjęcie to sam RAW, domyślnie ukryty
+  await page.evaluate(() => showOnly('all'));
   const key = k => page.keyboard.press(k), text = s => page.locator(s).textContent();
   const calls = m => page.evaluate(m => window.calls.filter(c => c.method === m).map(c => c.args), m);
   const near = (a, b, d = .01) => assert.ok(Math.abs(a - b) < d, `${a} zamiast ${b}`);
@@ -400,6 +424,8 @@ async function extras(browser) {
   assert.ok(await page.evaluate(() => S.keys.drop === 'x' && S.keys.keep === 'q' && S.keys.all !== 'x' && new Set(Object.values(S.keys)).size === Object.keys(S.keys).length));
   await page.evaluate(() => localStorage.clear());
   await open();
+  // trzecie zdjęcie to sam RAW, domyślnie ukryty
+  await page.evaluate(() => showOnly('all'));
 
   // kadrowanie: propozycja, ręczna zmiana, granice zdjęcia i zapis
   await key('c');
@@ -542,10 +568,112 @@ async function extras(browser) {
   assert.deepEqual(errors, []);
 }
 
+// Oryginał i jego kopie: wspólna ramka, zwijanie do stosu i zapamiętany wybór.
+async function versions(browser) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.setDefaultTimeout(4000);
+  await page.route('http://photo.localhost/**', route => { const n = +/(\d+)$/.exec(route.request().url())[1] * 47 % 360; route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="900" height="600" fill="hsl(${n} 25% 45%)"/></svg>` }); });
+  await page.addInitScript(() => {
+    // A0: para i dwie kopie, A1: sama para, A2: para z kopią w długiej serii, A3 bez oryginału
+    const names = ['A0', 'A1', 'A0_kadr', 'A0_korekta', 'A2', 'A3_korekta', 'A2_korekta', ...Array.from({ length: 6 }, (_, i) => 'B' + i), 'C0', 'C0_kadr'];
+    const points = [71, 60, 72, 74, 50, 60, 58, 81, 80, 79, 78, 77, 76, 66, 61];
+    const shots = names.map((name, id) => ({ id, name, camera: 'X', time: 1718010500 + name.charCodeAt(1), copies: [], jpg: { rel: name + '.JPG', size: 5e6 }, raw: name.includes('_') ? null : { rel: name + '.RAF', size: 36e6 } }));
+    const info = points.map(p => ({ sharp: p, expo: p, total: p, noise: 1, clarity: 86, width: 6000, height: 4000, blown: 0, crushed: 0, faces: 0, face: null, closed: 0, frame: 100, tilt: 0, cut: 0, spot: [.5, .5] }));
+    const marks = {};
+    window.calls = [];
+    window.__TAURI__ = { core: { invoke: async (method, args) => {
+      window.calls.push({ method, args });
+      if (method === 'initial') return 'C:\\Z';
+      if (method === 'open') return { root: args.path, shots, turn: 1, errors: [], marks, legacy: [], gone: [] };
+      if (method === 'snapshot') return { turn: 1, info, failed: {}, series: [[0, 1, 2, 3], [4, 5, 6, 7, 8, 9, 10, 11, 12], [13, 14]] };
+      if (method === 'charts') return { hist: [], map: [], cols: 0 };
+      if (method === 'version') return '0.1.0';
+    } } };
+  });
+  const open = async () => { await page.goto(pathToFileURL(path.resolve(__dirname, '../ui/index.html')).href, { timeout: 20000 }); await page.waitForSelector('#stage .photo'); };
+  const at = f => page.evaluate(f), shot = async n => { if (process.env.PHOTOSELECTOR_SCREENSHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: `target/wersje-${n}.png` }); } };
+  const strip = () => page.locator('#strip .card').evaluateAll(c => c.map(x => S.shots[x.dataset.id].name));
+  await open();
+
+  // rozłożone: oryginał i kopie obok siebie, najpierw oryginał, choć korekta ma więcej punktów
+  assert.deepEqual(await at(() => ranked(S.series[0]).map(i => S.shots[i].name)), ['A0', 'A0_kadr', 'A0_korekta', 'A1']);
+  assert.equal(await at(() => S.shots[S.cur].name), 'A0');
+  assert.deepEqual(await strip(), ['A0_kadr', 'A0_korekta', 'A1']);
+  assert.equal(await page.locator('#strip .card.kin').count(), 2);
+  assert.deepEqual(await page.locator('.kinbar .vers button').allTextContents(), ['Oryginał71', 'Kadr72', 'Korekta74']);
+  assert.ok((await page.locator('#strip .card').nth(1).textContent()).includes('+3'));
+  await shot('seria');
+
+  // ogniwo zwija do jednego kafelka, a decyzja zbiorcza nie rusza schowanego oryginału
+  await page.click('.kinbar [data-fold]');
+  assert.deepEqual(await strip(), ['A1']);
+  await page.click('.kinbar [data-ver="3"]');
+  assert.equal(await at(() => S.cur), 3);
+  assert.deepEqual(await strip(), ['A1']);
+  await shot('seria-stos');
+  assert.deepEqual(await at(() => { const p = plan(current()).changes, w = weakerIds(current()); return [p.filter(c => c[1] === 'drop'), w]; }), [[[1, 'drop']], [1]]);
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await at(() => S.shots[S.cur].name), 'A1');
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await at(() => S.shots[S.cur].name), 'A0_korekta');
+  // odrzucenie kopii odsłania następną wersję i oznacza tylko tę jedną
+  await page.keyboard.press('Delete');
+  assert.deepEqual(await at(() => [S.shots[S.cur].name, S.marks]), ['A0_kadr', { 'A0_korekta.JPG': 'drop' }]);
+  await page.click('#dock [data-undo]');
+  assert.deepEqual(await at(() => [S.shots[S.cur].name, S.marks]), ['A0_korekta', {}]);
+  // w porównaniu wersje są osobno, a obok kopii jest jej oryginał
+  await page.click('[data-view=two]');
+  assert.deepEqual(await page.locator('#stage .photo').evaluateAll(p => p.map(x => S.shots[x.dataset.zoom].name)), ['A0_korekta', 'A0']);
+  assert.equal(await page.locator('.kinbar').count(), 0);
+  await shot('porownanie');
+  await page.click('[data-view=one]');
+
+  // długa seria: kopia bez oryginału jest zwykłym zdjęciem
+  await page.keyboard.press('ArrowDown');
+  assert.deepEqual((await strip()).slice(-3), ['A3_korekta', 'A2', 'A2_korekta']);
+  assert.equal(await page.locator('#strip .card.kin').count(), 2);
+  await page.locator('#strip .card.kin').first().scrollIntoViewIfNeeded(); await shot('dluga');
+  await page.locator('#strip .kin .knot').first().click();
+  assert.deepEqual((await strip()).slice(-2), ['A3_korekta', 'A2_korekta']);
+  await page.locator('#strip .pile').scrollIntoViewIfNeeded(); await shot('dluga-stos');
+
+  // wszystkie zdjęcia: wybór zostaje po ponownym otwarciu
+  await open();
+  await page.click('[data-view=all]');
+  assert.equal(await page.locator('.join').count(), 1);
+  assert.deepEqual(await page.locator('.card.pile').evaluateAll(c => c.map(x => x.querySelector('[aria-pressed=true]').textContent)), ['Korekta74', 'Korekta58']);
+  await shot('wszystkie');
+  await page.locator('.join .knot').click();
+  assert.equal(await page.locator('.card.pile').count(), 3);
+  await page.locator('.card.pile').first().locator('[data-ver="0"]').click();
+  assert.equal(await page.locator('.card.pile').first().locator('[aria-pressed=true]').textContent(), 'Oryginał71');
+  await page.locator('.card.pile').first().locator('.pilebtn').click();
+  assert.equal(await page.locator('.join').count(), 1);
+  await page.click('text=Rozwiń wszystko');
+  assert.deepEqual([await page.locator('.join').count(), await page.locator('.card.pile').count(), await page.locator('text=Rozwiń wszystko').isDisabled()], [3, 0, true]);
+  await shot('rozwiniete');
+  // wąskie okno: przełącznik na dużym zdjęciu nie wychodzi poza nie i nie zasłania nazwy
+  await page.click('[data-view=one]');
+  for (const [w, h] of [[1000, 640], [1180, 760], [2200, 1200]]) {
+    await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(80); await shot('okno-' + w);
+    assert.ok(await at(() => { const p = document.querySelector('#stage .photo').getBoundingClientRect(), k = document.querySelector('.kinbar').getBoundingClientRect(), n = document.querySelector('.cap>span>b').getBoundingClientRect(), t = document.createRange(); t.selectNodeContents(document.querySelector('.cap>span>b')); const r = Math.min(t.getBoundingClientRect().right, n.right); return k.left >= p.left && k.right <= p.right && k.bottom <= p.bottom && (r <= k.left || n.bottom <= k.top + 1); }), 'przełącznik wersji w oknie ' + w);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.click('[data-view=all]');
+  await page.click('text=Zwiń wszystko');
+  assert.deepEqual([await page.locator('.join').count(), await page.locator('.card.pile').count()], [0, 3]);
+  await open();
+  assert.deepEqual([await at(() => V.all), await strip()], [true, ['A1']]);
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 (async () => {
   const browser = await chromium.launch({channel: 'chrome', headless: true});
   try {
-    await Promise.all([check(browser), late(browser), extras(browser)]);
+    await Promise.all([check(browser), late(browser), extras(browser), versions(browser)]);
     console.log('OK: selekcja, oceny, porównanie, filtry, zapis, Kosz, dograne RAW-y, edycja i dziennik (atrapa)');
   }
   finally { await browser.close(); }

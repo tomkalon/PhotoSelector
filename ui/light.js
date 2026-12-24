@@ -112,6 +112,7 @@ async function saveLight(over) {
       } else {
         S.shots.push(shot);
         S.cur = shot.id; S.other = id;
+        topVersion(shot.id);
         S.note = `Zapisano kopię obok oryginału: ${rel}`;
       }
       await refresh();

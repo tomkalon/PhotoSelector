@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Okno PhotoSelector: polecenia dla interfejsu i podawanie obrazów.
+mod camera;
 mod library;
 mod log;
 mod shell;
@@ -24,6 +25,7 @@ struct Project {
 struct App {
     store: Store,
     library: library::Library,
+    camera: camera::Camera,
     /// Inny numer w każdym uruchomieniu.
     session: u64,
     project: Mutex<Option<Project>>,
@@ -53,6 +55,12 @@ type Job = Box<dyn FnOnce(bool) + Send>;
 const THUMBS: usize = 400;
 
 impl App {
+    fn new(store: Store, session: u64, crashed: bool) -> Result<Self, rayon::ThreadPoolBuildError> {
+        let view_pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
+        let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, 6);
+        let thumb_pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
+        Ok(App { views: Mutex::default(), thumbs: Mutex::default(), view_pool, thumb_pool, session, library: library::Library::new(&store), camera: Default::default(), store, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None), lit: Mutex::new(None) })
+    }
     fn queue(&self, small: bool) -> &Mutex<Vec<Job>> {
         if small { &self.thumbs } else { &self.views }
     }
@@ -287,9 +295,9 @@ fn mark(turn: u64, changes: Vec<(usize, Option<Mark>)>, app: Shared) -> Result<(
     Ok(())
 }
 
-/// Przenosi do Kosza dokładnie te ujęcia, które interfejs pokazał na liście do usunięcia.
+/// Przenosi do Kosza dokładnie te ujęcia, które interfejs pokazał na liście do usunięcia. Bez `raw` RAW-y z par zostają.
 #[tauri::command(async)]
-fn purge(turn: u64, ids: Vec<usize>, app: Shared) -> Result<Report, String> {
+fn purge(turn: u64, ids: Vec<usize>, raw: bool, app: Shared) -> Result<Report, String> {
     let _operation = lock(&app.operation);
     let (root, shots) = {
         let p = lock(&app.project);
@@ -302,7 +310,7 @@ fn purge(turn: u64, ids: Vec<usize>, app: Shared) -> Result<Report, String> {
         (p.root.clone(), shots)
     };
     let _task = log::task(format!("przenoszenie do Kosza, ujęć {}", shots.len()));
-    let files: Vec<_> = shots.iter().map(|s| s.files().cloned().collect()).collect();
+    let files: Vec<_> = shots.iter().map(|s| s.doomed(raw).cloned().collect()).collect();
     let mut rep = trashing::to_bin(&root, &files)?;
     if !rep.moved.is_empty() {
         let mut p = lock(&app.project);
@@ -527,6 +535,9 @@ fn install_update(app: Shared, handle: AppHandle) -> Result<(), String> {
     if app.library.working() {
         return Err("Poczekaj, aż skończy się przenoszenie zdjęć.".into());
     }
+    if app.camera.working() {
+        return Err("Najpierw rozłącz aparat.".into());
+    }
     let release = lock(&app.release).clone().ok_or("Nie znaleziono nowszej wersji")?;
     let _task = log::task(format!("aktualizacja do {}", release.version));
     let data = update::download(&release).inspect_err(|e| log::write("BŁĄD", &format!("aktualizacja: {e}")))?;
@@ -574,11 +585,15 @@ fn show_log() -> Result<usize, String> {
 
 /// `/<rodzaj>/<tura>/<numer>`, rodzaj to `thumb`, `view` (rozmiar ekranu) lub `full`.
 /// Z literą `l` na początku to zdjęcia z biblioteki, a zamiast tury jest numer uruchomienia.
+/// Z literą `d` to pliki pobrane z aparatu, a zamiast tury jest numer kolejki.
 fn locate<'a>(app: &App, path: &'a str) -> Option<(&'a str, PathBuf, FileRef)> {
     let mut it = path.trim_start_matches('/').split('/');
     let (kind, turn, id) = (it.next()?, it.next()?.parse::<u64>().ok()?, it.next()?.parse::<usize>().ok()?);
     if kind.starts_with('l') {
         return app.library.file(id as u32).filter(|_| turn == app.session).map(|(root, f)| (kind, root, f));
+    }
+    if kind.starts_with('d') {
+        return app.camera.file(turn as u32, id).map(|(root, f)| (kind, root, f));
     }
     let p = lock(&app.project);
     let p = p.as_ref().filter(|_| app.turn.load(Ordering::SeqCst) == turn)?;
@@ -586,13 +601,17 @@ fn locate<'a>(app: &App, path: &'a str) -> Option<(&'a str, PathBuf, FileRef)> {
 }
 
 fn image(app: &App, path: &str) -> Option<Vec<u8>> {
+    // miniatury z karty aparatu są tylko w pamięci
+    if let Some(at) = path.strip_prefix("/cthumb/") {
+        return app.camera.import.thumb(at.parse().ok()?).map(|b| b.to_vec());
+    }
     let (kind, root, file) = locate(app, path)?;
     let path = root.join(&file.rel);
     let _task = log::task(format!("obraz {kind} {}", path.display()));
     let r = match kind {
         "thumb" => std::fs::read(app.store.thumb(&root, &file)).map_err(|e| e.to_string()),
-        "lthumb" => app.store.small(&root, &file),
-        "view" | "lview" => app.store.view(&root, &file).map(|(b, warning)| {
+        "lthumb" | "dthumb" => app.store.small(&root, &file),
+        "view" | "lview" | "dview" => app.store.view(&root, &file).map(|(b, warning)| {
             if let Some(e) = warning {
                 log::write("BŁĄD", &format!("podgląd {}: {e}, pokazano oryginał", path.display()));
             }
@@ -626,11 +645,7 @@ fn main() {
             let dir = std::env::var_os("PHOTOSELECTOR_DATA").map(PathBuf::from).map_or_else(|| t.path().app_local_data_dir(), Ok)?;
             let crashed = log::start(dir.join("logs"));
             let session = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
-            let view_pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
-            let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, 6);
-            let thumb_pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
-            let store = Store::new(dir)?;
-            let app = Arc::new(App { views: Mutex::default(), thumbs: Mutex::default(), view_pool, thumb_pool, session, library: library::Library::new(&store), store, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None), lit: Mutex::new(None) });
+            let app = Arc::new(App::new(Store::new(dir)?, session, crashed)?);
             t.manage(app.clone());
             std::thread::spawn(move || {
                 let n = app.store.tidy();
@@ -654,8 +669,8 @@ fn main() {
             let path = req.uri().path().to_string();
             rayon::spawn(move || {
                 // gotowy obraz to tylko odczyt pliku; na utworzenie nowego czeka się w kolejce
-                let small = path.starts_with("/lthumb/");
-                let make = (small || path.starts_with("/view/") || path.starts_with("/lview/")) && locate(&app, &path).is_some_and(|(_, root, f)| if small { !app.store.thumb(&root, &f).exists() } else { !app.store.has_view(&root, &f) });
+                let small = path.starts_with("/lthumb/") || path.starts_with("/dthumb/");
+                let make = (small || ["/view/", "/lview/", "/dview/"].iter().any(|k| path.starts_with(k))) && locate(&app, &path).is_some_and(|(_, root, f)| if small { !app.store.thumb(&root, &f).exists() } else { !app.store.has_view(&root, &f) });
                 let state = app.clone();
                 let job = move |wanted: bool| {
                     // awaria dekodera ma dać brak obrazu, a nie zapytanie bez odpowiedzi
@@ -689,12 +704,15 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, save_crop, light_plan, light_view, save_light, fullscreen, version, check_update, install_update, release_page, report, show_log,
             library::library, library::library_refresh, library::library_add, library::library_remove, library::library_heart, library::library_star, library::library_shot, library::library_reveal, library::library_adopt, library::library_forget,
-            library::transfer_check, library::transfer, library::transfer_undo, library::transfer_close])
+            library::transfer_check, library::transfer, library::transfer_undo, library::transfer_close, library::library_purge, library::library_restore, library::library_undrop,
+            camera::camera, camera::camera_makes, camera::camera_connect, camera::camera_choose, camera::camera_leave, camera::camera_halt, camera::camera_resume, camera::camera_fetch])
         .build(tauri::generate_context!());
     match window {
         Ok(w) => w.run(|handle, e| {
             if matches!(e, tauri::RunEvent::Exit) {
                 if let Some(app) = handle.try_state::<Arc<App>>() {
+                    // komputer ma wrócić do swojej sieci, zanim program zniknie
+                    app.camera.import.finish();
                     app.library.finish();
                 }
                 log::stop();

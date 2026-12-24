@@ -5,6 +5,7 @@ w serie od najlepszego do najsłabszego i przenosi odrzucone pary do Kosza.
 
 - `core/` – silnik: metadane, parowanie, ocena, serie, pamięć podręczna, Kosz
 - `app/` – okno (Tauri 2)
+- `camera/` – import z aparatu Fujifilm przez Bluetooth i Wi-Fi ([opis](camera/PROTOKOL.md))
 - `ui/` – interfejs, zwykły HTML/CSS/JS bez kroku budowania
 
 ## Biblioteka
@@ -19,6 +20,14 @@ Sesja to jeden folder ze zdjęciami razem z podfolderami JPG i RAW. Para JPG + R
 - **Wszystkie zdjęcia**: zdjęcia ze wszystkich sesji. Kliknięcie otwiera duży podgląd, strzałki idą po wynikach
   filtra, a **Otwórz w selekcji** prowadzi do sesji od tego zdjęcia.
 - **Ulubione**: zdjęcia i sesje z serduszkiem.
+
+Para JPG + RAW to zawsze jedno zdjęcie, pokazywane z JPG. **Pokazuj zdjęcia** w ustawieniach i pod **Więcej** ma trzy
+możliwości, wspólne dla biblioteki i selekcji:
+
+- **Tylko JPG** (domyślnie): RAW-y, które nie mają JPG, są ukryte. Widać je tylko wtedy, gdy mają oznaczenie „Do edycji”
+  albo „Zostaje” lub gdy w folderze są same RAW-y. W selekcji wszystkie są w zakładce **RAW bez JPG**.
+- **Tylko z RAW**: zdjęcia, które mają RAW.
+- **Wszystkie**: także RAW-y bez JPG.
 
 Filtry łączą się ze sobą, a włączone zawsze widać. Pod **Więcej** są data, obiektyw i ocena. Ocenę mają zdjęcia
 z sesji otwartych już w selekcji. Strzałka przy nazwie folderu albo **Esc** wraca z selekcji do biblioteki.
@@ -52,6 +61,25 @@ skąd i dokąd trafiły. Program zmienia tylko własne zapisy, a pliki zostają 
   miejsc naraz, zdjęcie pomija.
 - **Nie teraz** odkłada pytanie do następnego uruchomienia, a **Nie przypisuj** kończy sprawę tych zdjęć.
 - Przeniesienia zrobione przed pierwszym uruchomieniem biblioteki pozostają nierozpoznane, z wyjątkiem „Do edycji”.
+
+## Import z aparatu
+
+Przycisk **Z aparatu** w nagłówku biblioteki pobiera zdjęcia z aparatu Fujifilm bez kabla i bez wyjmowania karty.
+Markę wybiera się na ekranie połączenia. Na razie działa Fujifilm, sprawdzony na X-S20, a kolejne dojdą na tej samej liście.
+Aparat musi być wcześniej sparowany z Windows przez Bluetooth.
+
+1. **Połącz przez Bluetooth** szuka aparatu i przechodzi na jego Wi-Fi. Gdy komputer nie ma kabla, na ten czas
+   znika internet. Aparat może poprosić o zgodę na swoim ekranie.
+2. Na liście są tylko JPG-i, od najnowszych. Filtry to **Nowe**, **Wszystkie** i **Brakuje RAW**.
+   Zdjęcia, które masz już w bibliotece albo wcześniej usunąłeś, są podpisane.
+3. Format jest jeden dla całej kolejki: **JPG**, **RAW** albo **JPG + RAW**. Pliki trafiają do nowej sesji
+   albo do istniejącej. Przy obu formatach najpierw idą JPG-i.
+4. **Brakuje RAW** dogrywa RAW-y do zdjęć, które zostały po selekcji. Każdy trafia do sesji swojego JPG.
+
+- Nic nie jest nadpisywane, a z aparatu nic nie jest kasowane.
+- Przerwane pobieranie można dokończyć, dopóki program jest otwarty. Pobierze tylko brakujące pliki.
+- Po pobraniu całej kolejki program rozłącza aparat i wraca do poprzedniej sieci Wi-Fi.
+- Nazwa sieci aparatu, jej hasło i adresy nie są nigdzie zapisywane.
 
 ## Jak porównać zdjęcia
 
@@ -127,6 +155,16 @@ poza strzałkami, F11 i Esc, można zmienić w ustawieniach.
 Czerwony przycisk **Odrzuć wszystkie** (X) odrzuca całą serię, także zdjęcia „Zostaje” i te bez oceny,
 i przechodzi dalej. Pomija tylko „Do edycji”. Jedno cofnięcie (Z) przywraca wszystko.
 
+### Usuwanie odrzuconych
+
+Odrzucenie tylko oznacza zdjęcie. Pliki usuwa dopiero zakładka **Odrzucone** po prawej u góry okna selekcji:
+sprawdź listę i kliknij **Przenieś do Kosza**. JPG i jego RAW idą razem. W ustawieniach można wyłączyć
+**Usuwaj RAW razem z JPG**, wtedy do Kosza trafia sam JPG. RAW odrzucony osobno zawsze trafia do Kosza.
+
+Przycisk **Odrzucone** w bibliotece (4) zbiera odrzucone zdjęcia ze wszystkich sesji i przenosi je do Kosza za jednym razem.
+Zaznacz część zdjęć, żeby przenieść tylko je albo cofnąć ich odrzucenie. Filtry też zawężają listę. Zdjęcia z odłączonego
+dysku zostają na liście. **Przywróć ostatnio usunięte** działa do zamknięcia programu.
+
 ## Kadrowanie JPG
 
 Przycisk kadrowania na dużym zdjęciu (**C**) otwiera podgląd: obrócone zdjęcie, jasny prostokąt
@@ -162,6 +200,19 @@ Na dyskach bez Kosza działa tylko zapis kopii.
 
 Kopie i kadry są zapisywane w najwyższej jakości JPG, więc bywają około dwa razy większe od oryginału. Bieli bez
 szczegółów nie da się odzyskać z JPG. Do dużych zmian lepszy jest RAW.
+
+## Oryginał i jego kopie
+
+Kadry i korekty leżą obok swojego oryginału we wspólnej ramce, w selekcji i w bibliotece. Przy kopii widać,
+o ile punktów różni się od oryginału. Białe **ogniwo** zwija wersje w jeden kafelek z przełącznikiem
+„Oryginał | Kadr | Korekta”, a przycisk „2 wersje” rozkłada je z powrotem. Program pamięta, co jest zwinięte
+i która wersja leży na wierzchu. Wszystko naraz zwiniesz i rozwiniesz w selekcji na stronie „Wszystkie”,
+a w bibliotece pod przyciskiem „Wersje”. Dotyczy to wszystkich sesji.
+
+Zwinięcie niczego nie usuwa. **Odrzuć** i **Zostaw** dotyczą tylko wersji, którą widać, a biały przycisk nie
+odrzuca wersji schowanych pod spodem. Czerwony przycisk odrzuca całą serię, także schowane wersje. Zaznaczenie
+zwiniętego kafelka w bibliotece obejmuje wszystkie wersje, więc przy przenoszeniu do folderu zostają razem.
+W porównaniu wersje są zawsze osobno.
 
 ## Najpierw JPG, później RAW
 

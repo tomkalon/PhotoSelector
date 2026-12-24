@@ -13,7 +13,7 @@ Object.assign(ICONS, {
 
 const B = { rev: 0, stamp: 0, ready: false, places: [], sessions: [], photos: [], cams: [], lenses: [], errors: [], scan: null, job: null,
   layout: 'scene', rail: 'months', sort: 'date', down: true, shut: {},
-  view: 'sessions', sel: null, menu: null, f: {}, at: null, touched: new Set(), picked: new Set(), last: null, focus: null, into: null, look: null, moved: null, later: '' };
+  view: 'sessions', sel: null, menu: null, f: {}, at: null, touched: new Set(), picked: new Set(), last: null, focus: null, into: null, look: null, moved: null, later: '', homes: [], drops: [], restorable: false };
 const KEPT = { layout: ['scene', 'wall'], rail: ['months', 'names', 'dirs'], sort: ['date', 'name', 'left', 'shots'], down: [true, false] };
 try {
   const old = JSON.parse(localStorage.getItem('library')) ?? {};
@@ -50,26 +50,37 @@ function span(a, b) {
 
 function digest(d) {
   const old = new Map(B.sessions.map(s => [s.id, s]));
-  Object.assign(B, { places: d.places, cams: d.cams, lenses: d.lenses, errors: d.errors });
+  Object.assign(B, { places: d.places, cams: d.cams, lenses: d.lenses, errors: d.errors, all: d });
   B.sessions = d.sessions.map(s => {
     const place = d.places[s.place], up = s.root === place.path ? [] : chain(place.path, s.root).slice(0, -1);
-    return { ...s, name: nameOf(s.root), offline: place.offline, gone: place.gone, up, dir: up.at(-1) ?? '', photos: [], keep: 0, edit: 0, drop: 0, kinds: 0, camSet: new Set(), first: Infinity, end: -Infinity };
+    return { ...s, name: nameOf(s.root), offline: place.offline, gone: place.gone, up, dir: up.at(-1) ?? '', photos: [], out: [], keep: 0, edit: 0, drop: 0, kinds: 0, camSet: new Set(), first: Infinity, end: -Infinity };
   });
-  B.photos = d.shots.map(([id, name, s, time, ratio, cam, lens, mark, fav, score, size, kinds]) => {
-    const home = B.sessions[s], p = { id, name, s: home, time, ym: monthOf(time), ratio, cam: d.cams[cam], lens: d.lenses[lens], mark: mark ?? 'none', fav, score, size };
-    home.photos.push(p); home.kinds |= kinds; home.first = Math.min(home.first, time); home.end = Math.max(home.end, time);
-    if (p.cam) home.camSet.add(p.cam);
-    return p;
-  });
+  const withJpg = new Set(d.shots.filter(x => x[11] & 1).map(x => x[2]));
+  B.photos = []; B.drops = [];
+  for (const [id, name, s, time, ratio, cam, lens, mark, fav, score, size, kinds, raw = 0] of d.shots) {
+    const home = B.sessions[s], p = { id, name, s: home, time, ym: monthOf(time), ratio, cam: d.cams[cam], lens: d.lenses[lens], mark: mark ?? 'none', fav, score, size, raw };
+    // odrzucone widać na swojej liście zawsze, także gdy „Pokazuj zdjęcia” je ukrywa
+    if (mark === 'drop') { B.drops.push(p); home.out.push(p); }
+    if (!visible(!!(kinds & 1), kinds > 1, mark, withJpg.has(s))) continue;
+    B.photos.push(p); home.photos.push(p); home.kinds |= kinds;
+  }
+  B.hidden = d.shots.length - B.photos.length;
+  for (const s of B.sessions) for (const p of s.photos.length ? s.photos : s.out) {
+    s.first = Math.min(s.first, p.time); s.end = Math.max(s.end, p.time);
+    if (p.cam) s.camSet.add(p.cam);
+  }
+  for (const s of B.sessions) s.from = origins(s.photos);
+  B.homes = B.sessions.filter(s => s.out.length);
   B.sessions = B.sessions.filter(s => s.photos.length);
-  for (const s of B.sessions) {
+  for (const s of new Set([...B.sessions, ...B.homes])) {
     Object.assign(s, { date: span(s.first, s.end), short: s.first === s.end || day(s.first) === day(s.end) ? dayMonth(s.end) : span(s.first, s.end).replace(/ \d{4}$/, ''), month: monthOf(s.end), cam: [...s.camSet].join(' i '),
       types: [[1, 'JPG'], [2, 'RAF'], [4, 'NEF'], [8, 'ARW']].filter(k => s.kinds & k[0]).map(k => k[1]).join(' + ') });
     tally(s);
+    if (!s.photos.length) continue;
     // ta sama okładka po odświeżeniu, dopóki zdjęcie jest w sesji
     s.cover = s.photos.find(p => p.id === old.get(s.id)?.cover?.id && p.mark !== 'drop') ?? cover(s);
   }
-  B.byId = new Map(B.photos.map(p => [p.id, p]));
+  B.byId = new Map([...B.drops, ...B.photos].map(p => [p.id, p]));
   for (const id of B.picked) if (!B.byId.has(id)) B.picked.delete(id);
   B.ready = true;
 }
@@ -105,18 +116,32 @@ const SORTS = {
 };
 const folders = () => [...new Set([...B.places.map(p => p.path), ...B.sessions.flatMap(s => s.up)])].sort((a, b) => a.localeCompare(b, 'pl', { numeric: true }));
 /** W widoku sesji „Ulubione” znaczy ulubione sesje, w pozostałych zdjęcia. */
-const passes = (p, skip) => Object.keys(B.f).every(k => k === skip || (k === 'fav' ? B.view === 'favs' || (B.view === 'sessions' ? p.s.star : p.fav) : GROUPS[k][2](p, B.f[k])));
+const passes = (p, skip) => Object.keys(B.f).every(k => k === skip || (k === 'mark' && B.view === 'drops') || (k === 'fav' ? B.view === 'favs' || (B.view === 'sessions' ? p.s.star : p.fav) : GROUPS[k][2](p, B.f[k])));
 const order = (a, b) => (B.down ? -1 : 1) * SORTS[B.sort][1](a, b) || b.end - a.end || a.name.localeCompare(b.name, 'pl');
 function compute() {
-  const favs = B.view === 'favs', groups = [];
-  for (const s of B.sessions) {
-    const photos = s.photos.filter(p => (!favs || p.fav || B.touched.has(p.id)) && passes(p));
+  const favs = B.view === 'favs', drops = B.view === 'drops', groups = [];
+  for (const s of drops ? B.homes : B.sessions) {
+    const photos = (drops ? s.out : s.photos).filter(p => (!favs || p.fav || B.touched.has(p.id)) && passes(p));
     if (photos.length) groups.push({ s, photos });
   }
   groups.sort((a, b) => order(a.s, b.s));
   B.groups = groups;
   B.list = groups.map(g => g.s);
   B.shown = groups.flatMap(g => g.photos);
+  // wersje jednego zdjęcia stoją razem; ze zwiniętych na ścianie zostaje jedna
+  B.kin = new Map();
+  for (const g of groups) {
+    g.view = g.photos;
+    if (drops || !g.s.from.size) continue;
+    g.view = bundle(g.photos, g.s.from).flatMap(u => {
+      if (u.length < 2) return u;
+      const k = { u, key: kinKey(g.s.root, u[0]) };
+      k.folded = isFolded(k.key);
+      for (const p of u) B.kin.set(p.id, k);
+      return k.folded ? [front(u, k.key, p => p.mark === 'drop')] : u;
+    });
+  }
+  B.line = groups.flatMap(g => g.view);
   B.stars = favs ? B.sessions.filter(s => (s.star || B.touched.has('s' + s.id)) && s.photos.some(p => passes(p))).sort(order) : [];
   const opened = B.sessions.filter(s => s.opened).sort((a, b) => b.opened - a.opened);
   B.hero = opened.find(s => s.left && !s.offline) ?? opened[0] ?? [...B.sessions].sort((a, b) => b.end - a.end)[0] ?? null;
@@ -132,7 +157,7 @@ const act = (name, label, more = '') => `data-a="${name}" aria-label="${esc(labe
 const starLabel = s => s.star ? 'Usuń sesję z ulubionych' : 'Dodaj sesję do ulubionych';
 const starButton = (s, cls) => `<button class="${cls}${s.star ? ' on' : ''}" ${act('star:' + s.id, starLabel(s), `aria-pressed="${s.star}"`)}>${icon('fav')}</button>`;
 const smallStar = s => s.star ? `<svg class="sm" role="img" aria-label="Ulubiona" viewBox="0 0 24 24"><path d="${ICONS.fav}"/></svg>` : '';
-const brand = () => `<span class="logo">${document.querySelector('header .logo').innerHTML}</span><b>PhotoSelector</b>${scanNote()}`;
+const brand = () => `<span class="logo">${document.querySelector('header .logo').innerHTML}</span><b>PhotoSelector</b>${S.version ? `<small class="ver" title="Wersja programu">${esc(S.version)}</small>` : ''}${scanNote()}`;
 const scanNote = () => B.scan?.[1] ? `<span class="scan" role="status">Wczytuję ${B.scan[0]} z ${B.scan[1]}</span>` : '';
 const option = (a, label, on) => `<button class="opt" data-a="${esc(a)}" aria-pressed="${on}">${esc(label)}</button>`;
 function sorter() {
@@ -141,18 +166,30 @@ function sorter() {
 }
 function filters() {
   const options = k => `<span class="opts"><b>${GROUPS[k][0]}</b>${GROUPS[k][1]().map(([v, t]) => option(`filter:${k}:${v}`, t, B.f[k] === v)).join('')}</span>`;
+  // tylko wtedy, gdy na ekranie jest co zwijać
+  const versions = () => B.kin.size ? `<span class="chip"><button class="h" data-a="menu:versions" aria-expanded="${B.menu === 'versions'}">${icon('pile')}Wersje</button>${B.menu === 'versions' ? `<span class="pop"><span class="opts"><b>Oryginały i kopie</b>${option('foldall:1', 'Zwiń wszystko', V.all && !V.except.size)}${option('foldall:', 'Rozwiń wszystko', !V.all && !V.except.size)}</span></span>` : ''}</span>` : '';
   const chip = k => {
     const on = k in B.f, [title, list] = GROUPS[k], open = B.menu === k;
     return `<span class="chip${on ? ' on' : ''}"><button class="h" data-a="${list && k !== 'dir' ? 'menu:' + k : k === 'dir' ? 'dirs' : 'filter:' + k + ':1'}" aria-pressed="${on}">${icon(k)}${esc(on && list ? list().find(x => x[0] === B.f[k])?.[1] ?? B.f[k] : title)}</button>${on ? `<button class="x" ${act('unfilter:' + k, 'Wyłącz filtr ' + title)}>${icon('drop')}</button>` : ''}${open ? `<span class="pop">${options(k)}</span>` : ''}</span>`;
   };
-  const extra = ['date', 'lens', 'score'];
-  return `<div class="bar filters" role="group" aria-label="Filtry">${['cam', 'mark', 'fav', 'open'].filter(k => k !== 'fav' || B.view !== 'favs').map(chip).join('')}${[...extra, 'dir'].filter(k => k in B.f).map(chip).join('')}<span class="chip"><button class="h" data-a="menu:more" aria-expanded="${B.menu === 'more'}">${icon('set')}Więcej</button>${B.menu === 'more' ? `<span class="pop wide">${extra.filter(k => GROUPS[k][1]().length).map(options).join('')}</span>` : ''}</span>${Object.keys(B.f).length ? '<button class="h wipe" data-a="wipe">Wyczyść</button>' : ''}</div>`;
+  const extra = ['date', 'lens', 'score'], kinds = `<span class="opts"><b>Pokazuj</b>${[['jpg', 'Tylko JPG'], ['raw', 'Tylko z RAW'], ['all', 'Wszystkie']].map(([k, t]) => option('show:' + k, t, S.show === k)).join('')}</span>`;
+  return `<div class="bar filters" role="group" aria-label="Filtry">${['cam', 'mark', 'fav', 'open'].filter(k => k !== 'fav' || B.view !== 'favs').filter(k => k !== 'mark' || B.view !== 'drops').map(chip).join('')}${[...extra, 'dir'].filter(k => k in B.f).map(chip).join('')}${S.show === 'raw' ? `<span class="chip on"><button class="h" data-a="menu:more">Tylko z RAW</button><button class="x" ${act('show:jpg', 'Pokaż też zdjęcia bez RAW')}>${icon('drop')}</button></span>` : ''}${versions()}<span class="chip"><button class="h" data-a="menu:more" aria-expanded="${B.menu === 'more'}">${icon('set')}Więcej</button>${B.menu === 'more' ? `<span class="pop wide">${kinds}${extra.filter(k => GROUPS[k][1]().length).map(options).join('')}</span>` : ''}</span>${Object.keys(B.f).length ? '<button class="h wipe" data-a="wipe">Wyczyść</button>' : ''}</div>`;
 }
+/** Rozmiar tego, co trafi do Kosza. RAW zostaje, gdy wyłączono usuwanie par. */
+const binSize = list => list.reduce((n, p) => n + p.size - (S.pairs ? 0 : p.raw), 0);
+/** Zdjęcia, które przeniesie przycisk: zaznaczone, a bez zaznaczenia wszystkie z listy. Z odłączonych dysków się nie da. */
+const binned = () => B.shown.filter(p => !p.s.offline && (!B.picked.size || B.picked.has(p.id)));
+function dropsHead() {
+  const list = B.shown, go = binned(), off = list.filter(p => p.s.offline).length, shots = n => pl(n, 'ujęcie', 'ujęcia', 'ujęć');
+  const kept = !S.pairs && list.some(p => p.raw), wait = B.job && !B.job.ended;
+  return `<h1>Odrzucone</h1><p>${shots(list.length)} z ${pl(B.groups.length, 'sesji', 'sesji', 'sesji')}, ${mb(binSize(list))}. Sprawdź listę, zanim przeniesiesz je do Kosza Windows.</p>${kept ? '<p class="note">Pliki RAW zostaną na dysku, bo tak wybrano w ustawieniach.</p>' : ''}${off ? `<p class="note">Na odłączonym dysku: ${off}. Te zostaną na liście.</p>` : ''}<div class="acts">${go.length ? `<button class="warn" data-a="bin"${wait ? ' disabled title="Poczekaj na koniec przenoszenia zdjęć"' : ''}>${icon('bin')}Przenieś ${shots(go.length)} do Kosza</button>` : ''}${B.restorable ? unbin() : ''}</div>`;
+}
+const unbin = () => '<button class="soft" data-a="unbin">Przywróć ostatnio usunięte</button>';
 function slot() {
   const j = B.job;
   if (B.picked.size) {
     const size = [...B.picked].reduce((n, id) => n + B.byId.get(id).size, 0);
-    return `<div class="bar slot" role="group" aria-label="Zaznaczone zdjęcia"><span class="txt"><b>Zaznaczono ${B.picked.size}</b><span>${mb(size)}</span></span>${B.view !== 'sessions' && B.shown.some(p => !B.picked.has(p.id)) ? '<button class="h" data-a="all">Zaznacz wszystkie</button>' : ''}<button class="h" data-a="none">Odznacz</button><button class="main" data-a="into"${j && !j.ended ? ' disabled title="Poczekaj na koniec poprzedniego przenoszenia"' : ''}>${icon('add')}Dodaj do folderu</button></div>`;
+    return `<div class="bar slot" role="group" aria-label="Zaznaczone zdjęcia"><span class="txt"><b>Zaznaczono ${B.picked.size}</b><span>${mb(size)}</span></span>${B.view !== 'sessions' && B.shown.some(p => !B.picked.has(p.id)) ? '<button class="h" data-a="all">Zaznacz wszystkie</button>' : ''}<button class="h" data-a="none">Odznacz</button>${B.view === 'drops' ? `<button class="main" data-a="undrop">${icon('undo')}Cofnij odrzucenie</button></div>` : `<button class="main" data-a="into"${j && !j.ended ? ' disabled title="Poczekaj na koniec poprzedniego przenoszenia"' : ''}>${icon('add')}Dodaj do folderu</button></div>`}`;
   }
   if (!j) return '';
   const n = j.done - j.failed, bad = j.failed ? ` <em title="${esc(j.error)}">Nie udało się: ${j.failed}. ${esc(j.error)}</em>` : '';
@@ -164,6 +201,9 @@ function slot() {
 function empty() {
   if (!B.ready) return '';
   if (!B.places.length) return ['Dodaj folder ze zdjęciami', 'Wskaż folder, w którym trzymasz sesje, także na dysku zewnętrznym. Zdjęcia zostaną na swoim miejscu.', `<button class="main" data-a="add">${icon('add')}Dodaj folder</button>`];
+  if (B.view === 'drops' && !B.drops.length && (B.photos.length || B.hidden)) return ['Nic nie jest odrzucone', 'Zdjęcia odrzucone podczas selekcji zbiorą się tutaj ze wszystkich sesji.', B.restorable ? unbin() : ''];
+  if (B.view === 'drops' && B.groups.length) return '';
+  if (!B.photos.length && B.hidden) return ['Nie ma zdjęć z RAW', 'W ustawieniach wybrano pokazywanie tylko zdjęć, które mają RAW.', '<button class="main" data-a="show:jpg">Pokaż JPG</button>'];
   if (!B.photos.length) return B.scan || B.busy ? ['Wczytuję zdjęcia', B.scan?.[1] ? `${B.scan[0]} z ${B.scan[1]}` : 'Szukam plików w folderach.', `<span class="well"><i style="width:${B.scan?.[1] ? B.scan[0] / B.scan[1] * 100 : 0}%"></i></span>`]
     : B.places.every(p => p.gone) ? ['Nie ma folderu ze zdjęciami', 'Jeśli ma nową nazwę albo inne miejsce, dodaj go od nowa.', `<button class="main" data-a="add">${icon('add')}Dodaj folder</button>`]
     : B.places.every(p => p.offline) ? ['Dysk ze zdjęciami jest odłączony', 'Podłącz go i odśwież bibliotekę.', '<button class="main" data-a="refresh">Odśwież</button>']
@@ -224,24 +264,25 @@ function stage(s) {
     <div class="how">${segs(s)}<span class="two"><span>Przejrzane ${s.done} z ${s.photos.length}</span><span>${s.left ? 'Zostało ' + s.left : 'Gotowe'}</span></span></div>
     <div class="acts"><button class="main" data-a="enter:${s.id}"${s.offline ? ' disabled' : ''}>${action(s)}${icon('next')}</button><button class="bar solo" data-a="see:${s.id}">${icon('tiles')}Zobacz zdjęcia</button>${starButton(s, 'bar round heart')}</div>`;
 }
-/** Okładka na całe okno: najpierw miniatura, a gdy będzie gotowy, ostry podgląd. */
-function scenery(p) {
-  const box = region('bg');
-  if (box.dataset.id === String(p?.id ?? '')) return;
-  box.dataset.id = p?.id ?? '';
-  if (!p) return box.replaceChildren();
-  for (const kind of ['lthumb', 'lview']) {
+/** Zdjęcie na całe okno. Kolejne adresy to coraz ostrzejsze wersje. */
+function curtain(box, id, urls) {
+  if (box.dataset.id === String(id)) return;
+  box.dataset.id = id;
+  if (!urls.length) return box.replaceChildren();
+  for (const url of urls) {
     const img = new Image();
-    img.alt = ''; img.className = kind;
+    img.alt = '';
     img.onload = () => {
-      if (box.dataset.id !== String(p.id)) return;
+      if (box.dataset.id !== String(id)) return;
       const under = [...box.children];
       box.append(img); img.getBoundingClientRect(); img.classList.add('in');
       setTimeout(() => under.forEach(x => x.remove()), 400);
     };
-    img.src = pic(p, kind);
+    img.src = url;
   }
 }
+/** Okładka sesji: najpierw miniatura, a gdy będzie gotowy, ostry podgląd. */
+const scenery = p => curtain(region('bg'), p?.id ?? '', p ? [pic(p), pic(p, 'lview')] : []);
 
 /* Zdjęcia: układ liczymy dla wszystkich, a w oknie są tylko wiersze widoczne na ekranie. */
 const F = { items: [], sig: '', height: 0, nodes: new Map() };
@@ -253,7 +294,7 @@ function plate(width) {
 function arrange() {
   const width = flowBox.clientWidth; if (!width) return;
   const o = plate(width), room = width - o.x;
-  const sig = [B.view, B.layout, width, ...B.groups.map(g => g.s.id + ':' + g.photos.map(p => p.id).join())].join('|');
+  const sig = [B.view, B.layout, width, ...B.groups.map(g => g.s.id + ':' + g.view.map(p => p.id + (B.kin.get(p.id)?.folded ? 'z' : '')).join())].join('|');
   if (sig === F.sig) return dressAll();
   // to samo zdjęcie zostaje na górze ekranu, gdy lista się zmieni
   const y0 = scroller.scrollTop - flowBox.offsetTop, was = F.sig && y0 > 0 ? F.items.flatMap(i => i.rows.map(r => [i.y + r.y, r])).find(x => x[0] + x[1].h > y0) : null;
@@ -262,9 +303,10 @@ function arrange() {
   for (const g of B.groups) {
     const rows = []; let at = o.head, row = [], sum = 0;
     const close = h => { rows.push({ y: at, h, photos: row }); at += h + o.gap; row = []; sum = 0; };
-    for (const p of g.photos) {
+    for (const [i, p] of g.view.entries()) {
       row.push(p); sum += p.ratio;
-      if (sum * o.h + o.gap * (row.length - 1) >= room) close((room - o.gap * (row.length - 1)) / sum);
+      // wersji jednego zdjęcia nie dzielimy między wiersze, o ile ten nie zrobi się za niski
+      if (sum * o.h + o.gap * (row.length - 1) >= room && !(mates(p, g.view[i + 1]) && (sum + g.view[i + 1].ratio) * o.h * .65 < room)) close((room - o.gap * (row.length - 1)) / sum);
     }
     if (row.length) close(o.h);
     const height = Math.max(at - o.gap, o.min) + o.pad;
@@ -276,6 +318,8 @@ function arrange() {
   if (was) for (const i of F.items) for (const r of i.rows) if (r.photos.includes(was[1].photos[0]) || r.photos.some(p => p.id === was[1].photos[0].id)) { scroller.scrollTop = flowBox.offsetTop + i.y + r.y + (y0 - was[0]); break; }
   fill();
 }
+/** Czy zdjęcie `b` jest następną rozłożoną wersją zdjęcia `a`. */
+const mates = (a, b) => { const k = b && B.kin.get(a.id); return !!k && !k.folded && k === B.kin.get(b.id); };
 const cell = (p, r, x) => `<span class="ph" data-p="${p.id}" style="left:${x.toFixed(1)}px;width:${(p.ratio * r.h).toFixed(1)}px"><img decoding="async" alt="" draggable="false" src="${pic(p)}"><button class="hit" data-a="look:${p.id}"></button><span class="mk"></span><button class="fv" data-a="fav:${p.id}">${icon('fav')}</button><button class="ck" data-a="pick:${p.id}"><span>${icon('keep')}</span></button></span>`;
 function groupHead(g) {
   const full = g.photos.every(p => B.picked.has(p.id)), many = `<button class="many" data-a="many:${g.s.id}">${full ? 'Odznacz sesję' : 'Zaznacz sesję'}</button>`;
@@ -300,8 +344,15 @@ function fill() {
       if (F.nodes.has(rk)) return;
       const el = document.createElement('div'); let x = i.x;
       el.className = 'ln'; el.style.cssText = `top:${r.y}px;height:${r.h}px`;
-      el.innerHTML = r.photos.map(p => { const c = cell(p, r, x); x += p.ratio * r.h + i.gap; return c; }).join('');
-      for (const c of el.children) dressCell(c);
+      let from = x; const under = [], over = [];
+      const cells = r.photos.map((p, n) => {
+        const c = cell(p, r, x), next = r.photos[n + 1]; x += p.ratio * r.h + i.gap;
+        if (mates(p, next)) over.push(`<span class="knotat" style="left:${(x - i.gap / 2).toFixed(1)}px">${knot(`data-a="knot:${p.id}"`)}</span>`);
+        else { if (B.kin.has(p.id) && !B.kin.get(p.id).folded) under.push(`<span class="kinplate" style="left:${(from - 5).toFixed(1)}px;width:${(x - i.gap - from + 10).toFixed(1)}px"></span>`); from = x; }
+        return c;
+      });
+      el.innerHTML = [...under, ...cells, ...over].join('');
+      for (const c of el.querySelectorAll('.ph')) dressCell(c);
       F.nodes.set(rk, el); box.append(el);
     });
   }
@@ -310,15 +361,24 @@ function fill() {
 /** Oznaczenie, serduszko i zaznaczenie na gotowym zdjęciu. */
 function dressCell(el) {
   const p = B.byId.get(+el.dataset.p); if (!p) return;
-  const on = B.picked.has(p.id), [, hit, mk, fv, ck] = el.children;
-  el.className = `ph${(B.view === 'favs' ? !p.fav : p.mark === 'drop') ? ' out' : ''}${on ? ' chosen' : ''}`;
+  const kin = B.kin.get(p.id), width = parseFloat(el.style.width), on = kinIds(p.id).some(id => B.picked.has(id)), [, hit, mk, fv, ck] = el.children;
+  el.className = `ph${kin?.folded ? ' pile' : ''}${kin && width < (kin.folded ? 90 + kin.u.length * 75 : 150) ? ' narrow' : ''}${kin && width < 190 ? ' tiny' : ''}${(B.view === 'favs' ? !p.fav : B.view !== 'drops' && p.mark === 'drop') ? ' out' : ''}${on ? ' chosen' : ''}`;
   hit.setAttribute('aria-label', [p.name, p.s.name, LABELS[p.mark], p.score == null ? '' : 'ocena ' + p.score].filter(Boolean).join(', '));
   mk.className = 'mk ' + p.mark; put(mk, p.mark === 'none' ? '' : icon(p.mark));
   for (const [b, v, label] of [[fv, p.fav, p.fav ? 'Usuń z ulubionych' : 'Dodaj do ulubionych'], [ck, on, on ? 'Odznacz zdjęcie' : 'Zaznacz zdjęcie']]) {
     b.classList.toggle('on', v); b.setAttribute('aria-pressed', v); b.setAttribute('aria-label', label); b.title = label;
   }
   ck.classList.toggle('soft', !on && B.picked.size > 0);
+  if (!kin) return;
+  const name = versionName(kin.u, p), html = kin.folded ? pileButton(kin.u.length, `data-a="knot:${p.id}"`) + versionSwitch(kin, p)
+    : `<span class="lab">${name}${p.score == null ? '' : ` <b>${p.score}</b>`}${p === kin.u[0] ? '' : gain(p.score, kin.u[0].score)}</span>`;
+  // przyciski wersji leżą bezpośrednio na zdjęciu, za stałymi pięcioma elementami
+  if (el._kin === html) return;
+  el._kin = html;
+  while (el.children.length > 5) el.lastChild.remove();
+  el.insertAdjacentHTML('beforeend', html);
 }
+const versionSwitch = (kin, p) => switcher(kin.u.map(x => [versionName(kin.u, x), x.score, x === p, x.mark === 'none' ? null : x.mark, `data-a="version:${x.id}" data-l="version:${x.id}"`]));
 function dressAll() { fill(); for (const c of flowBox.querySelectorAll('.ph')) dressCell(c); }
 const spotOf = id => { for (const i of F.items) for (const [n, r] of i.rows.entries()) { const c = r.photos.findIndex(p => p.id === id); if (c >= 0) return { i, n, r, c }; } return null; };
 /** Przewija tylko wtedy, gdy zdjęcia nie widać w całości. */
@@ -335,13 +395,13 @@ const padTop = () => parseFloat(getComputedStyle(scroller).paddingTop);
 function renderLib() {
   if (!S.lib) return;
   compute();
-  const focus = document.activeElement?.dataset?.a, favs = B.view === 'favs', scene = B.layout === 'scene' || favs, sessions = B.view === 'sessions', some = B.photos.length > 0;
-  const mode = `${scene ? 'scene' : 'wall'} ${B.view}${some ? '' : ' none'}`;
+  const focus = document.activeElement?.dataset?.a, favs = B.view === 'favs', drops = B.view === 'drops', scene = B.layout === 'scene' || favs, sessions = B.view === 'sessions', some = B.photos.length > 0 || drops && B.drops.length > 0;
+  const mode = `${scene ? 'scene' : 'wall'} ${drops ? 'photos drops' : B.view}${some ? '' : ' none'}`;
   if (lib.className !== mode) { lib.className = mode; scroller.scrollTop = 0; F.sig = ''; B.at = null; }
   const cur = B.list.find(s => s.id === B.sel) ?? (B.list.includes(B.hero) ? B.hero : B.list[0]);
   put(region('brand'), scene ? brand() : '');
-  put(region('toggle'), [['sessions', 'Sesje'], ['photos', 'Wszystkie zdjęcia'], ['favs', 'Ulubione']].map(([k, t]) => `<button class="h" data-a="view:${k}" aria-pressed="${B.view === k}">${t}</button>`).join(''));
-  put(region('right'), `${scene || !some ? '' : sorter()}${favs ? '' : `<div class="bar" role="group" aria-label="Układ">${[['scene', 'Scena'], ['wall', 'Oś czasu']].map(([k, t]) => `<button class="h ic" ${act('layout:' + k, t, `aria-pressed="${B.layout === k}"`)}>${icon(k)}</button>`).join('')}</div>`}<button class="bar solo add" ${act('add', 'Dodaj folder')}>${icon('add')}<span>Dodaj folder</span></button><button class="bar round" ${act('tools', 'Ustawienia')}>${icon('set')}</button>`);
+  put(region('toggle'), [['sessions', 'Sesje'], ['photos', 'Wszystkie<i> zdjęcia</i>'], ['favs', 'Ulubione']].map(([k, t]) => `<button class="h" data-a="view:${k}" aria-pressed="${B.view === k}">${t}</button>`).join(''));
+  put(region('right'), `${scene || !some ? '' : sorter()}${favs ? '' : `<div class="bar" role="group" aria-label="Układ">${[['scene', 'Scena'], ['wall', 'Oś czasu']].map(([k, t]) => `<button class="h ic" ${act('layout:' + k, t, `aria-pressed="${B.layout === k}"`)}>${icon(k)}</button>`).join('')}</div>`}<button class="bar solo bin" ${act('drops', 'Odrzucone ze wszystkich sesji', `aria-pressed="${drops}"`)}>${icon('bin')}<span>Odrzucone</span>${B.drops.length ? `<b>${B.drops.length}</b>` : ''}</button><button class="bar solo cam" ${act('camera', 'Pobierz zdjęcia z aparatu przez Bluetooth i Wi-Fi')}>${icon('cam')}<span data-cam-badge>Z aparatu</span></button><button class="bar solo add" ${act('add', 'Dodaj folder')}>${icon('add')}<span>Dodaj folder</span></button><button class="bar round" ${act('tools', 'Ustawienia')}>${icon('set')}</button>`);
   put(region('low'), some ? (scene ? sorter() : '') + filters() : '');
   put(region('slot'), slot());
   put(region('rail'), scene ? '' : rail());
@@ -355,11 +415,12 @@ function renderLib() {
   put(region('tape'), scene && sessions ? B.list.map(s => `<button class="t" data-a="sel:${s.id}" data-s="${s.id}"><img loading="lazy" alt="" src="${pic(s.cover)}"><span class="mini">${smallStar(s)}</span><span class="lund"><b>${esc(s.name)}</b><span class="two"><span>${s.short}</span><span>${status(s)}</span></span>${s.left ? segs(s) : ''}</span></button>`).join('') : '');
   for (const t of region('tape').children) { const on = +t.dataset.s === cur?.id; t.classList.toggle('sel', on); t.setAttribute('aria-pressed', on); }
   sync(region('mosaic'), !scene && sessions ? wall() : []);
-  put(region('title'), favs && !e ? `<h1>Ulubione</h1><p>${sessionsWord(B.stars.filter(s => s.star).length)} i ${photosWord(B.shown.filter(p => p.fav).length)}</p>` : '');
+  put(region('title'), drops && !e ? dropsHead() : favs && !e ? `<h1>Ulubione</h1><p>${sessionsWord(B.stars.filter(s => s.star).length)} i ${photosWord(B.shown.filter(p => p.fav).length)}</p>` : '');
   region('starred').hidden = !B.stars.length;
   put(region('starsum'), `<h2>Ulubione sesje</h2><p>${sessionsWord(B.stars.filter(s => s.star).length)}</p>`);
   sync(region('duo'), B.stars.map(s => card2(s)));
   if (sessions) { F.sig = ''; F.items = []; F.nodes.clear(); flowBox.replaceChildren(); flowBox.style.height = ''; } else arrange();
+  camBadge();
   markNow();
   renderPlaces();
   renderMoved();
@@ -368,7 +429,7 @@ function renderLib() {
 function renderPlaces() {
   put($('places'), `<h3>Foldery w bibliotece</h3>${B.places.map(p => `<div class="row"><span>${esc(p.path)}${p.offline ? ` <em>${away(p).toLowerCase()}</em>` : ''}</span><button class="soft" data-place="${esc(p.path)}">Usuń z listy</button></div>`).join('') || '<p class="dim">Nie dodano jeszcze żadnego.</p>'}
     <p class="dim">Usunięcie z listy nie rusza zdjęć ani oznaczeń.</p><button id="libRefresh" class="soft">Odśwież bibliotekę</button>
-    <p class="dim">Klawisze: 1, 2, 3 zmienia widok. Strzałki chodzą po zdjęciach i sesjach, Enter otwiera, spacja zaznacza, H dodaje do ulubionych, Ctrl+A zaznacza wszystko, Esc cofa.</p>`);
+    <p class="dim">Klawisze: 1, 2, 3 zmienia widok, 4 pokazuje odrzucone. Strzałki chodzą po zdjęciach i sesjach, Enter otwiera, spacja zaznacza, H dodaje do ulubionych, Ctrl+A zaznacza wszystko, Esc cofa.</p>`);
 }
 
 /* Zdjęcia przeniesione poza programem. Bez zgody niczego nie zmieniamy, a plików nie ruszamy nigdy. */
@@ -411,7 +472,7 @@ function pull() {
         const a = await invoke('library', { rev: B.rev });
         if (!a) return;
         const ended = a.job?.ended && B.job && !B.job.ended;
-        Object.assign(B, { stamp: a.stamp, scan: a.scan, busy: a.refreshing, job: a.job, moved: a.moved ?? null });
+        Object.assign(B, { stamp: a.stamp, scan: a.scan, busy: a.refreshing, job: a.job, moved: a.moved ?? null, restorable: !!a.restorable });
         if (a.data) { digest(a.data); B.rev = a.rev; if (B.errors.length && S.note !== B.errors[0]) { S.note = B.errors[0]; note(); } }
         if (ended) afterJob().catch(showError);
         renderLib();
@@ -421,11 +482,13 @@ function pull() {
     } catch (e) { showError(e); } finally { pulling = null; }
   })();
 }
+/** Po zmianie „Pokazuj zdjęcia” liczymy bibliotekę od nowa ze świeżych danych. */
+async function recount() { while (pulling) await pulling; B.rev = 0; await pull(); }
 async function again() { while (pulling) await pulling; await pull(); }
 /** Otwarta selekcja mogła stracić lub zyskać pliki. Czekamy, aż nic jej nie zajmuje. */
-async function afterJob() {
+async function afterJob(text = '') {
   while (!S.lib && (pending.length || !$('crop').hidden || !$('light').hidden || $('confirm').open || !$('busy').hidden)) await new Promise(r => setTimeout(r, 200));
-  if (!S.lib) await load(S.root);
+  if (!S.lib) await load(S.root, text);
 }
 async function openLibrary(text = '') {
   S.note = text;
@@ -471,15 +534,50 @@ async function addPlace() {
   } catch (e) { showError(e); }
 }
 
+/* Odrzucone ze wszystkich sesji */
+function askBin() {
+  const list = binned();
+  if (!list.length) return;
+  $('summary').textContent = `${pl(list.length, 'ujęcie', 'ujęcia', 'ujęć')} z ${pl(new Set(list.map(p => p.s)).size, 'sesji', 'sesji', 'sesji')} · ${mb(binSize(list))}`;
+  $('confirm').showModal();
+}
+async function binAll() {
+  $('confirm').close();
+  const ids = binned().map(p => p.id);
+  if (!ids.length) return;
+  try {
+    const r = await busy('Przenoszę pliki do Kosza', () => invoke('library_purge', { ids, raw: S.pairs }));
+    B.picked.clear();
+    S.note = [`Przeniesiono do Kosza: ${pl(r.moved.length, 'plik', 'pliki', 'plików')}.`, r.failed.length && `Pominięto: ${r.failed.length}. ${r.failed[0]}`, r.warnings[0]].filter(Boolean).join(' ');
+    note();
+  } catch (e) { showError(e); }
+  await again();
+}
+async function unbinAll() {
+  try {
+    const [n, warning] = await busy('Przywracam pliki z Kosza', () => invoke('library_restore'));
+    S.note = `Przywrócono ${pl(n, 'plik', 'pliki', 'plików')}. ${warning || ''}`;
+    note();
+  } catch (e) { showError(e); }
+  await again();
+}
+async function undrop(ids) {
+  try { await invoke('library_undrop', { ids }); ids.forEach(id => B.picked.delete(id)); } catch (e) { showError(e); }
+  await again();
+}
+
 /* Zaznaczanie i ulubione */
+/** Zwinięty stos zaznacza się w całości, żeby kopia nie została bez oryginału. */
+const kinIds = id => { const k = B.kin.get(id); return k?.folded ? k.u.map(p => p.id) : [id]; };
 function pick2(id, range) {
-  const list = B.shown.map(p => p.id), a = list.indexOf(B.last), b = list.indexOf(id);
-  if (range && a >= 0 && b >= 0) list.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(x => B.picked.add(x));
-  else if (!B.picked.delete(id)) B.picked.add(id);
+  const list = B.line.map(p => p.id), a = list.indexOf(B.last), b = list.indexOf(id);
+  if (range && a >= 0 && b >= 0) list.slice(Math.min(a, b), Math.max(a, b) + 1).flatMap(kinIds).forEach(x => B.picked.add(x));
+  else pickMany(kinIds(id), true);
   B.last = id;
 }
-function pickMany(ids) {
-  const full = ids.every(id => B.picked.has(id));
+/** `any`: odznacza już wtedy, gdy zaznaczona jest choć część. */
+function pickMany(ids, any = false) {
+  const full = ids[any ? 'some' : 'every'](id => B.picked.has(id));
   for (const id of ids) if (full) B.picked.delete(id); else B.picked.add(id);
 }
 async function heart(p) {
@@ -506,7 +604,11 @@ function jump(s) {
 }
 
 const ACTS = {
-  view: v => { B.view = v; B.touched.clear(); },
+  view: v => { if (v !== B.view && (v === 'drops' || B.view === 'drops')) B.picked.clear(); B.view = v; B.touched.clear(); },
+  drops: () => ACTS.view('drops'),
+  bin: () => { askBin(); return false; },
+  unbin: () => { unbinAll(); return false; },
+  undrop: () => { undrop([...B.picked]); return false; },
   layout: v => { B.layout = v; keepLook(); },
   rail: v => { B.rail = v; keepLook(); },
   dirs: () => { B.rail = 'dirs'; if (B.view === 'favs') B.view = 'photos'; B.layout = 'wall'; keepLook(); },
@@ -516,6 +618,7 @@ const ACTS = {
   filter: v => { const i = v.indexOf(':'), k = v.slice(0, i), x = v.slice(i + 1); if (B.f[k] === x) delete B.f[k]; else B.f[k] = x; },
   unfilter: k => { delete B.f[k]; },
   wipe: () => { B.f = {}; },
+  show: v => { showOnly(v); },
   fold: d => { if (B.shut[d]) delete B.shut[d]; else B.shut[d] = true; keepLook(); },
   sel: id => { B.sel = +id; },
   see: id => { const s = session(id); if (!s) return; B.view = 'photos'; renderLib(); jump(s); return false; },
@@ -527,10 +630,14 @@ const ACTS = {
   look: (id, e) => { B.focus = +id; if (!B.picked.size) { openLook(+id); return false; } pick2(+id, e.shiftKey); },
   pick: (id, e) => { B.focus = +id; pick2(+id, e.shiftKey); },
   many: id => pickMany(B.groups.find(g => g.s.id === +id).photos.map(p => p.id)),
+  knot: id => { const k = B.kin.get(+id); if (k) fold(k.key); B.focus = +id; },
+  version: id => { const k = B.kin.get(+id), p = B.byId.get(+id); if (k) showVersion(k.key, p); B.focus = p.id; },
+  foldall: v => { foldAll(!!v); },
   all: () => B.shown.forEach(p => B.picked.add(p.id)),
   none: () => B.picked.clear(),
   into: () => { openInto(); return false; },
   add: () => { addPlace(); return false; },
+  camera: () => { camOpen(); return false; },
   refresh: () => { invoke('library_refresh').then(again).catch(showError); return false; },
   tools: () => { options($('tools').hidden); return false; },
   showjob: () => { const id = B.job.to; closeJob(); B.view = 'sessions'; B.f = {}; B.sel = id; renderLib(); if (B.layout === 'wall') jump(session(id)); else region('tape').querySelector('.sel')?.scrollIntoView({ block: 'nearest', inline: 'center' }); return false; },
@@ -582,7 +689,7 @@ function walk(k) {
   const spot = B.focus != null && spotOf(B.focus);
   let next;
   if (!spot) next = (F.items.find(i => flowBox.offsetTop + i.y + i.height > scroller.scrollTop + padTop()) ?? F.items[0])?.rows[0].photos[0];
-  else if (k === 'arrowleft' || k === 'arrowright') next = B.shown[B.shown.findIndex(p => p.id === B.focus) + (k === 'arrowright' ? 1 : -1)];
+  else if (k === 'arrowleft' || k === 'arrowright') next = B.line[B.line.findIndex(p => p.id === B.focus) + (k === 'arrowright' ? 1 : -1)];
   else {
     const rows = F.items.flatMap(i => i.rows), r = rows[rows.indexOf(spot.r) + (k === 'arrowdown' ? 1 : -1)];
     if (r) {
@@ -598,7 +705,7 @@ function focusPhoto(id) {
 }
 function libKey(e) {
   const k = e.key.toLowerCase(), arrow = k.startsWith('arrow');
-  if ($('into').open || $('moves').open || e.altKey || e.metaKey) return;
+  if ($('into').open || $('moves').open || $('confirm').open || e.altKey || e.metaKey) return;
   if ($('look').open) return lookKey(e, k);
   if (e.ctrlKey) {
     if (k === 'a' && B.view !== 'sessions' && B.shown.length) { e.preventDefault(); ACTS.all(); renderLib(); }
@@ -611,8 +718,8 @@ function libKey(e) {
     return renderLib();
   }
   if (!$('tools').hidden || B.menu) return;
-  if ('123'.includes(k)) { ACTS.view(['sessions', 'photos', 'favs'][k - 1]); return renderLib(); }
-  if (!B.photos.length) return;
+  if ('1234'.includes(k)) { ACTS.view(['sessions', 'photos', 'favs', 'drops'][k - 1]); return renderLib(); }
+  if (!B.photos.length && B.view !== 'drops') return;
   if (B.view === 'sessions') {
     if (B.layout === 'scene') {
       const i = B.list.findIndex(s => s.id === (B.sel ?? B.hero?.id)), next = B.list[(i < 0 ? 0 : i) + ({ arrowright: 1, arrowleft: -1 }[k] ?? 0)];
@@ -643,14 +750,14 @@ flowBox.addEventListener('focusin', e => { const p = e.target.closest('.ph'); if
 /* Duży podgląd */
 const look = $('look');
 function openLook(id) {
-  B.look = { id, list: B.shown.map(p => p.id), zoom: null };
+  B.look = { id, list: B.line.map(p => p.id), zoom: null };
   look.showModal();
   look.focus();
   renderLook();
 }
 function renderLook() {
   const L = B.look; if (!L) return;
-  const p = B.byId.get(L.id), i = L.list.indexOf(L.id);
+  const p = B.byId.get(L.id), i = L.list.indexOf(L.id), kin = p && B.kin.get(p.id);
   if (!p) return look.close();
   if (L.shown !== p.id) {
     L.shown = p.id; L.zoom = null; L.info = '';
@@ -662,8 +769,8 @@ function renderLook() {
     L.pre = [L.list[i + 1], L.list[i - 1]].filter(x => x != null && B.byId.has(x)).map(x => { const img = new Image(); img.src = pic(B.byId.get(x), 'lview'); return img; });
   }
   put(look.querySelector('.top'), `<span class="who"><b>${esc(p.name)}</b><span>${[p.s.name, `${day(p.time)}, ${hour(p.time)}`, p.cam, p.lens].filter(Boolean).map(esc).join(', ')}</span><span>${esc(L.info || ' ')}</span></span>
-    <span class="tags">${p.mark === 'none' ? '' : tag(p.mark)}${p.score == null ? '' : `<span class="tag">Ocena ${p.score}</span>`}<span class="tag">${i + 1} z ${L.list.length}</span></span>
-    <span class="bar tools2"><button class="h ic${p.fav ? ' on' : ''}" data-l="fav" aria-pressed="${p.fav}" aria-label="Ulubione" title="Ulubione (H)">${icon('fav')}</button><button class="h ic" data-l="zoom" aria-pressed="${!!L.zoom}" aria-label="Powiększ 100%" title="Powiększ 100% (spacja)">${icon('zoom')}</button><button class="h ic" data-l="reveal" aria-label="Pokaż w folderze" title="Pokaż w folderze">${icon('dir')}</button><button class="h ic" data-l="close" aria-label="Zamknij" title="Zamknij (Esc)">${icon('drop')}</button></span>`);
+    <span class="tags">${kin ? versionSwitch(kin, p) : ''}${p.mark === 'none' ? '' : tag(p.mark)}${p.score == null ? '' : `<span class="tag">Ocena ${p.score}</span>`}<span class="tag">${i + 1} z ${L.list.length}</span></span>
+    <span class="bar tools2">${B.view === 'drops' ? '<button class="h" data-l="undrop" title="Zdjęcie zostanie na dysku">Cofnij odrzucenie</button>' : ''}<button class="h ic${p.fav ? ' on' : ''}" data-l="fav" aria-pressed="${p.fav}" aria-label="Ulubione" title="Ulubione (H)">${icon('fav')}</button><button class="h ic" data-l="zoom" aria-pressed="${!!L.zoom}" aria-label="Powiększ 100%" title="Powiększ 100% (spacja)">${icon('zoom')}</button><button class="h ic" data-l="reveal" aria-label="Pokaż w folderze" title="Pokaż w folderze">${icon('dir')}</button><button class="h ic" data-l="close" aria-label="Zamknij" title="Zamknij (Esc)">${icon('drop')}</button></span>`);
   look.querySelector('[data-l=prev]').disabled = i <= 0;
   look.querySelector('[data-l=next]').disabled = i >= L.list.length - 1;
   look.querySelector('[data-l=enter]').disabled = p.s.offline;
@@ -694,6 +801,13 @@ const pointer = e => { const r = look.querySelector('.view').getBoundingClientRe
 const LOOK = {
   prev: () => turnLook(-1), next: () => turnLook(1), close: () => look.close(), zoom: () => zoomLook(),
   fav: () => { heart(B.byId.get(B.look.id)); renderLook(); },
+  version: id => {
+    const L = B.look, k = B.kin.get(+id), p = B.byId.get(+id); if (!k || !p) return;
+    // zwinięta wersja zajmuje na liście miejsce tej, którą zastępuje
+    if (!L.list.includes(p.id)) L.list[L.list.indexOf(L.id)] = p.id;
+    showVersion(k.key, p); L.id = p.id; renderLook();
+  },
+  undrop: async () => { const L = B.look, i = L.list.indexOf(L.id), id = L.id, next = L.list[i + 1] ?? L.list[i - 1]; await undrop([id]); if (B.look !== L || B.drops.some(p => p.id === id)) return; L.list.splice(i, 1); if (next == null) return look.close(); L.id = next; renderLook(); },
   reveal: () => invoke('library_reveal', { id: B.look.id }).catch(e => { look.close(); showError(e); }),
   enter: () => { const p = B.byId.get(B.look.id); look.close(); enter(p.s, p).catch(showError); },
 };
@@ -701,7 +815,7 @@ look.addEventListener('click', e => {
   const b = e.target.closest('[data-l]');
   // po kliknięciu myszą spacja i Enter mają działać na zdjęcie, a nie na ostatni przycisk
   if (e.detail) look.focus();
-  if (b) { if (!b.disabled) LOOK[b.dataset.l](); } else if (e.target.closest('.view')) zoomLook(pointer(e));
+  if (b) { if (!b.disabled) { const [name, id] = b.dataset.l.split(':'); LOOK[name](id); } } else if (e.target.closest('.view')) zoomLook(pointer(e));
 });
 look.addEventListener('mousemove', e => { if (B.look?.zoom) { B.look.zoom = pointer(e); panLook(); } });
 function lookKey(e, k) {
@@ -721,6 +835,11 @@ look.addEventListener('close', () => {
   if (id != null) focusPhoto(id);
 });
 
+/* Listy miejsc i sesji do wyboru, także na ekranie importu */
+const reachable = () => folders().filter(x => !B.places.some(p => p.offline && within(x, p.path)));
+const placeButtons = now => reachable().map(x => `<button data-into="${esc(x)}" aria-pressed="${x === now}" title="${esc(x)}" style="padding-left:${14 + (chain(placeOf(x), x).length - 1) * 20}px">${icon('dir')}<span>${esc(nameOf(x))}</span></button>`).join('');
+const targetButtons = now => [...B.sessions].filter(s => !s.offline).sort((a, b) => b.end - a.end).map(s => `<button data-target="${s.id}" aria-pressed="${s.id === now}" title="${esc(s.root)}"><img loading="lazy" alt="" src="${pic(s.cover)}"><span><b>${esc(s.name)}</b><small>${esc(s.dir ? crumbs(s.dir) : s.root)}</small></span></button>`).join('');
+
 /* Okno „Dodaj do folderu” */
 const into = $('into');
 function openInto() {
@@ -738,11 +857,11 @@ function openInto() {
 }
 function renderInto() {
   const d = B.into; if (!d) return;
-  const away = path => B.places.some(p => p.offline && within(path, p.path)), pressed = (id, on) => $(id).setAttribute('aria-pressed', on);
+  const pressed = (id, on) => $(id).setAttribute('aria-pressed', on);
   pressed('intoNew', d.fresh); pressed('intoOld', !d.fresh); pressed('intoMove', d.move); pressed('intoCopy', !d.move);
   $('intoFresh').hidden = !d.fresh; $('intoThere').hidden = d.fresh;
-  put($('intoPlaces'), folders().filter(x => !away(x)).map(x => `<button data-into="${esc(x)}" aria-pressed="${x === d.place}" title="${esc(x)}" style="padding-left:${14 + (chain(placeOf(x), x).length - 1) * 20}px">${icon('dir')}<span>${esc(nameOf(x))}</span></button>`).join(''));
-  put($('intoTargets'), [...B.sessions].filter(s => !s.offline).sort((a, b) => b.end - a.end).map(s => `<button data-target="${s.id}" aria-pressed="${s.id === d.target}" title="${esc(s.root)}"><img loading="lazy" alt="" src="${pic(s.cover)}"><span><b>${esc(s.name)}</b><small>${esc(s.dir ? crumbs(s.dir) : s.root)}</small></span></button>`).join(''));
+  put($('intoPlaces'), placeButtons(d.place));
+  put($('intoTargets'), targetButtons(d.target));
   const name = d.name.trim(), c = d.check, wait = d.fresh && !name || !d.fresh && d.target == null;
   $('intoPath').textContent = d.fresh ? `${crumbs(d.place)} › ${name || '…'}` : '';
   $('intoSaid').textContent = wait ? d.fresh ? 'Podaj nazwę nowego folderu.' : 'Wybierz folder z listy.' : d.error ? d.error : !c ? '' : !c.go ? 'Te zdjęcia już są w tym folderze.'

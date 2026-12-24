@@ -1,6 +1,6 @@
 //! Biblioteka w oknie: lista sesji i zdjęć, odświeżanie w tle oraz przenoszenie do innych folderów.
 use crate::{App, Shared, log, shell};
-use photoselector_core::{library::{self, Index, Progress, Saved}, lock, moves::{self, Lost, Shots}, scan::{self, FileRef, Shot}, store::{self, Mark, Placed}, transfer::{self, Put}, trashing};
+use photoselector_core::{library::{self, Index, Progress, Saved}, lock, moves::{self, Lost, Shots}, scan::{self, FileRef, Shot}, store::{self, Fate, Mark, Placed}, transfer::{self, Put}, trashing};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -37,6 +37,8 @@ pub struct Library {
     ids: Mutex<HashMap<String, u32>>,
     job: Mutex<Option<Job>>,
     stop: AtomicBool,
+    /// Ostatnio wyrzucone z biblioteki, do przywrócenia.
+    binned: Mutex<Option<Binned>>,
 }
 
 #[derive(Default)]
@@ -70,8 +72,8 @@ struct SessionRow {
     opened: u64,
 }
 
-/// numer, nazwa, sesja, czas, proporcje, aparat, obiektyw, oznaczenie, ulubione, ocena, bajty, rodzaje plików
-type Row = (u32, String, usize, i64, f32, usize, usize, Option<Mark>, bool, Option<u8>, u64, u8);
+/// numer, nazwa, sesja, czas, proporcje, aparat, obiektyw, oznaczenie, ulubione, ocena, bajty, rodzaje plików, bajty RAW-a, który ma JPG
+type Row = (u32, String, usize, i64, f32, usize, usize, Option<Mark>, bool, Option<u8>, u64, u8, u64);
 
 #[derive(Default, Serialize)]
 struct Data {
@@ -116,6 +118,14 @@ struct Job {
     steps: Vec<Step>,
 }
 
+struct Binned {
+    items: trashing::Items,
+    /// Sesja i pliki ujęcia, najpierw ten, przy którym zapisano oznaczenie.
+    shots: Vec<(PathBuf, Vec<PathBuf>)>,
+    /// Ujęcia zapisane w historii jako usunięte JPG.
+    gone: Vec<String>,
+}
+
 /// Zdjęcia przeniesione poza programem, które się odnalazły. Bez zgody użytkownika nic z nimi nie robimy.
 #[derive(Clone, Default, PartialEq, Serialize)]
 struct Offer {
@@ -138,6 +148,8 @@ pub struct Answer {
     refreshing: bool,
     job: Option<JobRow>,
     moved: Option<Offer>,
+    /// Czy da się przywrócić ostatnio wyrzucone.
+    restorable: bool,
 }
 
 fn now() -> u64 {
@@ -162,7 +174,7 @@ impl Library {
         Self {
             saved: Mutex::new(saved), index: Mutex::new(app.read_file(INDEX).ok().flatten().unwrap_or_default()), scores: Mutex::new(scores),
             offline: Mutex::default(), gone: Mutex::default(), lost: Mutex::new(app.read_file(LOST).unwrap_or_else(|e| { log::write("BŁĄD", &e); None }).unwrap_or_default()), offer: Mutex::default(), view: Mutex::default(), rev: AtomicU64::new(0), building: Mutex::new(()), refreshing: AtomicBool::new(false), again: AtomicBool::new(false),
-            progress: Mutex::default(), ids: Mutex::default(), job: Mutex::new(None), stop: AtomicBool::new(false),
+            progress: Mutex::default(), ids: Mutex::default(), job: Mutex::new(None), stop: AtomicBool::new(false), binned: Mutex::default(),
         }
     }
     /// Ten sam numer dla tego samego pliku, dopóki program działa.
@@ -246,7 +258,7 @@ impl Library {
                     v.spots.insert(id, (at, shot.id));
                     let kinds = shot.files().fold(0, |k, f| k | match photoselector_core::meta::ext(Path::new(&f.rel)).as_str() { "raf" => 2, "nef" => 4, "arw" => 8, _ => 1 });
                     v.data.shots.push((id, shot.name.clone(), at, shot.time.unwrap_or(f.mtime as i64 / 1000), shot.ratio.unwrap_or(1.5).clamp(0.3, 4.0), number(0, &shot.camera), number(1, &shot.lens),
-                        known.get(&f.rel).copied(), saved.photos.contains(&library::heart(&s.root, shot)), scores.get(&app.store.stamp(&s.root, f)).map(|v| v.round() as u8), shot.files().map(|f| f.size).sum(), kinds));
+                        known.get(&f.rel).copied(), saved.photos.contains(&library::heart(&s.root, shot)), scores.get(&app.store.stamp(&s.root, f)).map(|v| v.round() as u8), shot.files().map(|f| f.size).sum(), kinds, shot.raw.as_ref().filter(|_| shot.jpg.is_some()).map_or(0, |f| f.size)));
                 }
                 let (id, low) = (self.session_id(&s.root), library::low(&s.root));
                 v.data.sessions.push(SessionRow { id, root: s.root.clone(), place, star: saved.sessions.contains(&low), opened: opened.get(&low).copied().unwrap_or(0) });
@@ -518,7 +530,7 @@ pub fn library_forget(app: Shared) -> Result<(), String> {
 }
 
 /// Odświeża w tle. Prośba w trakcie odświeżania powtórzy je na końcu.
-fn refresh(app: &Arc<App>) {
+pub fn refresh(app: &Arc<App>) {
     app.library.again.store(true, Ordering::SeqCst);
     if app.library.refreshing.swap(true, Ordering::SeqCst) {
         return;
@@ -545,7 +557,7 @@ pub fn library(rev: u64, app: Shared) -> Answer {
     Answer {
         rev: new, stamp: app.session, data: (new != rev).then(|| serde_json::to_value(&v.data).ok()).flatten(),
         scan: lock(&l.progress).as_ref().map(|p| (p.done.load(Ordering::Relaxed), p.total.load(Ordering::Relaxed))),
-        refreshing: l.refreshing.load(Ordering::SeqCst), job: lock(&l.job).as_ref().map(|j| j.row.clone()), moved: lock(&l.offer).clone(),
+        refreshing: l.refreshing.load(Ordering::SeqCst), job: lock(&l.job).as_ref().map(|j| j.row.clone()), moved: lock(&l.offer).clone(), restorable: lock(&l.binned).is_some(),
     }
 }
 
@@ -558,17 +570,20 @@ pub fn library_refresh(app: Shared) {
 
 #[tauri::command(async)]
 pub fn library_add(path: String, app: Shared) -> Result<bool, String> {
-    let place = std::path::absolute(&path).map_err(|e| e.to_string())?;
+    add(app.inner(), Path::new(&path))
+}
+pub fn add(app: &Arc<App>, path: &Path) -> Result<bool, String> {
+    let place = std::path::absolute(path).map_err(|e| e.to_string())?;
     if !place.is_dir() {
-        return Err(format!("Nie ma folderu {path}"));
+        return Err(format!("Nie ma folderu {}", path.display()));
     }
     let mut added = false;
-    app.library.change(&app, |s| added = s.add(&place))?;
+    app.library.change(app, |s| added = s.add(&place))?;
     if added {
         log::write("BIBLIOTEKA", &format!("dodano {}", place.display()));
-        app.library.build(&app);
+        app.library.build(app);
     }
-    refresh(app.inner());
+    refresh(app);
     Ok(added)
 }
 
@@ -616,6 +631,12 @@ pub fn library_reveal(id: u32, app: Shared) -> Result<(), String> {
     shell::reveal(&[root.join(f.rel)]).map(|_| ())
 }
 
+/// Numer sesji w tym folderze i liczba jej ujęć.
+#[cfg(test)]
+pub fn session_at(app: &App, root: &Path) -> Option<(u32, usize)> {
+    lock(&app.library.view).sessions.iter().find(|s| s.root == root).map(|s| (s.id, s.shots.len()))
+}
+
 struct Plan {
     target: PathBuf,
     name: String,
@@ -639,43 +660,69 @@ pub struct Order {
     moves: bool,
 }
 
-fn plan(app: &App, o: &Order) -> Result<Plan, String> {
-    let v = lock(&app.library.view).clone();
+/// Folder, do którego mają trafić zdjęcia, już sprawdzony.
+pub struct Room {
+    pub root: PathBuf,
+    /// Istniejący folder na tym samym dysku.
+    pub disk: PathBuf,
+    pub name: String,
+    /// Folderu jeszcze nie ma i trzeba go utworzyć.
+    pub fresh: bool,
+    /// Miejsce na JPG i na RAW.
+    pub homes: (PathBuf, PathBuf),
+}
+
+fn room_in(app: &App, v: &View, target: Option<u32>, place: Option<&Path>, name: &str) -> Result<Room, String> {
     let away = lock(&app.library.offline).clone();
     let gone = lock(&app.library.gone).clone();
-    let (target, disk, name, there) = match o.target {
+    let room = match target {
         Some(id) => {
             let s = v.sessions.iter().find(|s| s.id == id).ok_or("Nie ma już tego folderu")?;
-            (s.root.clone(), s.root.clone(), s.root.file_name().unwrap_or(s.root.as_os_str()).to_string_lossy().into_owned(), Some(s))
+            Room { homes: transfer::homes(&s.root, &s.shots), root: s.root.clone(), disk: s.root.clone(), name: s.root.file_name().unwrap_or(s.root.as_os_str()).to_string_lossy().into_owned(), fresh: false }
         }
         None => {
-            let place = o.place.clone().ok_or("Wybierz folder")?;
+            let place = place.ok_or("Wybierz folder")?;
             // interfejs może wskazać tylko miejsce w bibliotece
             if !v.data.places.iter().any(|p| place.starts_with(&p.path)) || place.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
                 return Err("Tego folderu nie ma w bibliotece".into());
             }
-            if let Some(e) = transfer::wrong_name(&o.name) {
+            if let Some(e) = transfer::wrong_name(name) {
                 return Err(e.into());
             }
             // takie zdjęcia należałyby do sesji z folderu wyżej, a nie do nowej
-            if scan::is_part(&o.name) {
-                return Err(format!("„{}” to nazwa podfolderu z rodzajem plików. Dodaj do niej coś własnego, np. „{} Wyjazd”.", o.name, o.name));
+            if scan::is_part(name) {
+                return Err(format!("„{name}” to nazwa podfolderu z rodzajem plików. Dodaj do niej coś własnego, np. „{name} Wyjazd”."));
             }
-            (place.join(&o.name), place, o.name.clone(), None)
+            let root = place.join(name);
+            Room { homes: (root.clone(), root.clone()), root, disk: place.to_path_buf(), name: name.into(), fresh: true }
         }
     };
-    if gone.iter().any(|p| target.starts_with(p)) || moves::vanished(&disk) {
+    if gone.iter().any(|p| room.root.starts_with(p)) || moves::vanished(&room.disk) {
         return Err("Nie ma już tego folderu".into());
     }
-    if away.iter().any(|p| target.starts_with(p)) || !disk.is_dir() {
+    if away.iter().any(|p| room.root.starts_with(p)) || !room.disk.is_dir() {
         return Err("Dysk z tym folderem jest odłączony".into());
     }
-    if there.is_none() && target.exists() {
-        return Err("Taki folder już tu jest. Wybierz go w zakładce „Istniejący folder”.".into());
+    if room.fresh && room.root.exists() {
+        return Err("Taki folder już tu jest. Wybierz go z listy istniejących.".into());
     }
+    Ok(room)
+}
+/// Sprawdza folder docelowy: istniejącą sesję albo nowy folder `name` w `place`.
+pub fn room(app: &App, target: Option<u32>, place: Option<&Path>, name: &str) -> Result<Room, String> {
+    let v = lock(&app.library.view).clone();
+    room_in(app, &v, target, place, name)
+}
+
+fn plan(app: &App, o: &Order) -> Result<Plan, String> {
+    let v = lock(&app.library.view).clone();
+    let away = lock(&app.library.offline).clone();
+    let gone = lock(&app.library.gone).clone();
+    let Room { root: target, disk, name, fresh, homes } = room_in(app, &v, o.target, o.place.as_deref(), &o.name)?;
+    let there = o.target.and_then(|id| v.sessions.iter().find(|s| s.id == id));
     let sign = |s: &Shot| s.identity().unwrap_or_else(|| format!("{}|{}", s.name.to_lowercase(), s.source().size));
     let mut present: HashSet<String> = there.iter().flat_map(|s| s.shots.iter().map(sign)).collect();
-    let mut p = Plan { homes: there.map_or_else(|| (target.clone(), target.clone()), |s| transfer::homes(&target, &s.shots)), free: transfer::free(&disk), target, name, fresh: there.is_none(), go: vec![], skip: 0, need: 0 };
+    let mut p = Plan { homes, free: transfer::free(&disk), target, name, fresh, go: vec![], skip: 0, need: 0 };
     for id in &o.ids {
         let (s, i) = *v.spots.get(id).ok_or("Lista zdjęć zmieniła się w międzyczasie. Zaznacz je jeszcze raz.")?;
         let (s, shot) = (&v.sessions[s], &v.sessions[s].shots[i]);
@@ -927,6 +974,109 @@ fn undo_copy(app: &App, steps: &[Step], target: &Path) {
     steps.iter().for_each(|_| step(app));
 }
 
+/// Odrzucone ujęcia o podanych numerach, według sesji. Gdy lista jest nieaktualna, nie zwraca żadnego.
+fn rejected(app: &App, ids: &[u32]) -> Result<BTreeMap<PathBuf, Vec<Shot>>, String> {
+    if app.library.working() {
+        return Err("Poczekaj na koniec przenoszenia zdjęć.".into());
+    }
+    let v = lock(&app.library.view).clone();
+    let mut by: BTreeMap<PathBuf, Vec<Shot>> = BTreeMap::new();
+    for id in ids.iter().collect::<HashSet<_>>() {
+        let shot = v.spots.get(id).map(|&(s, i)| (&v.sessions[s], &v.sessions[s].shots[i])).filter(|(s, x)| s.marks.get(&x.source().rel) == Some(&Mark::Drop));
+        let (s, x) = shot.ok_or("Lista zmieniła się w międzyczasie. Niczego nie zmieniono.")?;
+        by.entry(s.root.clone()).or_default().push(x.clone());
+    }
+    Ok(by)
+}
+
+/// Przenosi do Kosza odrzucone ujęcia z wielu sesji naraz. Bez `raw` RAW-y z par zostają.
+#[tauri::command(async)]
+pub fn library_purge(ids: Vec<u32>, raw: bool, app: Shared) -> Result<trashing::Report, String> {
+    let rep = purge(&app, &ids, raw)?;
+    refresh(app.inner());
+    Ok(rep)
+}
+
+fn purge(app: &App, ids: &[u32], raw: bool) -> Result<trashing::Report, String> {
+    let _operation = lock(&app.operation);
+    let by = rejected(app, ids)?;
+    let _task = log::task(format!("przenoszenie do Kosza z biblioteki, ujęć {}", ids.len()));
+    let files: Vec<(&Path, Vec<Vec<FileRef>>)> = by.iter().map(|(root, shots)| (root.as_path(), shots.iter().map(|s| s.doomed(raw).cloned().collect()).collect())).collect();
+    let mut rep = trashing::to_bin_all(&files.iter().map(|(root, f)| (*root, &f[..])).collect::<Vec<_>>())?;
+    if !rep.moved.is_empty() {
+        let moved: HashSet<PathBuf> = rep.moved.iter().map(PathBuf::from).collect();
+        let (mut gone, mut kept) = (vec![], vec![]);
+        for (root, shots) in &by {
+            let mut changes = Changes::new();
+            for s in shots.iter().filter(|s| s.files().any(|f| moved.contains(&root.join(&f.rel)))) {
+                changes.push((root.join(&s.source().rel), None));
+                kept.push((root.clone(), s.files().map(|f| root.join(&f.rel)).collect()));
+                if s.jpg.as_ref().is_some_and(|f| moved.contains(&root.join(&f.rel))) {
+                    gone.extend(s.identity());
+                }
+            }
+            if !changes.is_empty() && let Err(e) = app.store.place_marks(root, &changes) {
+                rep.warnings.push(e);
+            }
+        }
+        // Po przeniesieniu nawet błąd zapisu oznaczeń nie może zgubić opcji przywracania.
+        *lock(&app.library.binned) = (!rep.items.is_empty()).then(|| Binned { items: std::mem::take(&mut rep.items), shots: kept, gone: gone.clone() });
+        if let Err(e) = app.store.change_history(|h| h.extend(gone.into_iter().map(|i| (i, Fate::Gone)))) {
+            rep.warnings.push(e);
+        }
+        for (place, files) in lock(&app.library.index).iter_mut() {
+            files.retain(|e| !moved.contains(&place.join(&e.file.rel)));
+        }
+        let _ = app.store.save_file(INDEX, &*lock(&app.library.index), false);
+        app.library.build(app);
+    }
+    log::write("KOSZ", &format!("z biblioteki przeniesiono plików {}, pominięto {}", rep.moved.len(), rep.failed.len()));
+    for e in rep.failed.iter().chain(&rep.warnings) {
+        log::write("BŁĄD", &format!("Kosz: {e}"));
+    }
+    Ok(rep)
+}
+
+/// Przywraca ostatnio wyrzucone z biblioteki pliki i ich oznaczenia.
+#[tauri::command(async)]
+pub fn library_restore(app: Shared) -> Result<(usize, Option<String>), String> {
+    let r = unbin(&app)?;
+    refresh(app.inner());
+    Ok(r)
+}
+
+fn unbin(app: &App) -> Result<(usize, Option<String>), String> {
+    let _operation = lock(&app.operation);
+    let mut binned = lock(&app.library.binned);
+    let b = binned.as_ref().ok_or("Nie ma czego przywracać")?;
+    let _task = log::task("przywracanie z Kosza do biblioteki".into());
+    let n = trashing::restore(&b.items)?;
+    log::write("KOSZ", &format!("przywrócono do biblioteki plików {n}"));
+    let mut warning = app.store.change_history(|h| b.gone.iter().for_each(|i| { h.remove(i); })).err();
+    let mut by: BTreeMap<&Path, Changes> = BTreeMap::new();
+    for (root, files) in &b.shots {
+        by.entry(root).or_default().push((files[0].clone(), Some(placed(Mark::Drop, files))));
+    }
+    for (root, changes) in by {
+        if let Err(e) = app.store.place_marks(root, &changes) {
+            warning.get_or_insert(e);
+        }
+    }
+    *binned = None;
+    Ok((n, warning))
+}
+
+/// Zdejmuje odrzucenie. Pliki zostają tam, gdzie są.
+#[tauri::command(async)]
+pub fn library_undrop(ids: Vec<u32>, app: Shared) -> Result<(), String> {
+    let _operation = lock(&app.operation);
+    for (root, shots) in rejected(&app, &ids)? {
+        app.store.place_marks(&root, &shots.iter().map(|s| (root.join(&s.source().rel), None)).collect::<Vec<_>>())?;
+    }
+    app.library.build(&app);
+    Ok(())
+}
+
 /// Kończy przenoszenie po bieżącym ujęciu albo zamyka komunikat o wyniku.
 #[tauri::command(async)]
 pub fn transfer_close(app: Shared) {
@@ -935,5 +1085,86 @@ pub fn transfer_close(app: Shared) {
         *job = None;
     } else {
         app.library.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Najmniejszy JPG z aparatem i datą, a dla RAF ten sam JPG jako podgląd.
+    fn photo(raw: bool, second: u8) -> Vec<u8> {
+        let entry = |tag: u16, kind: u16, count: u32, value: u32| [&tag.to_le_bytes()[..], &kind.to_le_bytes(), &count.to_le_bytes(), &value.to_le_bytes()].concat();
+        let mut tiff = b"II*\0\x08\0\0\0\x02\0".to_vec();
+        tiff.extend(entry(0x0110, 2, 6, 56));
+        tiff.extend(entry(0x8769, 4, 1, 38));
+        tiff.extend([0; 4]);
+        tiff.extend([1, 0]);
+        tiff.extend(entry(0x9003, 2, 20, 62));
+        tiff.extend([0; 4]);
+        tiff.extend(b"X-S20\0");
+        tiff.extend(format!("2026:12:24 10:00:{second:02}\0").bytes());
+        let mut jpg = vec![0xff, 0xd8, 0xff, 0xe1];
+        jpg.extend((tiff.len() as u16 + 8).to_be_bytes());
+        jpg.extend(b"Exif\0\0");
+        jpg.extend(tiff);
+        jpg.extend([0xff, 0xda, 0, 0, 0xff, 0xd9, 0, 0, 0, 0]);
+        if !raw {
+            return jpg;
+        }
+        let mut raf = b"FUJIFILMCCD-RAW ".to_vec();
+        raf.resize(84, 0);
+        raf.extend(92u32.to_be_bytes());
+        raf.extend((jpg.len() as u32).to_be_bytes());
+        raf.extend(jpg);
+        raf
+    }
+
+    /// Prawdziwy Kosz, ale wyłącznie na plikach utworzonych przez test w katalogu tymczasowym.
+    #[test]
+    fn rejected_from_two_sessions_go_to_the_bin_and_come_back() {
+        let dir = std::env::temp_dir().join(format!("photoselector-lib-{}-{}", std::process::id(), now()));
+        let place = dir.join("zdjecia");
+        let write = |session: &str, name: &str| {
+            std::fs::create_dir_all(place.join(session)).unwrap();
+            std::fs::write(place.join(session).join(name), photo(name.ends_with("raf"), if session == "a" { 1 } else if name.starts_with('x') { 2 } else { 3 })).unwrap();
+        };
+        // te same nazwy w obu sesjach, a w drugiej także zdjęcie, które ma zostać
+        for (s, n) in [("a", "x.jpg"), ("a", "x.raf"), ("b", "x.jpg"), ("b", "x.raf"), ("b", "zostaje.jpg")] {
+            write(s, n);
+        }
+        let store = store::Store::new(dir.join("dane")).unwrap();
+        let app = App::new(store, 1, false).unwrap();
+        app.library.change(&app, |s| { s.add(&place); }).unwrap();
+        app.library.scan(&app);
+        let shown = |mark: Option<Mark>| -> Vec<u32> { lock(&app.library.view).data.shots.iter().filter(|r| r.7 == mark).map(|r| r.0).collect() };
+        assert_eq!(shown(None).len(), 3);
+        for s in ["a", "b"] {
+            let files: Vec<PathBuf> = ["x.jpg", "x.raf"].iter().map(|n| place.join(s).join(n)).collect();
+            app.store.place_marks(&place.join(s), &[(files[0].clone(), Some(placed(Mark::Drop, &files)))]).unwrap();
+        }
+        app.library.build(&app);
+        let (drop, keep) = (shown(Some(Mark::Drop)), shown(None));
+        assert_eq!((drop.len(), keep.len()), (2, 1));
+        let there = || ["a/x.jpg", "a/x.raf", "b/x.jpg", "b/x.raf", "b/zostaje.jpg"].map(|f| place.join(f).exists());
+
+        // lista z nieodrzuconym zdjęciem nie rusza niczego
+        assert!(purge(&app, &[drop[0], keep[0]], true).is_err() && there() == [true; 5]);
+        // RAW zostaje, gdy tak wybrano, i nie jest już odrzucony
+        let rep = purge(&app, &drop, false).unwrap();
+        assert!(rep.moved.len() == 2 && rep.failed.is_empty() && rep.warnings.is_empty(), "{rep:?}");
+        assert_eq!(there(), [false, true, false, true, true]);
+        assert_eq!((shown(Some(Mark::Drop)).len(), shown(None).len()), (0, 3));
+        assert_eq!(unbin(&app).unwrap(), (2, None));
+        app.library.scan(&app);
+        assert!(there() == [true; 5] && shown(Some(Mark::Drop)).len() == 2 && unbin(&app).is_err());
+        // domyślnie para idzie razem
+        let rep = purge(&app, &shown(Some(Mark::Drop)), true).unwrap();
+        assert_eq!((rep.moved.len(), there()), (4, [false, false, false, false, true]));
+        assert_eq!((shown(Some(Mark::Drop)).len(), shown(None).len()), (0, 1));
+        assert_eq!(unbin(&app).unwrap(), (4, None));
+        app.library.scan(&app);
+        assert!(there() == [true; 5] && shown(Some(Mark::Drop)).len() == 2);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

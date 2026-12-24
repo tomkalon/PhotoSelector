@@ -19,7 +19,7 @@ function fake({ kind }) {
     sessions.push({ id: 100000 + s, root, place, star: !!star, opened: s === 0 ? 50 : s === 3 ? 40 : 0 });
     for (let i = 0; i < n; i++) {
       const id = shots.length + 1, m = i < n * done ? ['keep', 'drop', 'drop', 'edit', 'keep'][i % 5] : null;
-      shots.push([id, 'DSCF' + (1000 + i), s, t + i * 40, i % 4 === 2 ? 2 / 3 : 1.5, s % 3 === 1 ? 1 : 0, s % 3 === 1 ? 1 : 0, m, i % 17 === 3, i % 3 ? 40 + i * 7 % 60 : null, 4e7, 3]);
+      shots.push([id, 'DSCF' + (1000 + i), s, t + i * 40, i % 4 === 2 ? 2 / 3 : 1.5, s % 3 === 1 ? 1 : 0, s % 3 === 1 ? 1 : 0, m, i % 17 === 3, i % 3 ? 40 + i * 7 % 60 : null, 4e7, 3, 3e7]);
     }
   };
   if (kind === 'many') for (let i = 0; i < 300; i++) fill(`${ROOT}\\Rok ${2016 + i % 10}\\Sesja ${i + 1}`, 0, `${2016 + i % 10}-${String(1 + i % 12).padStart(2, '0')}-10`, 100, i % 3 / 2, i % 40 === 0);
@@ -29,13 +29,20 @@ function fake({ kind }) {
   Object.assign(window, { calls: [], T: { sessions, shots, places, bump: () => rev++, job: j => job = j, scan: s => scan = s, moved: m => moved = m } });
   if (kind === 'loading') { places.length = 0; places.push({ path: ROOT, offline: false }); scan = [340, 1200]; }
   const rel = i => ({ rel: 'JPG\\' + shots[i][1] + '.JPG', size: 1e7 });
+  // aparat: 120 nowych zdjęć z dwóch dni i 96 z sesji „Urodziny Zosi”
+  const card = [], stamp = t => new Date(t * 1000).toISOString().slice(0, 19).replace(/[-:]/g, '');
+  const shoot = (from, n, t) => { for (let i = n - 1; i >= 0; i--) card.push({ handle: 5000 - card.length * 2, name: `DSCF${from + i}.JPG`, taken: stamp(t + i * 40), raw: i % 20 === 5 ? null : 4999 - card.length * 2 }); };
+  shoot(8046, 74, Date.parse('2026-12-24T17:00:00Z') / 1000); shoot(8000, 46, Date.parse('2026-12-23T12:00:00Z') / 1000); shoot(1000, 96, Date.parse('2026-07-04T14:00:00Z') / 1000);
+  const K = window.K = { phase: 'off', name: '', cams: [], error: null, link: 0, seen: 0, queue: null, trip: null, card, gone: [], now: 0, want: [] };
+  const queueView = () => { const q = K.queue, done = [0, 0], total = [0, 0]; let last = null; q.tasks.forEach((t, n) => { total[+t.raw]++; if (t.state === 'done') { done[+t.raw]++; if (!t.raw) last = n; } }); const at = Math.max(0, q.tasks.findIndex(t => t.state === 'wait')), from = Math.max(0, Math.min(at - 2, q.tasks.length - 8));
+    return { serial: q.serial, run: q.run, done, total, now: [3e6, 16e6], bytes: (done[0] * 16 + done[1] * 28) * 1e6, secs: (done[0] * 16 + done[1] * 28) / 12, quiet: q.quiet ?? 0, failed: q.failed, error: q.error, last, tape: q.tasks.slice(from, from + 8).map((t, i) => [from + i, t.name, t.photo, t.state, q.run !== 'done' && from + i === at && t.state === 'wait']) }; };
   window.__TAURI__ = { core: { invoke: async (method, args) => {
     window.calls.push({ method, args });
     if (window.failNext === method) { window.failNext = null; throw new Error('test błędu ' + method); }
     switch (method) {
       case 'initial': return null;
       case 'version': return '0.3.0';
-      case 'library': if (!(Number.isInteger(args.rev) && args.rev >= 0)) throw 'zły numer listy: ' + args.rev; return JSON.parse(JSON.stringify({ rev, stamp: 7, data: args.rev !== rev ? { places, sessions, cams, lenses, shots, errors: [] } : null, scan, refreshing: !!scan, job, moved }));
+      case 'library': if (!(Number.isInteger(args.rev) && args.rev >= 0)) throw 'zły numer listy: ' + args.rev; return JSON.parse(JSON.stringify({ rev, stamp: 7, data: args.rev !== rev ? { places, sessions, cams, lenses, shots: shots.filter(Boolean), errors: [] } : null, scan, refreshing: !!scan, job, moved, restorable: !!window.bin }));
       case 'pick': return window.picked ?? null;
       case 'library_add': { if (places.some(p => p.path === args.path)) return false; places.push({ path: args.path, offline: false }); fill(args.path + '\\Nowa', places.length - 1, '2026-08-01', 12, 0, 0); rev++; return true; }
       case 'library_remove': { places.splice(places.findIndex(p => p.path === args.path), 1); if (!places.length) { sessions.length = shots.length = 0; } rev++; return; }
@@ -44,6 +51,9 @@ function fake({ kind }) {
       case 'library_shot': { const x = shots[args.id - 1]; return { session: sessions[x[2]].root, shot: { id: 0, name: x[1], jpg: rel(args.id - 1), raw: { rel: 'RAW\\' + x[1] + '.RAF', size: 3e7 }, settings: { focal: 35, aperture: 1.4, exposure: .004, iso: 400 } } }; }
       case 'library_adopt': { const n = moved.shots; moved = null; rev++; return n; }
       case 'library_forget': moved = null; return;
+      case 'library_purge': { const own = args.ids.map(id => shots[id - 1]); if (own.some(x => x[7] !== 'drop')) throw 'Lista zmieniła się w międzyczasie. Niczego nie zmieniono.'; window.bin = own.map(x => [x, [...x]]); own.forEach(x => { x[7] = null; x[2] = 0; x[11] = 0; }); window.gone = own; for (const x of own) shots[x[0] - 1] = null; rev++; return { moved: own.flatMap(x => args.raw ? ['a.jpg', 'a.raf'] : ['a.jpg']), failed: [], warnings: [] }; }
+      case 'library_restore': { for (const [, old] of window.bin) shots[old[0] - 1] = old; const n = window.bin.length * 2; window.bin = null; rev++; return [n, null]; }
+      case 'library_undrop': args.ids.forEach(id => shots[id - 1][7] = null); rev++; return;
       case 'transfer_check': { if (args.order.name === 'Portrety') throw 'Taki folder już tu jest. Wybierz go w zakładce „Istniejący folder”.'; const skip = args.order.target == null ? 0 : args.order.ids.filter(id => sessions[shots[id - 1][2]].id === args.order.target).length; return { go: args.order.ids.length - skip, skip, need: args.order.move ? 0 : 4e7 * args.order.ids.length, free: 5e11 }; }
       case 'transfer': {
         const o = args.order, total = o.ids.length; let to = o.target;
@@ -56,6 +66,22 @@ function fake({ kind }) {
       }
       case 'transfer_undo': window.back(); rev++; job = { ...job, undo: true, ended: true, can_undo: false }; return;
       case 'transfer_close': job = null; return;
+      case 'camera': { K.want = args.want; const from = args.link === K.link ? args.from : 0; return JSON.parse(JSON.stringify({ phase: K.phase, name: K.name, cams: K.cams, error: K.error, link: K.link, total: K.link ? card.length : 0, seen: K.seen, photos: card.slice(from, K.seen), ready: args.want, queue: K.queue && queueView(), trip: K.trip, gone: args.link === K.link ? [] : K.gone })); }
+      case 'camera_makes': return [{ id: 'fujifilm', name: 'Fujifilm', about: 'Sprawdzony X-S20, inne modele do wypróbowania', ready: true, before: 'Włącz aparat i zamknij aplikację Fujifilm na telefonie.', consent: 'Jeśli aparat zapyta o połączenie, potwierdź przyciskiem MENU/OK.' }, { id: 'nikon', name: 'Nikon', about: 'Jeszcze nieobsługiwany', ready: false, before: '', consent: '' }];
+      case 'camera_connect': if (args.make !== 'fujifilm') throw 'Ten aparat nie jest jeszcze obsługiwany'; if (K.phase !== 'off') throw 'Połączenie z aparatem już trwa'; K.phase = 'search'; K.error = null; return;
+      case 'camera_choose': K.name = K.cams[args.which]; K.phase = 'bluetooth'; return;
+      case 'camera_leave': K.phase = 'off'; if (K.queue?.run === 'going') K.queue.run = 'halted'; return;
+      case 'camera_halt': K.queue.run = 'halted'; return;
+      case 'camera_resume': K.queue.run = 'going'; K.queue.error = null; if (K.phase === 'off') K.phase = 'search'; return;
+      case 'camera_fetch': {
+        const o = args.order, by = h => card.find(p => p.handle === h);
+        if (o.target == null && o.items.some(i => i.session == null) && !o.name) throw 'Podaj nazwę folderu.';
+        if (o.name) { fill(o.place + '\\' + o.name, 0, '2026-12-24', 12, 0, 0); rev++; }
+        const task = raw => i => ({ name: by(i.handle).name.replace('JPG', raw ? 'RAF' : 'JPG'), photo: i.handle, raw, state: 'wait' });
+        K.queue = { serial: (K.queue?.serial ?? 0) + 1, run: 'going', failed: [], error: null, tasks: [...o.items.filter(i => i.jpg).map(task(false)), ...o.items.filter(i => i.raw).map(task(true))] };
+        K.trip = o.items[0].session != null ? { name: 'Urodziny Zosi', root: sessions[1].root } : o.target != null ? { name: 'cel', root: sessions.find(s => s.id === o.target).root } : { name: o.name, root: o.place + '\\' + o.name };
+        return;
+      }
       case 'open': { open = sessions.findIndex(s => s.root === args.path); const list = shots.filter(x => x[2] === open).slice(0, 12).map((x, id) => ({ id, name: x[1], camera: 'X-S20', time: x[3], copies: [], jpg: rel(x[0] - 1), raw: null })); window.list = list; return { root: args.path, shots: list, turn: ++turn, errors: [], marks: {}, legacy: [], gone: [] }; }
       case 'snapshot': return { turn, info: window.list.map(() => ({ sharp: 70, expo: 80, total: 72, noise: 1, clarity: 80, width: 6000, height: 4000, blown: 0, crushed: 0 })), failed: {}, series: window.list.map(x => [x.id]) };
       case 'charts': return { hist: [], map: [], cols: 0 };
@@ -91,6 +117,7 @@ const go = name => `#library [data-a="${name}"]`;
 async function browse(browser) {
   const t = await start(browser, 'normal'), { page, key, text, at, calls, shot } = t;
   await page.waitForSelector('#library .stage h1');
+  assert.equal(await page.locator('#library .head2 .ver').textContent(), '0.3.0');
   assert.equal(await text('#library .stage h1'), 'Ania i Marek');
   assert.ok((await text('#library .stage')).includes('Ostatnia selekcja') && (await text('#library .stage')).includes('Zostało 204'));
   assert.ok(await page.locator('header').isHidden() && await page.locator('#work').isHidden());
@@ -141,6 +168,21 @@ async function browse(browser) {
   assert.ok((await text('#library .lempty')).includes('Nic nie pasuje'));
   await shot('brak');
   await page.click('#library .lempty .main');
+
+  // domyślnie bez RAW-ów, które nie mają JPG; oznaczone do edycji i foldery z samymi RAW-ami widać zawsze
+  await at(async () => { const own = T.shots.filter(x => x[2] === 2); own[0][11] = own[1][11] = 2; own[1][7] = 'edit'; own[2][11] = 1; T.shots.filter(x => x[2] === 7).forEach(x => x[11] = 2); T.bump(); await again(); });
+  const size = () => at(() => [2, 7].map(i => B.sessions.find(s => s.id === 100000 + i)?.photos.length));
+  const show = async v => { await page.click(go('menu:more')); await page.click(go('show:' + v)); await page.waitForFunction(() => !pulling); };
+  assert.deepEqual(await size(), [409, 40]);
+  await show('all');
+  assert.deepEqual(await size(), [410, 40]);
+  await show('raw');
+  assert.deepEqual(await size(), [409, 40]);
+  await shot('tylko-raw');
+  await page.click('#library .filters .chip.on .x');
+  await page.waitForFunction(() => !pulling);
+  assert.equal(await at(() => S.show), 'jpg');
+  await page.click(go('tools')); await shot('ustawienia-pokazuj'); await key('Escape');
 
   // oś czasu: miesiące, nazwy, foldery
   await page.click(go('layout:wall'));
@@ -292,6 +334,86 @@ async function photos(browser) {
   await t.end();
 }
 
+/** Odrzucone ze wszystkich sesji: lista, cofnięcie, Kosz i przywracanie. */
+async function drops(browser) {
+  let t = await start(browser, 'offline'), { page, key, text, at, calls, shot } = t;
+  await page.waitForSelector('#library .stage h1');
+  const real = await at(() => T.shots.filter(x => x[7] === 'drop' && x[2] < 8).length), away = await at(() => T.shots.filter(x => x[7] === 'drop' && x[2] === 8).length);
+  assert.ok(real > 100 && away > 0);
+  assert.equal(await text('#library .bin b'), String(real + away));
+  await page.click(go('drops'));
+  await page.waitForSelector('#library.drops .ph');
+  await shot('odrzucone');
+  assert.ok(await at(() => B.shown.every(p => p.mark === 'drop')) && (await text('#library .title2')).includes(`Na odłączonym dysku: ${away}`));
+  assert.ok((await text(go('bin'))).includes(`Przenieś ${real} uj`));
+  assert.equal(await page.locator('#library .ph.out').count(), 0);
+  assert.equal(await page.locator(go('menu:mark')).count(), 0);
+  // zaznaczone: cofnięcie odrzucenia albo Kosz tylko dla nich
+  await page.locator('#library .ph .ck').nth(0).click(); await page.locator('#library .ph .ck').nth(1).click();
+  assert.ok((await text(go('bin'))).includes('Przenieś 2 ujęcia'));
+  assert.equal(await page.locator(go('into')).count(), 0);
+  await shot('odrzucone-zaznaczone');
+  await page.click(go('undrop'));
+  await page.waitForFunction(n => B.drops.length === n, real + away - 2);
+  assert.equal((await calls('library_undrop')).at(-1).ids.length, 2);
+  assert.equal(await at(() => B.picked.size), 0);
+  // z dużego podglądu
+  await page.locator('#library .ph .hit').first().click();
+  await page.click('#look [data-l=undrop]');
+  await page.waitForFunction(n => B.drops.length === n && $('look').open, real + away - 3);
+  await key('Escape');
+  await page.waitForFunction(() => !B.look);
+  // filtr zawęża listę i to, co trafi do Kosza
+  await page.click(go('menu:cam')); await page.click(go('filter:cam:NIKON Z5_2'));
+  const some = await at(() => B.shown.length);
+  assert.ok(some > 0 && some < real - 3 && (await text(go('bin'))).includes(`Przenieś ${some} uj`));
+  await page.click(go('bin'));
+  await shot('odrzucone-pytanie');
+  assert.ok(await page.locator('#confirm').isVisible() && !(await calls('library_purge')).length);
+  await key('Escape');
+  assert.ok(await page.locator('#confirm').isHidden() && !(await calls('library_purge')).length);
+  await page.click(go('wipe'));
+  // RAW zostaje, gdy tak wybrano: mniejszy rozmiar i uwaga
+  await at(() => { S.pairs = false; renderLib(); });
+  assert.ok((await text('#library .title2')).includes('RAW zostaną na dysku'));
+  assert.equal(await at(() => binSize(B.shown.slice(0, 1))), 1e7);
+  await at(() => { S.pairs = true; renderLib(); });
+  const want = await at(() => B.shown.filter(p => !p.s.offline).map(p => p.id));
+  await page.click(go('bin')); await page.click('#confirmPurge');
+  await page.waitForFunction(n => B.drops.length === n, away);
+  assert.deepEqual((await calls('library_purge')).at(-1), { ids: want, raw: true });
+  assert.ok((await text('#message')).includes(`Przeniesiono do Kosza: ${want.length * 2} plik`));
+  assert.equal(await page.locator(go('bin')).count(), 0);
+  await shot('odrzucone-po');
+  await page.click(go('unbin'));
+  await page.waitForFunction(n => B.drops.length === n, want.length + away);
+  assert.equal(await page.locator(go('unbin')).count(), 0);
+  // odrzucony RAW bez JPG widać tutaj, choć na zwykłej liście go nie ma
+  assert.ok(await at(async () => { const x = T.shots.find(x => x?.[7] === 'drop'); x[11] = 2; x[12] = 0; T.bump(); await again(); return B.shown.some(p => p.id === x[0]) && !B.photos.some(p => p.id === x[0]); }));
+  // błąd zostawia listę bez zmian, a w trakcie przenoszenia Kosz jest niedostępny
+  await at(() => { window.failNext = 'library_purge'; });
+  const n = await at(() => B.drops.length);
+  await page.click(go('bin')); await page.click('#confirmPurge');
+  await page.waitForFunction(() => $('message').textContent.includes('test błędu'));
+  assert.equal(await at(() => B.drops.length), n);
+  await at(() => { B.job = { ended: false, done: 0, total: 1 }; renderLib(); });
+  assert.ok(await page.locator(go('bin')).isDisabled());
+  await at(() => { B.job = null; renderLib(); });
+  await key('1');
+  assert.ok(await page.locator('#library .stage h1').isVisible());
+  await t.end();
+
+  // nic nie odrzucono
+  t = await start(browser, 'normal');
+  await t.page.waitForSelector('#library .stage h1');
+  await t.at(async () => { T.shots.forEach(x => { if (x[7] === 'drop') x[7] = null; }); T.bump(); await again(); });
+  assert.equal(await t.page.locator('#library .bin b').count(), 0);
+  await t.key('4');
+  assert.ok((await t.text('#library .lempty')).includes('Nic nie jest odrzucone'));
+  await t.shot('odrzucone-brak');
+  await t.end();
+}
+
 /** Trudne stany i małe okno. */
 async function states(browser) {
   let t = await start(browser, 'empty');
@@ -376,7 +498,7 @@ async function small(browser) {
   };
   for (const layout of ['scene', 'wall']) {
     await page.click(go('layout:' + layout));
-    for (const [k, name] of [['1', 'sesje'], ['2', 'zdjecia'], ['3', 'ulubione']]) {
+    for (const [k, name] of [['1', 'sesje'], ['2', 'zdjecia'], ['3', 'ulubione'], ['4', 'odrzucone']]) {
       if (layout === 'wall' && k === '3') continue;
       await key(k); await shot(`male-${layout}-${name}`); await fits(layout + ' ' + name);
       if (k === '3') await key('1');
@@ -387,6 +509,143 @@ async function small(browser) {
   await page.click(go('into')); await page.fill('#intoName', 'Nowy'); await shot('male-okno'); await fits('okno');
   await key('Escape'); await key('Escape');
   await page.locator('#library .ph .hit').first().click(); await shot('male-podglad'); await fits('podgląd');
+  await t.end();
+}
+/** Import z aparatu: łączenie, wybór, kolejka, przerwanie, dokończenie i „Brakuje RAW”. */
+async function camera(browser) {
+  const t = await start(browser, 'normal'), { page, key, text, at, calls, shot } = t, c = name => `#camera [data-cam="${name}"]`, tick = () => page.waitForTimeout(330);
+  const phase = (p, more = {}) => at(([p, more]) => Object.assign(K, { phase: p }, more), [p, more]).then(tick);
+  await page.waitForSelector('#library .stage h1');
+  await page.evaluate(() => document.fonts.ready);
+  await shot('aparat-przycisk');
+  await page.click(go('camera'));
+  await page.waitForSelector(c('connect'));
+  assert.ok(await page.locator('#library').isHidden());
+  assert.ok((await page.inputValue('#camName')).length > 8);
+  // marki podaje program: obsługiwana jest wybrana, a następna tylko widoczna
+  await page.waitForSelector(c('make:nikon'));
+  assert.deepEqual(await page.locator('#camera .mk').evaluateAll(l => l.map(b => [b.getAttribute('aria-pressed'), b.disabled])), [['true', false], ['false', true]]);
+  assert.equal(await text('#camera h1'), 'Wybierz aparat');
+  await shot('aparat-1');
+  // nazwa, której nie da się użyć, jest wyjaśniona od razu
+  await page.fill('#camName', 'Portrety');
+  await page.waitForFunction(() => $('camSaid').classList.contains('bad'));
+  await page.fill('#camName', 'Wigilia 2026');
+  await page.waitForFunction(() => $('camSaid').textContent.endsWith('Wigilia 2026'));
+  await page.click(c('connect')); await tick();
+  assert.equal(await text('#camera .eye'), 'Szukam aparatu');
+  await phase('choose', { cams: ['X-S20', 'X-T5'] });
+  await page.click(c('choose:0'));
+  await phase('consent');
+  assert.ok((await text('#camera .lead')).includes('MENU/OK') && (await text('#camera h1')) === 'X-S20');
+  assert.equal(await page.locator('#camera .steps .ok').count(), 2);
+  await shot('aparat-2');
+  await phase('off', { error: 'Aparat czeka na zgodę. Naciśnij na nim MENU/OK i spróbuj jeszcze raz.' });
+  assert.equal(await text('#camera .eye'), 'Nie połączono');
+  await page.click(c('connect'));
+  await phase('on', { link: 1, seen: 50, gone: [['dscf8000', Date.parse('2026-12-23T12:00:00Z') / 1000]] });
+  await page.click(c('pick'));
+  // lista dochodzi w trakcie, a „wszystkie” obejmuje też to, co dopiero przyjdzie
+  await page.click(c('flip'));
+  assert.ok(await page.locator(c('fetch')).isDisabled());
+  await at(() => { K.seen = 216; }); await tick();
+  assert.deepEqual(await at(() => [IM.shown.length, IM.chosen.length]), [119, 119]);
+  assert.ok((await text('#camera [data-c=see]')).includes('Nowe119') && (await text('#camera [data-c=see]')).includes('Wszystkie216'));
+  await page.click(c('flip'));
+  assert.equal(await at(() => IM.chosen.length), 0);
+  assert.ok(await page.locator('#camera .ph').count() < 80 && await page.locator('#camera .ph img[src]').count() > 10);
+  // zakres z Shift, format dla całej kolejki, strzałki
+  const h = await at(() => IM.shown.slice(0, 12).map(p => p.handle));
+  await page.click(c('toggle:' + h[0])); await page.click(c('toggle:' + h[9]), { modifiers: ['Shift'] });
+  assert.equal(await at(() => IM.chosen.length), 10);
+  assert.equal(await text(c('fetch')), 'Pobierz 10 plików');
+  await page.click(c('fmt:both'));
+  assert.ok(/Pobierz 1\d plików/.test(await text(c('fetch'))));
+  await page.locator(c('toggle:' + h[0])).focus(); await key('ArrowRight'); await key(' ');
+  assert.equal(await at(() => IM.chosen.length), 9);
+  await key('Control+a');
+  assert.equal(await at(() => IM.chosen.length), 119);
+  await tick(); await shot('aparat-3');
+  await page.click('#camera .to'); await shot('aparat-4');
+  await page.click('#camOld');
+  await page.waitForSelector('#camTargets [aria-pressed=true]');
+  await page.click('#camNew');
+  await key('Escape');
+  assert.ok(await page.locator('#camTo').isHidden() && await page.locator('#camera .cgrid').isVisible());
+  // posiadane zdjęcia mają podpis, a do tej samej sesji nie idą drugi raz
+  await page.click(c('see:all')); await at(() => { camGrid.scrollTop = 1e6; }); await tick();
+  assert.ok((await page.locator('#camera .tag:visible').allTextContents()).includes('Masz JPG i RAW'));
+  await shot('aparat-5');
+  await at(() => { IM.fresh = false; IM.target = 100001; IM.sets.list = new Set(IM.photos.filter(p => p.have).map(p => p.handle)); camRender(); });
+  assert.equal(await text(c('fetch')), 'Nic do pobrania');
+  await at(() => { IM.fresh = true; camRender(); });
+  await page.click(c('see:new')); await at(() => { IM.shown.forEach(p => picks().add(p.handle)); camRender(); });
+  await page.click(c('fetch'));
+  await page.waitForSelector('#camera.load .rw').catch(async e => { throw new Error(JSON.stringify(await at(() => [IM.screen, IM.wrong, IM.sending, S.note, K.queue?.run, IM.queue?.run, calls.slice(-6).map(c => c.method), calls.filter(c => c.method === 'report').map(c => c.args.text)]))); });
+  const sent = (await calls('camera_fetch')).at(-1).order;
+  assert.deepEqual([sent.items.length, sent.target, sent.place, sent.name, sent.items.every(i => i.jpg && i.session === null)], [119, null, ROOT + '\\Wesele', 'Wigilia 2026', true]);
+  assert.ok(sent.need > 119 * 1e7);
+  assert.ok(await page.locator(c('cull')).isDisabled());
+  const done = n => at(n => K.queue.tasks.slice(0, n).forEach(t => { t.state = 'done'; }), n).then(tick);
+  await done(40); await shot('aparat-6');
+  assert.ok((await text('#camera .rows')).includes('40 z 119') && /zostało około \d+ min/.test(await text('#camera .lead')));
+  // przycisk nie jest podmieniany przy każdym odświeżeniu postępu
+  await at(() => { window.kept = document.querySelector('#camera [data-cam=halt]'); });
+  await done(41);
+  assert.ok(await at(() => window.kept.isConnected));
+  // pobieranie trwa, gdy użytkownik wraca do biblioteki
+  await page.click(c('back'));
+  assert.equal(await text('#library [data-cam-badge]'), `41 z ${await at(() => K.queue.tasks.length)}`);
+  await shot('aparat-biblioteka');
+  await page.click(go('camera'));
+  await page.click(c('halt')); await tick();
+  assert.equal(await text('#camera .eye'), 'Przerwano');
+  assert.ok(await page.locator('#camera .acts .main').textContent() === 'Dokończ pobieranie' && await page.locator(c('cull')).count() === 0);
+  await page.click(c('resume')); await tick();
+  await done(119);
+  await page.click(c('cull'));
+  await page.waitForSelector('#strip,#stage .photo');
+  assert.deepEqual((await calls('open')).at(-1), { path: ROOT + '\\Wesele\\Wigilia 2026', session: true });
+  assert.ok(await page.locator('#camera').isHidden() && await page.locator('#library').isHidden());
+  // koniec pobierania w trakcie selekcji: komunikat i dołączone RAW-y
+  const opened = (await calls('open')).length;
+  await at(() => { K.queue.tasks.forEach(t => { t.state = 'done'; }); K.queue.run = 'done'; K.phase = 'off'; });
+  await page.waitForFunction(n => window.calls.filter(c => c.method === 'open').length > n, opened);
+  await page.waitForFunction(() => $('message').textContent.startsWith('Pobrano z aparatu'));
+
+  // „Brakuje RAW”: każdy RAW wraca do sesji swojego JPG, a odrzucone pomijamy
+  await key('Escape');
+  await page.waitForSelector('#library .stage h1');
+  await at(() => { T.shots.filter(x => x[2] === 1).forEach(x => { x[11] = 1; x[12] = 0; }); T.bump(); });
+  await page.click(go('camera'));
+  await page.click(c('connect')); await phase('on', { link: 2, seen: 216 });
+  await page.click(c('pick')); await page.click(c('see:raw')); await tick(); await shot('aparat-7');
+  const kept = await at(() => T.shots.filter((x, i) => x[2] === 1 && x[7] !== 'drop' && K.card.find(p => p.name === x[1] + '.JPG').raw).length);
+  assert.deepEqual([await at(() => IM.chosen.length), await text(c('fetch'))], [kept, `Pobierz ${kept} ${await at(n => filesWord(n).split(' ')[1], kept)}`]);
+  await page.click(c('fetch')); await page.waitForSelector('#camera.load .rw');
+  const raws = (await calls('camera_fetch')).at(-1).order;
+  assert.ok(raws.items.every(i => i.raw && !i.jpg && i.session === 100001));
+  // zerwane połączenie: powód i dokończenie, które samo łączy się od nowa
+  await at(() => { K.queue.tasks[0].state = 'done'; K.queue.run = 'halted'; K.phase = 'off'; K.error = 'Utracono połączenie z aparatem: aparat przestał odpowiadać'; }); await tick();
+  assert.ok((await text('#camera .lead')).startsWith('Utracono połączenie'));
+  await shot('aparat-8');
+  await page.click(c('resume')); await tick();
+  assert.equal(await text('#camera .eye'), 'Łączenie z aparatem');
+  await at(() => { K.phase = 'on'; K.queue.tasks.forEach(t => { t.state = 'done'; }); K.queue.tasks[3].state = 'failed'; K.queue.failed = ['DSCF1003.RAF: Na karcie nie ma już pliku DSCF1003.RAF.']; K.queue.run = 'done'; K.phase = 'off'; }); await tick();
+  assert.ok((await text('#camera .lead')).includes('Nie udało się: 1. DSCF1003'));
+  await shot('aparat-9');
+  await key('Escape');
+  assert.ok(await page.locator('#library').isVisible());
+  // najmniejsze okno
+  await page.setViewportSize({ width: 900, height: 600 });
+  const fits = async what => { await page.waitForTimeout(120); assert.deepEqual(await at(() => [...document.querySelectorAll('#camera :is(button,h1,h2,input,p),#library .head2 button')].filter(e => e.checkVisibility() && !e.closest('.pickl,.cgrid,.ctape,.shade')).filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < -1 || r.right > innerWidth + 1 || r.top < -1 || r.bottom > innerHeight + 1); }).map(e => e.dataset.cam ?? e.dataset.a ?? e.tagName + e.textContent)), [], what); };
+  await fits('biblioteka'); await shot('aparat-male-0');
+  await page.click(go('camera'));
+  await fits('połączenie'); await shot('aparat-male-1');
+  await page.click(c('connect')); await phase('on', { link: 3 }); await page.click(c('pick')); await page.click(c('see:new')); await tick(); await page.locator('#camera .hit').first().click();
+  await fits('wybór'); await shot('aparat-male-2');
+  await page.click('#camera .to'); await fits('dokąd'); await shot('aparat-male-3'); await page.keyboard.press('Escape');
+  await page.click(c('fetch')); await page.waitForSelector('#camera.load .rw'); await fits('pobieranie'); await shot('aparat-male-4');
   await t.end();
 }
 /** 30 tysięcy zdjęć: w oknie jest tylko to, co widać, a przewijanie nie przycina. */
@@ -414,9 +673,77 @@ async function many(browser) {
   await t.end();
 }
 
+/** Oryginał i jego kopie na ścianie zdjęć: wspólna ramka z ogniwem albo stos. */
+async function versions(browser) {
+  const t = await start(browser, ''), { page, key, at, shot } = t;
+  await page.waitForSelector('#library .stage h1');
+  // w „Urodzinach Zosi” są dwie kopie pierwszego zdjęcia i jedna piątego
+  await at(() => {
+    const first = T.shots.findIndex(x => x[2] === 1), add = (n, name, score) => { const x = [...T.shots[first + n]]; x[0] = T.shots.length + 1; x[1] += name; x[7] = null; x[8] = false; x[9] = score; x[11] = 1; x[12] = 0; x[10] = 1e7; T.shots.push(x); };
+    T.shots[first][9] = 71; T.shots[first + 4][9] = 66;
+    add(0, '_kadr', 72); add(0, '_korekta', 74); add(4, '_korekta', 60); T.bump(); return again();
+  });
+  await page.waitForFunction(() => B.photos.some(p => p.name === 'DSCF1004_korekta'));
+  const rows = () => at(() => B.groups.find(g => g.s.id === 100001).view.slice(0, 8).map(p => p.name)), box = s => page.locator(s).first().boundingBox();
+  await at(() => { ACTS.see(100001); });
+  await page.waitForSelector('#library .knotat');
+  assert.deepEqual(await rows(), ['DSCF1000', 'DSCF1000_kadr', 'DSCF1000_korekta', 'DSCF1001', 'DSCF1002', 'DSCF1003', 'DSCF1004', 'DSCF1004_korekta']);
+  assert.deepEqual(await page.locator('#library .lab').allTextContents(), ['Oryginał 71', 'Kadr 72+1', 'Korekta 74+3', 'Oryginał 66', 'Korekta 60−6']);
+  assert.deepEqual([await page.locator('.kinplate').count(), await page.locator('.knotat').count()], [2, 3]);
+  // ogniwo leży dokładnie na styku zdjęć
+  const [a, b, k] = [await box('.ph:has(.lab)'), await page.locator('.ph:has(.lab)').nth(1).boundingBox(), await box('.knotat .knot')];
+  assert.ok(Math.abs(k.x + k.width / 2 - (a.x + a.width + b.x) / 2) < 1.5, 'ogniwo nie jest na styku');
+  await shot('wersje');
+  await page.locator('.knotat .knot').first().click();
+  assert.deepEqual((await rows()).slice(0, 3), ['DSCF1000_korekta', 'DSCF1001', 'DSCF1002']);
+  assert.equal(await page.locator('.ph.pile').count(), 1);
+  // przełącznik zmienia zdjęcie na wierzchu, a zaznaczenie obejmuje cały stos
+  await page.locator('.ph.pile .vers button').first().click();
+  assert.equal((await rows())[0], 'DSCF1000');
+  await page.locator('.ph.pile').hover();
+  await page.locator('.ph.pile .ck').click();
+  assert.equal(await at(() => B.picked.size), 3);
+  await shot('wersje-stos');
+  await page.locator('.ph.pile .ck').click();
+  assert.equal(await at(() => B.picked.size), 0);
+  // duży podgląd: jeden stos to jedno miejsce na liście
+  await page.locator('.ph.pile .hit').click({ position: { x: 90, y: 90 } });
+  await page.click('#look .vers button:nth-child(3)');
+  assert.deepEqual(await at(() => [B.byId.get(B.look.id).name, B.look.list.length === B.line.length]), ['DSCF1000_korekta', true]);
+  await shot('wersje-podglad');
+  await key('ArrowRight');
+  assert.equal(await at(() => B.byId.get(B.look.id).name), 'DSCF1001');
+  await key('ArrowLeft'); await key('Escape');
+  await page.waitForFunction(() => !B.look && B.line.some(p => p.name === 'DSCF1000_korekta'));
+  assert.equal((await rows())[0], 'DSCF1000_korekta');
+  // zwiń i rozwiń wszystko; wybór jest zapisany
+  const all = async text => { await page.click('[data-a="menu:versions"]'); await shot('wersje-menu'); await page.click(`#library .pop >> text=${text}`); };
+  await all('Zwiń wszystko');
+  assert.deepEqual(await rows(), ['DSCF1000_korekta', 'DSCF1001', 'DSCF1002', 'DSCF1003', 'DSCF1004_korekta', 'DSCF1005', 'DSCF1006', 'DSCF1007']);
+  assert.equal(await at(() => JSON.parse(localStorage.getItem('versions')).all), true);
+  await page.locator('.ph.pile .pilebtn').first().click();
+  assert.equal(await page.locator('.kinplate').count(), 1);
+  await all('Rozwiń wszystko');
+  assert.deepEqual([await page.locator('.kinplate').count(), await page.locator('.ph.pile').count()], [2, 0]);
+  await page.click(go('layout:wall')); await at(() => ACTS.see(100001)); await page.waitForSelector('#library .knotat'); await shot('wersje-os');
+  await page.locator('.knotat .knot').first().click(); await shot('wersje-os-stos');
+  // w najmniejszym oknie wszystko się mieści
+  await page.setViewportSize({ width: 900, height: 600 });
+  for (const l of ['wall', 'scene']) {
+    await page.click(go('layout:' + l)); await at(() => ACTS.see(100001)); await page.waitForSelector('#library .ph.pile'); await shot('wersje-male-' + l);
+    assert.deepEqual(await at(() => [...document.querySelectorAll('#library :is(.low,.head2) button, #library .ph .vers button[aria-pressed=true] b')].filter(e => { const r = e.getBoundingClientRect(), t = e.closest('.ph')?.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth || t && r.right > t.right; }).map(e => e.textContent)), []);
+  }
+  // lista odrzuconych zostaje po jednym pliku
+  await at(() => { T.shots.find(x => x[1] === 'DSCF1000_kadr')[7] = 'drop'; T.bump(); return again(); });
+  await page.waitForFunction(() => B.drops.some(p => p.name === 'DSCF1000_kadr'));
+  await key('4');
+  assert.ok(await at(() => B.line.length === B.drops.length && !B.kin.size));
+  await t.end();
+}
+
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
-  const all = { browse, photos, states, moved, small, many }, wanted = process.argv.slice(2);
+  const all = { browse, photos, drops, states, moved, small, camera, versions, many }, wanted = process.argv.slice(2);
   try {
     const done = await Promise.allSettled(Object.entries(all).filter(([n]) => !wanted.length || wanted.includes(n)).map(async ([n, f]) => { try { await f(browser); } catch (e) { e.message = n + ': ' + e.message; throw e; } }));
     const bad = done.filter(d => d.status === 'rejected');

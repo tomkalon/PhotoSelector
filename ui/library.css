@@ -22,8 +22,13 @@ body:not(.lib) #places{display:none}
   img.bad{visibility:hidden}
   .sm{width:14px;height:14px;fill:#fff;stroke:#fff}
   .heart{width:56px;height:56px}
+  .bin b{font-size:13px}
+  .cam.live{box-shadow:inset 0 0 0 1.5px var(--keep),var(--lift)}
+  .head2 i{font-style:normal}
+  .bin[aria-pressed=true]{background:#fff;color:var(--ink)}
   .on:is(.heart,.fv) svg{fill:#fff}
   .brand{gap:14px;font-size:17px;white-space:nowrap}
+  .ver{margin-left:-6px;font-size:13px;font-weight:600;color:#a9adb6}
   .scan{overflow:hidden;text-overflow:ellipsis;font-size:13px;font-weight:600;color:#d3d5da}
 
   /* Góra */
@@ -165,6 +170,16 @@ body:not(.lib) #places{display:none}
   .starred h2,&.favs .gh h2{margin-bottom:10px;font-size:26px;line-height:1.15;letter-spacing:-.03em;white-space:normal;overflow-wrap:anywhere}
   .duo{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));grid-auto-rows:240px;gap:16px}
 
+  /* Odrzucone ze wszystkich sesji */
+  &.drops .title2{padding-bottom:36px}
+  &.drops .title2 h1{font-size:clamp(34px,3.6vw,52px)}
+  &.drops .title2 p{max-width:72ch}
+  &.drops .title2 p+p{margin-top:4px}
+  &.drops .title2 .note{color:#ffd98a}
+  &.drops .title2 .acts{flex-wrap:wrap;margin-top:22px}
+  &.drops .title2 .acts button{height:52px;border-radius:26px}
+  &.drops .warn:disabled{opacity:.5}
+
   /* Układ: scena */
   &.scene :is(.rail,.mosaic),&.scene.sessions .scroll,&.wall :is(.stage,.tape,.scale){display:none}
   &.scene.sessions .low{left:24px;right:24px;bottom:182px;justify-content:space-between}
@@ -229,6 +244,23 @@ body:not(.lib) #places{display:none}
   >.main{position:absolute;z-index:2;left:50%;bottom:22px;transform:translateX(-50%);height:56px;padding:0 26px 0 28px;border-radius:28px;font-size:16px}
 }
 
+/* Pola i listy miejsc: „Dodaj do folderu” i import z aparatu */
+.fld{display:grid;gap:7px;font-weight:600}
+.fld>span{font-size:13px;color:#d3d5da}
+.fld.grow{flex:1;min-height:0;grid-template-rows:auto minmax(0,1fr)}
+.fld input{width:100%;height:48px;padding:0 18px;border:0;border-radius:24px;background:rgba(255,255,255,.1);color:#fff;font:600 16px Manrope,"Segoe UI",sans-serif;user-select:text}
+.fld input::placeholder{color:#b4b7be}
+.pickl{overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent}
+.pickl button{display:flex;align-items:center;gap:11px;width:100%;min-height:44px;padding:0 14px;border-radius:14px;text-align:left;font-weight:600}
+.pickl button:hover{background:rgba(255,255,255,.07)}
+.pickl button[aria-pressed=true]{background:#fff;color:var(--ink)}
+.pickl button:focus-visible{outline-offset:-3px}
+.pickl span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pickl.tall button{min-height:58px}
+.pickl img{flex:none;width:42px;height:42px;border-radius:11px;object-fit:cover}
+.pickl b{display:block}
+.pickl small{font-size:13px;opacity:.8}
+
 /* Dodaj do folderu */
 #into{width:min(920px,calc(100vw - 48px));max-width:none;height:min(676px,calc(100vh - 48px));max-height:none;padding:0;background:#1f2025;overflow:hidden;
   &[open]{display:grid;grid-template-columns:340px minmax(0,1fr)}
@@ -240,21 +272,6 @@ body:not(.lib) #places{display:none}
   .form{display:flex;flex-direction:column;gap:14px;min-height:0;padding:26px 28px 24px}
   h2{margin:0;font-size:26px;letter-spacing:-.03em}
   .part{flex:1;min-height:0;display:flex;flex-direction:column;gap:14px}
-  .fld{display:grid;gap:7px;font-weight:600}
-  .fld>span{font-size:13px;color:#d3d5da}
-  .fld.grow{flex:1;min-height:0;grid-template-rows:auto minmax(0,1fr)}
-  input{width:100%;height:48px;padding:0 18px;border:0;border-radius:24px;background:rgba(255,255,255,.1);color:#fff;font:600 16px Manrope,"Segoe UI",sans-serif;user-select:text}
-  input::placeholder{color:#b4b7be}
-  .pickl{overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent}
-  .pickl button{display:flex;align-items:center;gap:11px;width:100%;min-height:44px;padding:0 14px;border-radius:14px;text-align:left;font-weight:600}
-  .pickl button:hover{background:rgba(255,255,255,.07)}
-  .pickl button[aria-pressed=true]{background:#fff;color:var(--ink)}
-  .pickl button:focus-visible{outline-offset:-3px}
-  .pickl span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .tall button{min-height:58px}
-  .pickl img{flex:none;width:42px;height:42px;border-radius:11px;object-fit:cover}
-  .pickl b{display:block}
-  .pickl small{font-size:13px;opacity:.8}
   p{margin:0}
   #intoPath{color:#d3d5da;overflow-wrap:anywhere}
   #intoSaid{min-height:41px;color:#eceef1}
@@ -275,28 +292,45 @@ body:not(.lib) #places{display:none}
 #places em{font-style:normal;color:#ffd98a}
 #places .row .soft{flex:none;height:36px;padding:0 16px}
 
+@media(max-width:1600px){
+  #library.wall .add{width:52px;padding:0;justify-content:center}
+  #library.wall .add span{display:none}
+}
+@media(max-width:1430px){
+  #library.wall .head2 i{display:none}
+  #library.wall .cam{width:52px;padding:0;justify-content:center}
+  #library.wall .cam span{display:none}
+  #library.wall .right2>.bar:first-child:not([aria-label]) .h{font-size:0;gap:0}
+}
+@media(max-width:1320px){
+  #library .add{width:52px;padding:0;justify-content:center}
+  #library :is(.add,.bin) span{display:none}
+  #library .bin{padding:0 17px}
+}
 @media(max-width:1240px){
   #library .filters .h svg{display:none}
   #library .filters .h{padding:0 14px}
-  #library .add{width:52px;padding:0;justify-content:center}
-  #library .add span{display:none}
   #library.wall .mosaic{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:1080px){
   #library .h{padding:0 12px}
+  #library .right2{gap:6px}
+  #library .head2 i{display:none}
+  #library .bin{gap:7px;padding:0 14px}
   #library .ic{width:40px;padding:0}
   #library.wall .rail{width:216px;padding-left:12px}
   #library.wall :is(.scroll,.head2,.low,.slotbox,.lempty){left:216px}
-  #library.wall .right2>.bar:first-child .h{font-size:0;gap:0}
+  #library.wall>.head2{gap:8px;padding-right:12px}
+  #library.wall .right2{gap:4px}
   #library .rail .lseg button{font-size:12px}
-  #library.scene .head2 .brand b{display:none}
+  #library.scene .head2 .brand :is(b,.ver){display:none}
   #library.favs .scroll{padding-inline:28px}
   #library .starred{grid-template-columns:168px minmax(0,1fr);gap:32px}
   #library.favs .gh{width:168px}
   #library .stage{left:32px;max-width:calc(100% - 64px)}
   #into[open]{grid-template-columns:240px minmax(0,1fr)}
   #look .view{inset-inline:20px}
-  #look .tags{display:none}
+  #look .tags .tag{display:none}
 }
 @media(max-height:760px){
   #library .stage{bottom:244px}

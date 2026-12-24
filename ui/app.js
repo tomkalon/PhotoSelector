@@ -7,15 +7,17 @@ const mb = n => n >= 1e9 ? decimal(n / 1e9) + ' GB' : n >= 1e6 ? decimal(n / 1e6
 const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c);
 
 /** Zapamiętywane między uruchomieniami. Pojedyncza wartość spoza listy nie psuje pozostałych. */
-const DEFAULTS = { sort: 'total', level: 1, only: false, use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', zoom: ' ', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l' }, over: '', details: false, full: false, updates: true, tones: { highlights: 'plain', shadows: 'plain' } };
+const DEFAULTS = { sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', zoom: ' ', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l' }, over: '', details: false, full: false, updates: true, tones: { highlights: 'plain', shadows: 'plain' } };
 const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
 const key = id => (S.shots[id].jpg || S.shots[id].raw).rel;
 const markOf = id => S.marks[key(id)];
 const MARKS = { drop: 'Odrzucone', keep: 'Zostaje', edit: 'Do edycji' };
 const files = id => [S.shots[id].jpg, S.shots[id].raw].filter(Boolean);
+/** Pliki, które trafią do Kosza. RAW zostaje tylko wtedy, gdy wyłączono usuwanie par. Tak samo liczy `Shot::doomed`. */
+const doomed = id => S.pairs || !S.shots[id].jpg ? files(id) : [S.shots[id].jpg];
 const fileExt = f => f.rel.split('.').pop().toUpperCase();
-const types = id => files(id).map(fileExt).join(' + ');
+const types = id => doomed(id).map(fileExt).join(' + ');
 /** Składowe oceny do wyboru. */
 const USES = { sharp: 'Ostrość', face: 'Twarze', expo: 'Ekspozycja', clarity: 'Szum', frame: 'Kadr', comp: 'Kompozycja' };
 /** Wzorce kompozycji i linie, na których powinien leżeć temat zdjęcia. */
@@ -69,17 +71,38 @@ const ICONS = {
   zoom: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16.500 16.500 21 21M11 8v6M8 11h6', map: 'M4 8.500V6.500A2.500 2.500 0 0 1 6.500 4h2M15.500 4h2A2.500 2.500 0 0 1 20 6.500v2M20 15.500v2a2.500 2.500 0 0 1-2.500 2.500h-2M8.500 20h-2A2.500 2.500 0 0 1 4 17.500v-2M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   grid: 'M9 4v16M15 4v16M4 9h16M4 15h16', info: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 11.500V16M12 8v.010',
 };
+ICONS.link = 'M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1.200 1.200M14 10a4 4 0 0 0-5.700 0l-3 3A4 4 0 0 0 11 18.700l1.200-1.200';
+ICONS.pile = 'M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4';
 const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${ICONS[name]}"/></svg>`;
 
-function ranked(series) {
+function sorted(series) {
   if (S.sort === 'time') return [...series];
   if (S.sort === 'noise') return [...series].sort((a, b) => (score(a, 'noise') ?? Infinity) - (score(b, 'noise') ?? Infinity) || a - b);
   return [...series].sort((a, b) => (score(b, S.sort) ?? -1) - (score(a, S.sort) ?? -1) || a - b);
 }
+/** Seria podzielona na zdjęcia: [id] albo [oryginał, kopie…]. */
+const units = series => bundle(sorted(series).map(id => S.shots[id])).map(u => u.map(x => x.id));
+const ranked = series => units(series).flat();
+const keyOf = u => kinKey(S.root, S.shots[u[0]]);
+/** Wersja na wierzchu stosu. Bieżące zdjęcie zawsze widać. */
+const topOf = u => u.includes(S.cur) ? S.cur : front(u.map(id => S.shots[id]), keyOf(u), x => markOf(x.id) === 'drop').id;
+/** Seria tak, jak ją widać: ze zwiniętych wersji zostaje jedna. */
+const lineup = series => units(series).flatMap(u => u.length > 1 && isFolded(keyOf(u)) ? [topOf(u)] : u);
+/** Wersje jednego zdjęcia, a gdy nie ma innych, `null`. */
+function kinOf(id) {
+  const u = S.series.find(g => g.includes(id)), k = u && units(u).find(k => k.includes(id));
+  return k?.length > 1 ? k : null;
+}
+function topVersion(id) { showVersion(kinKey(S.root, S.shots[id]), S.shots[id]); }
+/** Punkty na przełączniku wersji i zysk wobec oryginału. */
+const points = id => { const v = score(id, S.sort); return v == null ? null : Math.round(v); };
+const gained = (id, u) => id === u[0] || S.sort === 'noise' ? '' : gain(points(id), points(u[0]));
+const switchOf = (u, on) => switcher(u.map(id => [versionName(u.map(i => S.shots[i]), S.shots[id]), points(id), id === on, markOf(id), `data-ver="${id}"`]));
 /** Zapisany kadr albo korekta, których oryginał jest w tej samej serii. Nie konkuruje z oryginałem, bo wygrana odrzuciłaby parę z RAW-em. */
 const isCrop = (id, list) => {
-  const base = S.shots[id].raw ? null : /^(.+)_(?:kadr|korekta)\d*$/i.exec(S.shots[id].name)?.[1].toLowerCase();
-  return !!base && list.some(i => i !== id && S.shots[i].name.toLowerCase() === base);
+  let base = S.shots[id].raw ? '' : S.shots[id].name.toLowerCase();
+  while ((base = COPY.exec(base)?.[1])) if (list.some(i => S.shots[i].name.toLowerCase() === base)) return true;
+  return false;
 };
 // Mniejsza różnica punktów niczego nie dowodzi, więc takich zdjęć nie rozstrzygamy.
 const TIE = 3;
@@ -90,13 +113,19 @@ function leaders(list) {
   const best = Math.max(...left.map(i => score(i, 'total') ?? -1));
   return best < 0 ? [] : left.filter(i => (score(i, 'total') ?? -1) >= best - TIE);
 }
+/** Czy pokazać zdjęcie. Domyślnie RAW bez JPG jest ukryty, chyba że w folderze są same RAW-y albo ktoś oznaczył go do zachowania. */
+const visible = (jpg, raw, mark, anyJpg) => S.show === 'all' || (S.show === 'raw' ? raw : jpg || !anyJpg || mark === 'keep' || mark === 'edit');
+function sift(series) {
+  const any = S.shots.some(x => x.jpg), see = id => { const x = S.shots[id]; return visible(!!x.jpg, !!x.raw, markOf(id), any); };
+  return series.map(g => g.filter(see)).filter(g => g.length);
+}
 const shown = () => S.series.filter(s => !S.only || s.length > 1);
 const current = () => S.series.find(s => s.includes(S.cur));
 function selectVisible() {
   const s = current();
   if (s && (!S.only || s.length > 1)) return;
   const first = shown()[0];
-  S.cur = first ? ranked(first)[0] : null;
+  S.cur = first ? lineup(first)[0] : null;
   S.zoom = null;
 }
 
@@ -112,21 +141,27 @@ function flag(id) {
 const tag = m => m ? `<span class="tag ${m}">${icon(m)}${MARKS[m]}</span>` : '';
 /** Krzyżyk i ptaszek na zdjęciu. */
 const quickButtons = id => [['drop', 'Odrzuć'], ['keep', 'Zostaw']].map(([k, label]) => `<button class="bar round k-${k}" data-${k}="${id}" aria-pressed="${markOf(id) === k}" aria-label="${label} ${esc(S.shots[id].name)}" title="${label}">${icon(k)}</button>`).join('');
-const copyTag = id => `<span class="tag">${/_kadr\d*$/i.test(S.shots[id].name) ? 'Kadr' : 'Korekta'}</span>`;
-/** Małe zdjęcie. `quick`: przyciski do decyzji bez otwierania. */
-function card(id, { tied = false, crop = false, quick = false, tall = false } = {}) {
+const versionTag = (id, u) => `<span class="tag">${versionName(u.map(i => S.shots[i]), S.shots[id])}</span>`;
+/** Małe zdjęcie. `quick`: przyciski do decyzji bez otwierania. `kin`: wersje, jeśli jest ich kilka, `folded`: czy są zwinięte. */
+function card(id, { tied = false, kin = null, folded = false, quick = false, tall = false, link = true } = {}) {
   const m = markOf(id), name = S.shots[id].name;
-  return { id, cls: `card${m === 'drop' ? ' drop' : ''}${id === S.cur ? ' sel' : ''}${aspect(id) < 1 !== tall ? ' whole' : ''}`,
+  return { id, cls: `card${m === 'drop' ? ' drop' : ''}${id === S.cur ? ' sel' : ''}${aspect(id) < 1 !== tall ? ' whole' : ''}${kin && link ? folded ? ' pile' : ' kin' : ''}`,
     html: `<button class="open" data-pick="${id}" title="${esc(key(id))}" aria-label="${esc(name)}, ocena ${metric(id, S.sort)}${m ? ', ' + MARKS[m] : ''}">${thumb(id)}</button>
-    <div class="badges">${tag(m)}${crop ? copyTag(id) : ''}${tied && !m ? '<span class="tag tied">Równorzędne</span>' : ''}</div>
-    <div class="foot${quick ? '' : ' free'}"><b class="num">${metric(id, S.sort)}</b><span class="flag">${flag(id)}</span></div>
+    <div class="badges">${tag(m)}${kin && (!folded || quick) ? versionTag(id, kin) : ''}${tied && !m ? '<span class="tag tied">Równorzędne</span>' : ''}</div>
+    <div class="foot${quick ? '' : ' free'}"><b class="num">${metric(id, S.sort)}</b>${kin ? gained(id, kin) : ''}<span class="flag">${flag(id)}</span></div>
+    ${kin && link ? folded ? pileButton(kin.length, `data-fold="${id}"`) + (quick ? '' : switchOf(kin, id)) : quick ? knot(`data-fold="${id}"`) : '' : ''}
     ${quick ? `<div class="quick">${quickButtons(id)}</div>` : ''}` };
 }
-const cards = (list, o) => {
-  const top = leaders(list);
-  return list.map(id => card(id, { ...o, crop: isCrop(id, list), tied: top.length > 1 && top.includes(id) }));
+/** Kafelki serii w grupach: jedno zdjęcie albo jego wersje. `apart`: wszystkie wersje osobno, bez względu na zwinięcie. */
+const cards = (series, o = {}) => {
+  const top = leaders(series), one = (id, more) => card(id, { ...o, ...more, tied: top.length > 1 && top.includes(id) });
+  return units(series).map(u => {
+    if (u.length < 2) return [one(u[0])];
+    const folded = !o.apart && isFolded(keyOf(u));
+    return (folded ? [topOf(u)] : u).map(id => one(id, { kin: u, folded, link: !o.apart }));
+  });
 };
-const flat = list => list.map(c => `<div class="${c.cls}">${c.html}</div>`).join('');
+const flat = list => list.map(c => `<div class="${c.cls}">${c.html}</div>`);
 /** Podmienia tylko zmienione kafelki i przenosi gotowe obrazy, żeby nie mrugały. */
 function sync(el, list) {
   const old = new Map([...el.children].map(c => [+c.dataset.id, c]));
@@ -144,9 +179,9 @@ function sync(el, list) {
   });
   if (nodes.length !== el.children.length || nodes.some((n, i) => n !== el.children[i])) el.replaceChildren(...nodes);
 }
-function sum(ids) {
-  const f = ids.flatMap(files), j = ids.filter(i => S.shots[i].jpg).length, r = ids.filter(i => S.shots[i].raw).length;
-  return `JPG: ${j}, RAW: ${r}, razem ${mb(f.reduce((s, x) => s + x.size, 0))}`;
+function sum(ids, pick = files) {
+  const f = ids.flatMap(pick), jpgs = new Set(ids.map(i => S.shots[i].jpg)), j = f.filter(x => jpgs.has(x)).length;
+  return `JPG: ${j}, RAW: ${f.length - j}, razem ${mb(f.reduce((s, x) => s + x.size, 0))}`;
 }
 const marked = m => S.shots.map(s => s.id).filter(id => markOf(id) === m);
 const dropped = () => marked('drop');
@@ -197,9 +232,9 @@ function guides(id) {
 function dress(stage, list) {
   const top = leaders(list), box = [...document.querySelectorAll('#stage .photo')];
   stage.forEach((id, i) => {
-    const el = box[i], x = S.shots[id], m = markOf(id), tools = el.querySelector('.tools');
+    const el = box[i], x = S.shots[id], m = markOf(id), tools = el.querySelector('.tools'), kin = kinOf(id);
     put(el.querySelector('.cap'), `<b class="num">${metric(id, S.sort)}</b><span><b>${esc(x.name)}${flag(id) ? ` <span class="note">${flag(id)}</span>` : ''}</b>${S.sort === 'total' || S.sort === 'time' ? '' : `<span class="note">${labels[S.sort]}</span> `}${settings(x.settings) || esc(x.camera)}</span>`);
-    put(el.querySelector('.badges'), (stage.length > 1 ? `<span class="tag letter">${'AB'[i]}</span>` : '') + tag(m) + (isCrop(id, list) ? copyTag(id) : '')
+    put(el.querySelector('.badges'), (stage.length > 1 ? `<span class="tag letter">${'AB'[i]}</span>` : '') + tag(m) + (kin && (stage.length > 1 || id !== kin[0]) ? versionTag(id, kin) : '')
       + (list.length > 1 && top.includes(id) ? `<span class="tag">${top.length > 1 ? 'Równorzędne najlepsze' : 'Najlepsze w serii'}</span>` : '')
       + (x.warning ? `<span class="tag note" title="${esc(x.warning)}">Sprawdź pliki</span>` : ''));
     // dolny pasek dotyczy tylko zdjęcia A, więc w porównaniu każde ma własne przyciski
@@ -208,6 +243,13 @@ function dress(stage, list) {
       if (!quick) el.insertAdjacentHTML('beforeend', '<div class="quick"></div>');
       put(el.querySelector('.quick'), quickButtons(id));
     } else quick?.remove();
+    // wersje na dużym zdjęciu: ogniwo zwija albo rozkłada, obok przełącznik
+    const own = el.querySelector('.kinbar');
+    if (kin && stage.length < 2) {
+      if (!own) el.insertAdjacentHTML('beforeend', '<div class="bar kinbar"></div>');
+      const folded = isFolded(keyOf(kin)), label = folded ? 'Rozłóż wersje obok siebie' : 'Zwiń wersje w jeden kafelek';
+      put(el.querySelector('.kinbar'), `<button class="h" data-fold="${id}" aria-label="${label}" title="${label}">${icon(folded ? 'pile' : 'link')}</button>${switchOf(kin, id)}`);
+    } else own?.remove();
     const c = S.charts.get(id);
     put(el.querySelector('.over'), S.over === 'grid' ? guides(id) : S.over === 'map' && c?.cols
       ? `<div class="map" style="grid-template:repeat(${c.map.length / c.cols},1fr)/repeat(${c.cols},1fr)">${c.map.map(v => `<i style="width:${Math.round(Math.max(0, (v - 30) / 70) ** 1.6 * 62)}%"></i>`).join('')}</div>` : '');
@@ -309,7 +351,8 @@ const progress = () => S.info.filter(Boolean).length + Object.keys(S.failed).len
 function note() { $('notice').hidden = !S.note; $('message').textContent = S.note; }
 function render() {
   note();
-  $('updates').checked = S.updates; $('only').checked = S.only;
+  $('updates').checked = S.updates; $('only').checked = S.only; $('pairs').checked = S.pairs; $('show').value = S.show;
+  $('showHelp').textContent = { jpg: 'Para JPG + RAW to jedno zdjęcie. RAW-y, które nie mają JPG, są ukryte. W selekcji znajdziesz je w „RAW bez JPG”.', raw: 'Widać tylko zdjęcia, które mają RAW.', all: 'Para JPG + RAW to jedno zdjęcie. Widać też RAW-y, które nie mają JPG.' }[S.show];
   renderKeys();
   if (S.lib) return;
   const drop = dropped(), edits = marked('edit'), lone = lonely();
@@ -398,8 +441,10 @@ function plan(list) {
   const left = main.filter(i => markOf(i) !== 'drop'), chosen = main.some(i => markOf(i) === 'keep');
   const top = chosen ? [] : left.length === 1 ? left : leaders(list);
   if (!chosen && !top.length) return left.length || !crops.length ? next : { label: 'Zostaw i dalej', changes: crops.map(i => [i, 'keep']) };
-  const weak = free.filter(i => score(i, 'total') != null && !top.includes(i) && !crops.includes(i));
-  const changes = [...free.filter(i => top.includes(i) || crops.includes(i)).map(i => [i, 'keep']), ...weak.map(i => [i, 'drop'])], n = top.length;
+  // zwinięty stos to jedno zdjęcie: wersji spod spodu nie odrzucamy bez pokazania
+  const line = lineup(list), under = i => !line.includes(i);
+  const weak = free.filter(i => score(i, 'total') != null && !top.includes(i) && !crops.includes(i) && !under(i));
+  const changes = [...free.filter(i => top.includes(i) || crops.includes(i) || under(i)).map(i => [i, 'keep']), ...weak.map(i => [i, 'drop'])], n = top.length;
   if (!weak.length) return changes.length ? { label: n > 1 ? `Zostaw wszystkie (${n})` : 'Zostaw i dalej', changes } : next;
   return { label: chosen ? 'Zostaw wybrane' : `Zostaw ${n > 1 ? n + ' ' : ''}${n > 4 ? 'najlepszych' : 'najlepsze'}`, more: ', resztę odrzuć', changes };
 }
@@ -429,12 +474,13 @@ function renderWork(s) {
   renderList(s);
   if (!s) {
     $('side').hidden = true;
-    put($('main'), `<div class="empty"><h2>Brak serii</h2><p>${progress() < S.shots.length ? 'Analiza zdjęć jeszcze trwa.' : 'Spróbuj zmienić poziom podobieństwa.'}</p><button id="showAll" class="soft">Pokaż też pojedyncze zdjęcia</button></div>`);
+    put($('main'), `<div class="empty"><h2>${S.show === 'raw' && !S.series.length ? 'Nie ma tu zdjęć z RAW' : 'Brak serii'}</h2><p>${progress() < S.shots.length ? 'Analiza zdjęć jeszcze trwa.' : S.series.length ? 'Spróbuj zmienić poziom podobieństwa.' : 'W ustawieniach wybrano, które zdjęcia pokazywać.'}</p>${S.series.length ? '<button id="showAll" class="soft">Pokaż też pojedyncze zdjęcia</button>' : S.show === 'raw' ? '<button id="showJpg" class="soft">Pokaż JPG</button>' : ''}</div>`);
     return;
   }
-  const list = ranked(s), rest = list.filter(i => i !== S.cur);
-  if (!rest.includes(S.other)) S.other = null;
-  const other = S.other ?? rest.find(i => markOf(i) !== 'drop') ?? rest[0];
+  // w porównaniu wersje są zawsze osobno, bo to je najczęściej się porównuje
+  const list = S.view === 'two' ? ranked(s) : lineup(s), rest = list.filter(i => i !== S.cur);
+  if (!s.includes(S.other)) S.other = null;
+  const other = S.other ?? (isCrop(S.cur, s) ? kinOf(S.cur)[0] : null) ?? rest.find(i => markOf(i) !== 'drop') ?? rest[0];
   const two = S.view === 'two' && other != null, stage = two ? [S.cur, other] : [S.cur], n = list.length;
   if (!$('stage')) put($('main'), `<div id="board"><div id="stage"></div><div id="strip"></div><section id="score" class="glass" aria-label="Ocena"></section></div>
     <div id="dock">${undoButton()}<div id="acts" class="bar" role="group" aria-label="Decyzja o zdjęciu"></div><div class="ends"><button id="weaker" class="bar round" aria-label="Odrzuć tylko słabsze">${icon('weaker')}</button><button id="all" aria-label="Odrzuć wszystkie zdjęcia z serii">${icon('all')}<span>Odrzuć wszystkie</span></button><button id="best" class="main"></button></div></div>`);
@@ -443,14 +489,14 @@ function renderWork(s) {
   $('board').classList.toggle('pair', n === 2);
   put($('stage'), stage.map(figure).join(''));
   // w długiej serii zdjęcia nie zmieniają miejsc; w krótkiej wybrane jest obok, więc go nie powtarzamy
-  sync($('strip'), cards(list, { quick: true, tall: tall && !two }).filter(c => n > 5 && !two || !stage.includes(c.id)));
+  sync($('strip'), cards(s, { quick: true, tall: tall && !two, apart: two }).flat().filter(c => n > 5 && !two || !stage.includes(c.id)));
   needCharts(stage);
-  dress(stage, list);
+  dress(stage, s);
   fit();
   applyZoom();
   if (n > 5 && !two) $('strip').querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
-  renderScore(stage, list);
-  renderDetails(stage, list);
+  renderScore(stage, s);
+  renderDetails(stage, s);
   renderDock(s);
   // sąsiedzi dopiero po zdjęciu na ekranie, żeby go nie wyprzedzili w kolejce
   const cur = S.cur, zoom = S.zoom;
@@ -476,7 +522,7 @@ function fit() {
 /** Obrazy, które zaraz mogą być potrzebne: sąsiedzi w serii i początek następnej. */
 function preload(list, s, stage) {
   const i = list.indexOf(S.cur), g = shown(), after = g[g.indexOf(s) + 1];
-  const ids = [list[i + 1], list[i - 1], after && ranked(after)[0]].filter(x => x != null && !stage.includes(x));
+  const ids = [list[i + 1], list[i - 1], after && lineup(after)[0]].filter(x => x != null && !stage.includes(x));
   const want = ids.map(x => url('view', x));
   if (S.zoom && list[i + 1] != null) want.push(url('full', list[i + 1]));
   const old = S.pre ?? new Map();
@@ -488,15 +534,18 @@ function preload(list, s, stage) {
 }
 
 const head = (title, buttons = '') => `<div class="head"><h1>${title}</h1>${undoButton()}${buttons}</div>`;
+const foldButtons = () => [[true, 'Zwiń wszystko', 'pile'], [false, 'Rozwiń wszystko', 'link']].map(([on, t, i]) => `<button class="soft" data-foldall="${on ? 1 : ''}" title="${on ? 'Każde zdjęcie z kopiami jako jeden kafelek' : 'Oryginały i ich kopie obok siebie'}"${V.all === on && !V.except.size ? ' disabled' : ''}>${icon(i)}${t}</button>`).join('');
 function renderAll() {
-  put($('page'), head('Wszystkie zdjęcia') + '<div class="all">' + (shown().map(g => `<section><h2>${esc(S.shots[g[0]].name)} <span class="dim">${pl(g.length, 'zdjęcie', 'zdjęcia', 'zdjęć')}${S.shots[g[0]].time == null ? '' : ', ' + hour(S.shots[g[0]].time)}</span></h2><div class="grid">${flat(cards(ranked(g)))}</div></section>`).join('') || '<p class="dim">Brak zdjęć.</p>') + '</div>');
+  const some = shown().some(g => units(g).some(u => u.length > 1));
+  put($('page'), head('Wszystkie zdjęcia', some ? foldButtons() : '') + '<div class="all">' + (shown().map(g => `<section><h2>${esc(S.shots[g[0]].name)} <span class="dim">${pl(g.length, 'zdjęcie', 'zdjęcia', 'zdjęć')}${S.shots[g[0]].time == null ? '' : ', ' + hour(S.shots[g[0]].time)}</span></h2><div class="grid">${cards(g).map(u => u.length > 1 ? `<div class="join">${flat(u).join(knot(`data-fold="${u[0].id}"`))}</div>` : flat(u)[0]).join('')}</div></section>`).join('') || '<p class="dim">Brak zdjęć.</p>') + '</div>');
 }
 function renderDrop(ids) {
+  const left = ids.filter(i => doomed(i).length < files(i).length).length;
   const extra = ids.filter(i => S.shots[i].copies.length).length;
   put($('page'), `${head(ids.length ? 'Te zdjęcia trafią do Kosza' : 'Nic nie jest odrzucone', (S.restorable ? '<button id="restore" class="soft">Przywróć ostatnio usunięte</button>' : '') + (ids.length ? `<button id="purge" class="warn">${icon('bin')}Przenieś ${pl(ids.length, 'ujęcie', 'ujęcia', 'ujęć')} do Kosza</button>` : ''))}
-  ${ids.length ? `<p class="lead">${sum(ids)}. Sprawdź listę przed usunięciem. Pliki trafią do Kosza systemu Windows.${extra ? ` Inne wersje ${extra === 1 ? 'jednego ujęcia' : `${extra} ujęć`} zostaną na dysku.` : ''}</p>` : ''}
+  ${ids.length ? `<p class="lead">${sum(ids, doomed)}. Sprawdź listę przed usunięciem. Pliki trafią do Kosza systemu Windows.${left ? ` <span class="note">Pliki RAW tych zdjęć zostaną na dysku, bo tak wybrano w ustawieniach.</span>` : ''}${extra ? ` Inne wersje ${extra === 1 ? 'jednego ujęcia' : `${extra} ujęć`} zostaną na dysku.` : ''}</p>` : ''}
   <div class="review">${ids.map(i => `<div class="card">${thumb(i)}
-    <p>${files(i).map(f => esc(f.rel)).join('<br>')}</p>
+    <p>${doomed(i).map(f => esc(f.rel)).join('<br>')}</p>
     ${S.legacy.has(key(i)) ? '<p class="note">Starsze oznaczenie. Sprawdź nazwy plików.</p>' : ''}
     <button class="soft" data-drop="${i}">Cofnij odrzucenie</button></div>`).join('')}</div>`);
 }
@@ -511,7 +560,7 @@ function renderRaw({ gone, other }) {
       <button class="soft" data-edit="${i}" aria-pressed="${markOf(i) === 'edit'}">${markOf(i) === 'edit' ? 'Zdejmij „Do edycji”' : 'Do edycji'}</button>
       <button class="soft" data-drop="${i}">${markOf(i) === 'drop' ? 'Cofnij odrzucenie' : 'Odrzuć'}</button></div>`).join('')}</div>` : '';
   };
-  put($('page'), part('gone', 'JPG usunięty wcześniej', 'Te JPG-i przeniesiono do Kosza w PhotoSelectorze, a później dograno do nich RAW-y. Odrzucone trafią najpierw na listę „Odrzucone”.', gone)
+  put($('page'), part('gone', 'JPG usunięty wcześniej', 'Te JPG-i przeniesiono do Kosza w PhotoSelectorze, a ich RAW-y są nadal na dysku. Odrzucone trafią najpierw na listę „Odrzucone”.', gone)
     + part('other', 'Brak JPG z nieznanego powodu', 'JPG mógł zostać usunięty poza programem, leżeć w innym katalogu albo nigdy nie istnieć. Sprawdź zdjęcia przed odrzuceniem.', other));
 }
 function renderEdit(ids) {
@@ -603,6 +652,8 @@ function change(changes, undo = null) {
     S.cur = undo.cur;
     selectVisible();
   } else S.hist.push({ cur, before });
+  // odrzucona wersja schodzi z wierzchu stosu
+  for (const [id, m] of changes) if (m === 'drop') { const k = kinKey(S.root, S.shots[id]); if (V.shown.get(k) === S.shots[id].name) { V.shown.delete(k); keepVersions(); } }
   setMarks(changes);
   S.note = '';
   pending.push({ before, changes, undo, cur });
@@ -614,8 +665,9 @@ function drop(id) {
   // na miejsce odrzuconego B wchodzi następne nieodrzucone
   if (remove && id === S.other) S.other = null;
   if (remove && id === S.cur && (S.view === 'one' || S.view === 'two')) {
-    const l = ranked(current()), i = l.indexOf(id), free = x => markOf(x) !== 'drop';
-    const n = l.slice(i + 1).find(free) ?? l.find(free);
+    const l = lineup(current()), i = l.indexOf(id), free = x => markOf(x) !== 'drop', kin = S.view === 'one' && kinOf(id);
+    // ze zwiniętego stosu odpadła jedna wersja, więc najpierw pokazujemy następną
+    const n = (kin && isFolded(keyOf(kin)) ? kin.findLast(free) : null) ?? l.slice(i + 1).find(free) ?? l.find(free);
     if (n != null) S.cur = n; else step(1, true);
   }
   render();
@@ -641,12 +693,13 @@ async function reveal(ids) {
 /** Wyraźnie słabsze od najlepszego. Bez zdjęć, o których już zdecydowano, i tych bez oceny. */
 function weakerIds(list) {
   const top = list ? leaders(list) : [];
-  return top.length ? list.filter(i => !markOf(i) && score(i, 'total') != null && !top.includes(i) && !isCrop(i, list)) : [];
+  const line = top.length ? lineup(list) : [];
+  return line.filter(i => !markOf(i) && score(i, 'total') != null && !top.includes(i) && !isCrop(i, list));
 }
 function weaker() {
   const s = current(), ids = weakerIds(s);
   change(ids.map(i => [i, 'drop']));
-  if (ids.includes(S.cur)) S.cur = ranked(s).find(i => markOf(i) !== 'drop') ?? S.cur;
+  if (ids.includes(S.cur)) S.cur = lineup(s).find(i => markOf(i) !== 'drop') ?? S.cur;
   render();
 }
 /** Główny przycisk: decyzja o całej serii i przejście dalej. */
@@ -667,7 +720,7 @@ function dropAll() {
 /** Przechodzi do najbliższej serii, w której coś zostało do zrobienia. */
 function onward(s) {
   const all = shown(), i = all.indexOf(s), open = [...all.slice(i + 1), ...all.slice(0, i)].find(g => g.some(x => !markOf(x)));
-  if (open) S.cur = ranked(open)[0];
+  if (open) S.cur = lineup(open)[0];
   else {
     S.note = 'Wszystkie serie są przejrzane.' + (dropped().length ? ' Odrzucone zdjęcia przeniesiesz do Kosza w zakładce „Odrzucone”.' : '');
   }
@@ -692,7 +745,7 @@ function recall() {
   let old;
   try { old = JSON.parse(localStorage.getItem('settings')); } catch { /* zostają domyślne */ }
   if (!old) return;
-  const allowed = { pattern: Object.keys(PATTERNS), sort: Object.keys(labels), level: [0, 1, 2], over: ['', 'map', 'grid'] };
+  const allowed = { show: ['jpg', 'raw', 'all'], pattern: Object.keys(PATTERNS), sort: Object.keys(labels), level: [0, 1, 2], over: ['', 'map', 'grid'] };
   for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
   for (const k in USES) if (typeof old.use?.[k] === 'boolean') S.use[k] = old.use[k];
   for (const k in S.tones) if (['plain', 'keep', 'auto', 'own'].includes(old.tones?.[k])) S.tones[k] = old.tones[k];
@@ -709,8 +762,7 @@ async function fullscreen(on) {
 function reset() {
   if (S.full) fullscreen(false);
   Object.assign(S, structuredClone(DEFAULTS), { full: S.full, dirty: true, zoom: null });
-  remember();
-  selectVisible(); render();
+  showOnly(S.show);
   refresh().catch(showError);
 }
 const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', zoom: 'powiększ', info: 'szczegóły', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło' };
@@ -746,13 +798,13 @@ function undo() {
 function step(d, toFree = false) {
   const g = shown(), i = g.indexOf(current());
   for (let j = i + d; j >= 0 && j < g.length; j += d) {
-    const l = ranked(g[j]);
+    const l = lineup(g[j]);
     const id = toFree ? l.find(x => markOf(x) !== 'drop') : l[0];
     if (id != null) { S.cur = id; return; }
   }
 }
 function move(d) {
-  const l = ranked(current()), n = l[l.indexOf(S.cur) + d];
+  const l = (S.view === 'two' ? ranked : lineup)(current()), n = l[l.indexOf(S.cur) + d];
   if (n != null) S.cur = n; else step(d);
   render();
 }
@@ -773,7 +825,7 @@ async function refresh() {
   const r = await invoke('snapshot', { level: S.level });
   // kadr może już być w programie, a jeszcze nie na liście w oknie
   if (seq !== request || !r || r.turn !== S.turn || r.info.length !== S.shots.length) return;
-  Object.assign(S, { series: r.series, info: r.info, failed: r.failed, dirty: true });
+  Object.assign(S, { groups: r.series, series: sift(r.series), info: r.info, failed: r.failed, dirty: true });
   selectVisible();
   render();
 }
@@ -787,7 +839,7 @@ async function load(path, note = '', { session = S.session, focus = null } = {})
       Object.assign(S, { session, root: r.root, turn: r.turn, shots: r.shots, info: [], failed: {}, series: [], marks: r.marks,
         legacy: new Set(r.legacy), gone: new Set(r.gone), restorable: r.restorable, hist: [], cur: null, other: null, zoom: null, dirty: true, ratio: {}, charts: new Map() });
       S.note = [r.crashed && 'Poprzednio program nie zamknął się normalnie. Szczegóły są w dzienniku, w ustawieniach po prawej u góry.',
-        note, r.gone?.length && `Dograno RAW-y do usuniętych wcześniej JPG: ${r.gone.length}. Znajdziesz je u góry okna, w „RAW bez JPG”.`,
+        note, S.pairs && r.gone?.length && `Są RAW-y do usuniętych wcześniej JPG: ${r.gone.length}. Znajdziesz je u góry okna, w „RAW bez JPG”.`,
         r.grown && `Do ${pl(r.grown, 'odrzuconego JPG', 'odrzuconych JPG', 'odrzuconych JPG')} doszedł RAW. Teraz oznaczenie obejmuje oba pliki.`,
         r.errors.length && `Błędy odczytu: ${r.errors.length}. ${r.errors[0]}`,
         r.stale && `Pominięto nieaktualne oznaczenia (${r.stale}). Zmieniły się pliki ujęcia.`,
@@ -807,7 +859,7 @@ async function poll(turn) {
 function confirmPurge() {
   const ids = dropped();
   if (!ids.length || pending.length) return;
-  $('summary').textContent = `${pl(ids.length, 'ujęcie', 'ujęcia', 'ujęć')} · ${sum(ids)}`;
+  $('summary').textContent = `${pl(ids.length, 'ujęcie', 'ujęcia', 'ujęć')} · ${sum(ids, doomed)}`;
   $('confirm').showModal();
 }
 async function purge() {
@@ -815,7 +867,7 @@ async function purge() {
   const ids = dropped();
   if (!ids.length || pending.length) return;
   try {
-    const r = await busy('Przenoszę pliki do Kosza', () => invoke('purge', { turn: S.turn, ids }));
+    const r = await busy('Przenoszę pliki do Kosza', () => invoke('purge', { turn: S.turn, ids, raw: S.pairs }));
     const note = [`Przeniesiono do Kosza: ${pl(r.moved.length, 'plik', 'pliki', 'plików')}.`,
       r.failed.length && `Pominięto: ${r.failed.length}. ${r.failed[0]}`, r.warnings[0]].filter(Boolean).join(' ');
     await load(S.root, note);
@@ -827,12 +879,18 @@ async function restore() {
     await load(S.root, `Przywrócono ${pl(n, 'plik', 'pliki', 'plików')}. ${warning || ''}`);
   } catch (e) { showError(e); }
 }
+/** Zmiana dotyczy selekcji i biblioteki naraz. */
+function showOnly(value) {
+  S.show = value; S.series = sift(S.groups ?? []); S.dirty = true; S.zoom = null;
+  remember(); selectVisible(); render();
+  if (S.lib) recount();
+}
 function filterOnly(value) {
   S.only = value; S.dirty = true; remember(); selectVisible(); render();
 }
 document.addEventListener('click', e => {
   if (!$('tools').hidden && !e.target.closest('#tools,#more,[data-a=tools]')) options(false);
-  if (e.target.closest('.tools,.quick') && !e.target.closest('button')) return;
+  if (e.target.closest('.tools,.quick,.kinbar') && !e.target.closest('button')) return;
   const b = e.target.closest('button,[data-zoom]'); if (!b || !$('busy').hidden) return;
   const d = b.dataset;
   if (b.id === 'pick' || b.id === 'toLibrary') openLibrary();
@@ -851,13 +909,17 @@ document.addEventListener('click', e => {
   else if (b.id === 'all') dropAll();
   else if (b.id === 'best') best();
   else if (b.id === 'purge') confirmPurge();
-  else if (b.id === 'confirmPurge') purge();
+  else if (b.id === 'confirmPurge') S.lib ? binAll() : purge();
   else if (b.id === 'cancel') $('confirm').close();
   else if (b.id === 'restore') restore();
   else if (b.id === 'showAll') filterOnly(false);
+  else if (b.id === 'showJpg') showOnly('jpg');
   else if (d.view) { S.view = d.view; S.zoom = null; render(); }
-  else if (d.series) { S.cur = ranked(S.series.find(g => g[0] === +d.series))[0]; render(); }
+  else if (d.series) { S.cur = lineup(S.series.find(g => g[0] === +d.series))[0]; render(); }
   else if (d.pick) { if (S.view === 'two') S.other = +d.pick; else S.cur = +d.pick; if (S.view === 'all') S.view = 'one'; render(); }
+  else if (d.fold) { fold(keyOf(kinOf(+d.fold))); render(); }
+  else if ('foldall' in d) { foldAll(!!d.foldall); render(); }
+  else if (d.ver) { S.cur = +d.ver; topVersion(S.cur); render(); }
   else if (d.keep) keep(+d.keep);
   else if (d.edit) toEdit(+d.edit);
   else if (d.open) invoke('edit', { turn: S.turn, id: +d.open }).catch(showError);
@@ -883,6 +945,8 @@ document.addEventListener('load', e => {
   if (id && !S.info[id] && i.naturalWidth) { S.ratio[id] = i.naturalWidth / i.naturalHeight; fit(); }
 }, true);
 $('updates').onchange = e => { S.updates = e.target.checked; remember(); e.target.blur(); };
+$('pairs').onchange = e => { S.pairs = e.target.checked; remember(); e.target.blur(); render(); };
+$('show').onchange = e => { showOnly(e.target.value); e.target.blur(); };
 $('only').onchange = e => { filterOnly(e.target.checked); e.target.blur(); };
 const USE_TITLE = { sharp: 'Ostrość całego kadru', face: 'Ostrość twarzy głównych osób', expo: 'Jasność, prześwietlenia i czernie', clarity: 'Czystość obrazu bez szumu', frame: 'Ucięte twarze, przechył, miejsce wokół osób', comp: 'Położenie tematu względem wybranego wzorca' };
 document.querySelector('#use .chips').innerHTML = Object.entries(USES).map(([k, t]) => `<label><span>${icon(k)}<input type="checkbox" id="use-${k}" aria-label="${t}. ${USE_TITLE[k]}"></span><span class="tip"><b>${t}</b>${USE_TITLE[k]}</span></label>`).join('');
@@ -902,7 +966,7 @@ document.addEventListener('keydown', e => {
     e.preventDefault(); if (!e.repeat) assign(e.key.toLowerCase()); return;
   }
   if (e.key === 'F11') { e.preventDefault(); if (!e.repeat) fullscreen(!S.full); return; }
-  if (S.lib) { if ($('busy').hidden) libKey(e); return; }
+  if (S.lib) { if ($('busy').hidden) (IM.open ? camKey : libKey)(e); return; }
   if (!$('crop').hidden || !$('light').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open) return;
   const k = e.key.toLowerCase();
   if (k === 'escape' && !$('tools').hidden) return options(false);
@@ -948,6 +1012,7 @@ async function install() {
 }
 async function start() {
   const v = await invoke('version').catch(() => null), old = localStorage.getItem('version');
+  S.version = v;
   if (v) { $('version').textContent = `Wersja ${v}`; localStorage.setItem('version', v); }
   checkUpdate().catch(e => report('sprawdzanie wersji: ' + e));
   const p = await invoke('initial'), note = v && old && old !== v ? `Program jest teraz w wersji ${v}. Oznaczenia i ustawienia zostały bez zmian.` : '';

@@ -38,6 +38,10 @@ impl Shot {
     pub fn files(&self) -> impl Iterator<Item = &FileRef> {
         self.jpg.iter().chain(&self.raw)
     }
+    /// Pliki, które trafią do Kosza. Bez `raw` RAW z pary zostaje, a ujęcie z samym RAW-em usuwamy zawsze, bo ktoś oznaczył właśnie jego.
+    pub fn doomed(&self, raw: bool) -> impl Iterator<Item = &FileRef> {
+        self.jpg.iter().chain(self.raw.as_ref().filter(|_| raw || self.jpg.is_none()))
+    }
     /// Rozpoznaje ujęcie niezależnie od folderu, tak samo jak przy łączeniu w pary.
     /// Bez daty z EXIF i aparatu nie ma pewności, że to to samo ujęcie.
     pub fn identity(&self) -> Option<String> {
@@ -218,6 +222,13 @@ mod tests {
         let s = pair(vec![f("a/1.JPG", Some(5), "X"), f("a/1.RAF", Some(5), "X"), f("JPG/2.jpg", Some(6), "X"), f("RAW/2.raf", Some(6), "X")]);
         assert_eq!(s.len(), 2);
         assert!(s.iter().all(|s| s.jpg.is_some() && s.raw.is_some() && s.warning.is_none()));
+    }
+    #[test]
+    fn raw_of_a_pair_can_stay() {
+        let s = pair(vec![f("1.JPG", Some(5), "X"), f("1.RAF", Some(5), "X"), f("2.RAF", Some(6), "X")]);
+        let names = |raw| s.iter().map(|s| s.doomed(raw).map(|f| f.rel.as_str()).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert_eq!(names(true), [vec!["1.JPG", "1.RAF"], vec!["2.RAF"]]);
+        assert_eq!(names(false), [vec!["1.JPG"], vec!["2.RAF"]]);
     }
     #[test]
     fn reused_number_is_not_a_pair() {

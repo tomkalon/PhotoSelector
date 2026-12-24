@@ -1,6 +1,6 @@
 [package]
 name = "photoselector"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 license = "GPL-3.0-only"
 
@@ -9,6 +9,7 @@ tauri-build = "2"
 
 [dependencies]
 photoselector-core = { path = "../core" }
+photoselector-camera = { path = "../camera" }
 tauri = { version = "2", features = [] }
 rfd = "0.18"
 serde = { version = "1", features = ["derive"] }

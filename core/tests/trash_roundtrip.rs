@@ -37,5 +37,14 @@ fn pair_goes_to_bin_and_comes_back() {
     assert_eq!(std::fs::read_to_string(root.join("a.raf")).unwrap(), "nowa");
     assert_eq!(std::fs::read_to_string(root.join("JPG/a.jpg")).unwrap(), "JPG\\a.jpg");
     assert_eq!(std::fs::read_dir(&root).unwrap().count(), 6);
+    // Dwie sesje naraz, w obu plik o tej samej nazwie.
+    std::fs::create_dir(root.join("druga")).unwrap();
+    let (one, two) = (mk("b.jpg"), mk("druga\\b.jpg"));
+    let second = root.join("druga");
+    let r = trashing::to_bin_all(&[(&root, &[vec![one]]), (&second, &[vec![FileRef { rel: "b.jpg".into(), ..two }]])]).unwrap();
+    assert_eq!(r.moved, [root.join("b.jpg"), second.join("b.jpg")].map(|p| p.to_string_lossy().into_owned()));
+    assert!(!root.join("b.jpg").exists() && !second.join("b.jpg").exists());
+    assert_eq!(trashing::restore(&r.items).unwrap(), 2);
+    assert_eq!(std::fs::read_to_string(second.join("b.jpg")).unwrap(), "druga\\b.jpg");
     std::fs::remove_dir_all(&root).unwrap();
 }

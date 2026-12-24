@@ -118,6 +118,7 @@ async function saveCrop() {
       S.shots.push(shot);
       // pokazujemy kadr z oceną, a w porównaniu obok niego oryginał
       S.cur = shot.id; S.other = id;
+      topVersion(shot.id);
       S.note = `Zapisano kadr obok oryginału: ${rel}`;
       await refresh();
     });
