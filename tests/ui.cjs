@@ -165,7 +165,6 @@ async function check(browser) {
   await page.click('[data-level="0"]');
   await page.waitForSelector('#showAll');
   assert.equal(await page.locator('#stage').count(), 0);
-  await key('Escape');
   await page.click('#showAll');
   await key('ArrowDown');
   assert.equal(await active(), '1');

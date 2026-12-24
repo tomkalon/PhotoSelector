@@ -28,6 +28,9 @@ pub struct Shot {
     pub time: Option<i64>,
     pub subsec: u32,
     pub camera: String,
+    pub lens: String,
+    /// Proporcje z EXIF, zanim zdjęcie zostanie otwarte.
+    pub ratio: Option<f32>,
     pub settings: Settings,
 }
 
@@ -58,15 +61,40 @@ pub fn stat(path: &Path) -> std::io::Result<(u64, u64)> {
     if !m.is_file() {
         return Err(std::io::Error::other("to nie jest zwykły plik"));
     }
-    let t = m.modified()?.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    Ok((m.len(), t))
+    facts(&m)
+}
+
+/// Rozmiar i data zmiany w milisekundach.
+pub fn facts(m: &std::fs::Metadata) -> std::io::Result<(u64, u64)> {
+    Ok((m.len(), m.modified()?.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)))
+}
+
+/// Czy folder tylko dzieli pliki jednej sesji według rodzaju: `JPG`, `RAW`, `jpg (1)`, `Kopia`.
+pub fn is_part(name: &str) -> bool {
+    let mut words = name.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty()).peekable();
+    words.peek().is_some() && words.all(|w| matches!(w.to_lowercase().as_str(), "jpg" | "jpeg" | "raw" | "raf" | "nef" | "arw" | "kopia" | "kopie" | "copy"))
+}
+
+/// Folder sesji, do której należy plik o ścieżce względnej `rel`: wszystko przed pierwszym folderem rodzaju plików.
+pub fn session_of(rel: &Path) -> PathBuf {
+    rel.parent().into_iter().flat_map(Path::components).take_while(|c| !is_part(&c.as_os_str().to_string_lossy())).collect()
 }
 
 /// Zwraca ujęcia i listę plików, których nie dało się odczytać.
 pub fn scan(root: &Path) -> (Vec<Shot>, Vec<String>) {
+    read(root, false)
+}
+
+/// Tylko jedna sesja: bez podfolderów, które same są osobnymi sesjami.
+pub fn session(root: &Path) -> (Vec<Shot>, Vec<String>) {
+    read(root, true)
+}
+
+fn read(root: &Path, one: bool) -> (Vec<Shot>, Vec<String>) {
     let mut errors = Vec::new();
     let mut paths = Vec::new();
-    for e in walkdir::WalkDir::new(root) {
+    let own = |e: &walkdir::DirEntry| !one || e.depth() != 1 || !e.file_type().is_dir() || is_part(&e.file_name().to_string_lossy());
+    for e in walkdir::WalkDir::new(root).into_iter().filter_entry(own) {
         match e {
             Ok(e) if e.file_type().is_file() && !e.file_name().to_string_lossy().starts_with("._") => {
                 if meta::is_jpg(e.path()) || meta::is_raw(e.path()) {
@@ -144,6 +172,8 @@ pub fn pair(found: Vec<Found>) -> Vec<Shot> {
             time: f.meta.time,
             subsec: f.meta.subsec,
             camera: f.meta.camera.clone(),
+            lens: f.meta.lens.clone(),
+            ratio: f.meta.ratio(),
             settings: f.meta.settings,
         });
     };

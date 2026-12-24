@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="pl">
-<head><meta charset="utf-8"><title>PhotoSelector</title><link rel="stylesheet" href="style.css"></head>
-<body>
+<head><meta charset="utf-8"><title>PhotoSelector</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="library.css"></head>
+<body class="lib">
 <canvas id="backdrop" width="96" height="64" aria-hidden="true"></canvas>
 <header>
   <div class="brand">
     <span class="logo"><svg aria-hidden="true" viewBox="48 48 416 416"><path d="M275.0 345.2L232.0 451.5A197 197 0 0 1 95.7 370.4Z M188.2 317.0L74.7 333.0A197 197 0 0 1 76.7 174.4Z M169.2 227.8L98.7 137.5A197 197 0 0 1 237.1 59.9Z M237.0 166.8L280.0 60.5A197 197 0 0 1 416.3 141.6Z M342.8 284.2L413.3 374.5A197 197 0 0 1 274.9 452.1Z"/><path class="pick" d="M323.8 195.0L437.3 179.0A197 197 0 0 1 435.3 337.6Z"/></svg></span>
-    <button id="pick"><span class="folder"><b id="folder"></b><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></span><span id="counts"></span></button>
+    <button id="pick"><span class="folder"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg><b id="folder"></b></span><span id="counts"></span></button>
   </div>
   <nav id="tabs" class="bar" aria-label="Widok"></nav>
   <div class="right">
@@ -16,6 +16,7 @@
   </div>
 </header>
 <div id="tools" class="panel" hidden>
+  <div id="places"></div>
   <label><span>Pokaż tylko serie</span><input type="checkbox" id="only"></label>
   <label><span>Sprawdzaj przy starcie, czy jest nowa wersja</span><input type="checkbox" id="updates"></label>
   <h3>Skróty klawiszowe</h3>
@@ -28,6 +29,24 @@
 </div>
 <div id="notice" role="status" hidden><span id="message"></span><button id="dismiss" aria-label="Zamknij komunikat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6.500 6.500l11 11M17.500 6.500l-11 11"/></svg></button></div>
 <div id="update" role="status" hidden><span id="updateText"></span><button id="news" class="soft">Co nowego</button><button id="install" class="main">Aktualizuj</button><button id="later" class="soft" title="Przypomnę przy następnym uruchomieniu">Później</button></div>
+<div id="library">
+  <div class="bg" data-r="bg" aria-hidden="true"></div>
+  <div class="rail" data-r="rail"></div>
+  <main class="scroll" data-r="scroll" tabindex="-1">
+    <div class="title2" data-r="title"></div>
+    <section class="starred" data-r="starred" hidden><div data-r="starsum"></div><div class="duo" data-r="duo"></div></section>
+    <div class="mosaic" data-r="mosaic"></div>
+    <div class="flow" data-r="flow"></div>
+  </main>
+  <div class="stage" data-r="stage"></div>
+  <div class="tape" data-r="tape" role="group" aria-label="Sesje"></div>
+  <nav class="scale" data-r="scale" aria-label="Skocz do miesiąca"></nav>
+  <div class="lempty" data-r="empty" hidden></div>
+  <div class="shade" data-r="shade" hidden></div>
+  <div class="low" data-r="low"></div>
+  <div class="slotbox" data-r="slot"></div>
+  <div class="head2"><div class="brand" data-r="brand"></div><nav class="bar" data-r="toggle" aria-label="Widok biblioteki"></nav><div class="right2" data-r="right"></div></div>
+</div>
 <div id="work">
   <aside id="list" class="glass" aria-label="Serie"><div id="progress" aria-live="polite"></div>
     <div id="use" role="group" aria-label="Co liczyć w ocenie"><b>Oceniaj według</b><div class="chips"></div><b>Łącz w serie</b><div id="level" class="seg" role="group" aria-label="Łączenie podobnych zdjęć w serie"></div><label id="patternRow"><span>Wzorzec</span><select id="pattern"></select></label><label><span>Kolejność</span><select id="sort"><option value="total">ocena łączna</option><option value="sharp">ostrość</option><option value="face">ostrość twarzy</option><option value="expo">ekspozycja</option><option value="frame">kadr</option><option value="comp">kompozycja</option><option value="noise">najmniejszy szum</option><option value="time">czas wykonania</option></select></label></div>
@@ -86,9 +105,30 @@
   <p class="dim">Pliki z listy trafią do Kosza systemu Windows.</p>
   <div class="actions"><button id="cancel" class="soft" autofocus>Anuluj</button><button id="confirmPurge" class="warn">Przenieś do Kosza</button></div>
 </dialog>
+<dialog id="look" tabindex="-1" aria-label="Zdjęcie">
+  <div class="view"></div>
+  <div class="top"></div>
+  <button class="bar round" data-l="prev" aria-label="Poprzednie zdjęcie" title="Poprzednie (←)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9.500 6l6 6-6 6"/></svg></button>
+  <button class="bar round" data-l="next" aria-label="Następne zdjęcie" title="Następne (→)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9.500 6l6 6-6 6"/></svg></button>
+  <button class="main" data-l="enter" title="Otwórz sesję od tego zdjęcia (Enter)">Otwórz w selekcji<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+</dialog>
+<dialog id="into" aria-labelledby="intoTitle">
+  <div class="pics"></div>
+  <div class="form">
+    <h2 id="intoTitle">Dodaj do folderu</h2>
+    <div class="lseg" role="group" aria-label="Dokąd"><button id="intoNew">Nowy folder</button><button id="intoOld">Istniejący folder</button></div>
+    <div class="part" id="intoFresh"><label class="fld"><span>Nazwa folderu</span><input id="intoName" type="text" maxlength="120" spellcheck="false" placeholder="Np. Wyjazd nad morze"></label>
+      <div class="fld grow"><span>Gdzie</span><div class="pickl" id="intoPlaces" role="group" aria-label="Gdzie"></div></div><p id="intoPath"></p></div>
+    <div class="part" id="intoThere" hidden><div class="fld grow"><span>Folder</span><div class="pickl tall" id="intoTargets" role="group" aria-label="Folder"></div></div></div>
+    <div class="lseg" role="group" aria-label="Przenieś czy kopiuj"><button id="intoMove">Przenieś</button><button id="intoCopy">Kopiuj</button></div>
+    <p id="intoSaid" role="status"></p>
+    <div class="end"><button id="intoCancel" class="soft">Anuluj</button><button id="intoGo" class="main"></button></div>
+  </div>
+</dialog>
 <div id="busy" hidden><p id="busytext" class="panel"></p></div>
 <script src="app.js"></script>
 <script src="crop.js"></script>
 <script src="light.js"></script>
+<script src="library.js"></script>
 </body>
 </html>

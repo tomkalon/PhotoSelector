@@ -2,11 +2,13 @@
 pub mod analyze;
 pub mod crop;
 pub mod faces;
+pub mod library;
 pub mod light;
 pub mod meta;
 pub mod scan;
 pub mod series;
 pub mod store;
+pub mod transfer;
 pub mod trashing;
 
 /// Obraz w pamięci, używany też przez okno programu.

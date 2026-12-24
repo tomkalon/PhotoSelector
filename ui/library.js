@@ -1,0 +1,762 @@
+'use strict';
+/* Biblioteka: ekran startowy. Korzysta z funkcji i ikon z app.js, a stan trzyma w `B`. */
+Object.assign(ICONS, {
+  sort: 'M8 5v14M4.500 15.500 8 19l3.500-3.500M16 19V5M12.500 8.500 16 5l3.500 3.500', go: 'M9.500 6l6 6-6 6', back: 'M19 12H5M11 6l-6 6 6 6',
+  dir: 'M4 7.500A1.500 1.500 0 0 1 5.500 6H9l2 2.500h7.500A1.500 1.500 0 0 1 20 10v7.500a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 17.500z',
+  add: 'M4 7.500A1.500 1.500 0 0 1 5.500 6H9l2 2.500h7.500A1.500 1.500 0 0 1 20 10v7.500a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 17.500zM12 11.200v5M9.500 13.700h5',
+  scene: 'M4 5h16v9H4zM4 18h4M10 18h4M16 18h4', wall: 'M4 5v14M8 5h12v8H8zM8 16.500h5V19H8zM15.500 16.500H20V19h-4.500z', tiles: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  cam: 'M4 8.500h3.500L9 6h6l1.500 2.500H20V18H4zM12 10.300a2.900 2.900 0 1 0 0 5.800 2.900 2.900 0 0 0 0-5.800z', mark: 'M5 12.500l4.500 4.500L19 7.500',
+  fav: 'M12 19.500S4.500 15 4.500 9.700A4 4 0 0 1 12 7.800a4 4 0 0 1 7.500 1.900C19.500 15 12 19.500 12 19.500z', open: 'M12 4a8 8 0 1 0 8 8M12 7.500V12l3 2',
+  date: 'M4 6.500h16V20H4zM4 10.500h16M8 4v4M16 4v4', lens: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z', score: 'M5 19v-5M12 19V9M19 19V5',
+  set: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.800v4.400M9 14.800v4.400',
+});
+
+const B = { rev: 0, stamp: 0, ready: false, places: [], sessions: [], photos: [], cams: [], lenses: [], errors: [], scan: null, job: null,
+  layout: 'scene', rail: 'months', sort: 'date', down: true, shut: {},
+  view: 'sessions', sel: null, menu: null, f: {}, at: null, touched: new Set(), picked: new Set(), last: null, focus: null, into: null, look: null };
+const KEPT = { layout: ['scene', 'wall'], rail: ['months', 'names', 'dirs'], sort: ['date', 'name', 'left', 'shots'], down: [true, false] };
+try {
+  const old = JSON.parse(localStorage.getItem('library')) ?? {};
+  for (const k in KEPT) if (KEPT[k].includes(old[k])) B[k] = old[k];
+  if (old.shut && typeof old.shut === 'object') B.shut = old.shut;
+} catch { /* zostają domyślne */ }
+const keepLook = () => { try { localStorage.setItem('library', JSON.stringify({ layout: B.layout, rail: B.rail, sort: B.sort, down: B.down, shut: B.shut })); } catch { /* bez zapisu działa do zamknięcia */ } };
+
+const lib = $('library'), region = name => lib.querySelector(`[data-r="${name}"]`);
+const MONTHS = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'];
+const dayMonth = format({ day: 'numeric', month: 'long' }), monthOf = t => new Date(t * 1000).toISOString().slice(0, 7);
+const photosWord = n => pl(n, 'zdjęcie', 'zdjęcia', 'zdjęć'), sessionsWord = n => pl(n, 'sesja', 'sesje', 'sesji');
+const pic = (p, kind = 'lthumb') => `http://photo.localhost/${kind}/${B.stamp}/${p.id}`;
+const LABELS = { none: 'Bez oznaczenia', ...MARKS };
+const parts2 = path => path.split(/[\\/]/).filter(Boolean);
+const nameOf = path => { const n = parts2(path).pop() ?? path; return /^[a-z]:$/i.test(n) ? 'Dysk ' + n.toUpperCase() : n; };
+/** Foldery od dodanego do biblioteki aż do `path`, razem z nim. */
+function chain(place, path) {
+  const out = [place]; let at = place;
+  for (const n of parts2(path.slice(place.length))) out.push(at = at.replace(/[\\/]$/, '') + '\\' + n);
+  return out;
+}
+const placeOf = path => B.places.find(p => path === p.path || path.startsWith(p.path.replace(/[\\/]$/, '') + '\\'))?.path ?? path;
+const crumbs = path => chain(placeOf(path), path).map(nameOf).join(' › ');
+const within = (path, dir) => path === dir || path.startsWith(dir.replace(/[\\/]$/, '') + '\\');
+
+/** „18–25 lipca 2026”, „8 listopada – 20 grudnia 2026”. */
+function span(a, b) {
+  const [x, y] = [day(a), day(b)];
+  if (x === y) return y;
+  if (monthOf(a) === monthOf(b)) return `${dayMonth(a).split(' ')[0]}–${y}`;
+  return `${x.slice(-4) === y.slice(-4) ? dayMonth(a) : x} – ${y}`;
+}
+
+function digest(d) {
+  const old = new Map(B.sessions.map(s => [s.id, s]));
+  Object.assign(B, { places: d.places, cams: d.cams, lenses: d.lenses, errors: d.errors });
+  B.sessions = d.sessions.map(s => {
+    const place = d.places[s.place], up = s.root === place.path ? [] : chain(place.path, s.root).slice(0, -1);
+    return { ...s, name: nameOf(s.root), offline: place.offline, up, dir: up.at(-1) ?? '', photos: [], keep: 0, edit: 0, drop: 0, kinds: 0, camSet: new Set(), first: Infinity, end: -Infinity };
+  });
+  B.photos = d.shots.map(([id, name, s, time, ratio, cam, lens, mark, fav, score, size, kinds]) => {
+    const home = B.sessions[s], p = { id, name, s: home, time, ym: monthOf(time), ratio, cam: d.cams[cam], lens: d.lenses[lens], mark: mark ?? 'none', fav, score, size };
+    home.photos.push(p); home.kinds |= kinds; home.first = Math.min(home.first, time); home.end = Math.max(home.end, time);
+    if (p.cam) home.camSet.add(p.cam);
+    return p;
+  });
+  B.sessions = B.sessions.filter(s => s.photos.length);
+  for (const s of B.sessions) {
+    Object.assign(s, { date: span(s.first, s.end), short: s.first === s.end || day(s.first) === day(s.end) ? dayMonth(s.end) : span(s.first, s.end).replace(/ \d{4}$/, ''), month: monthOf(s.end), cam: [...s.camSet].join(' i '),
+      types: [[1, 'JPG'], [2, 'RAF'], [4, 'NEF'], [8, 'ARW']].filter(k => s.kinds & k[0]).map(k => k[1]).join(' + ') });
+    tally(s);
+    // ta sama okładka po odświeżeniu, dopóki zdjęcie jest w sesji
+    s.cover = s.photos.find(p => p.id === old.get(s.id)?.cover?.id && p.mark !== 'drop') ?? cover(s);
+  }
+  B.byId = new Map(B.photos.map(p => [p.id, p]));
+  for (const id of B.picked) if (!B.byId.has(id)) B.picked.delete(id);
+  B.ready = true;
+}
+function tally(s) {
+  s.keep = s.edit = s.drop = 0;
+  for (const p of s.photos) if (p.mark !== 'none') s[p.mark]++;
+  s.done = s.keep + s.edit + s.drop; s.left = s.photos.length - s.done;
+}
+/** Najlepiej poziome, ulubione albo zostawione, z dobrą oceną. */
+function cover(s) {
+  const rank = p => (p.ratio > 1 ? 4 : 0) + (p.fav ? 3 : 0) + (p.mark === 'drop' ? -6 : p.mark === 'none' ? 0 : 2) + (p.score ?? 0) / 100;
+  return s.photos.reduce((a, b) => rank(b) > rank(a) ? b : a);
+}
+
+/* Filtry i kolejność */
+const thisMonth = () => new Date().toISOString().slice(0, 7);
+const GROUPS = {
+  cam: ['Aparat', () => B.cams.filter(Boolean).sort().map(x => [x, x]), (p, v) => p.cam === v],
+  mark: ['Oznaczenie', () => Object.entries(LABELS), (p, v) => p.mark === v],
+  fav: ['Ulubione', null, p => p.fav],
+  open: ['Niedokończone', null, p => p.s.left > 0],
+  date: ['Data', () => [[thisMonth(), 'Ten miesiąc'], ...[...new Set(B.photos.map(p => p.ym.slice(0, 4)))].sort().reverse().map(y => [y + '-', y])], (p, v) => p.ym.startsWith(v)],
+  lens: ['Obiektyw', () => B.lenses.filter(Boolean).sort().map(x => [x, x]), (p, v) => p.lens === v],
+  dir: ['Folder', () => folders().map(x => [x, nameOf(x)]), (p, v) => within(p.s.dir, v)],
+  score: ['Ocena', () => [['hi', '80 i więcej'], ['mid', '60–79'], ['lo', 'Poniżej 60'], ['no', 'Bez oceny']], (p, v) => v === 'no' ? p.score == null : p.score != null && (v === 'hi' ? p.score >= 80 : v === 'mid' ? p.score >= 60 && p.score < 80 : p.score < 60)],
+};
+/** [nazwa, porównanie rosnąco, domyślnie malejąco, podpis malejąco, podpis rosnąco] */
+const SORTS = {
+  date: ['Data', (a, b) => a.end - b.end, true, 'Od najnowszych', 'Od najstarszych'],
+  name: ['Nazwa', (a, b) => a.name.localeCompare(b.name, 'pl', { numeric: true }), false, 'Nazwy Z–A', 'Nazwy A–Z'],
+  left: ['Zostało do przejrzenia', (a, b) => a.left - b.left, true, 'Najwięcej zostało', 'Najmniej zostało'],
+  shots: ['Liczba ujęć', (a, b) => a.photos.length - b.photos.length, true, 'Najwięcej ujęć', 'Najmniej ujęć'],
+};
+const folders = () => [...new Set([...B.places.map(p => p.path), ...B.sessions.flatMap(s => s.up)])].sort((a, b) => a.localeCompare(b, 'pl', { numeric: true }));
+/** W widoku sesji „Ulubione” znaczy ulubione sesje, w pozostałych zdjęcia. */
+const passes = (p, skip) => Object.keys(B.f).every(k => k === skip || (k === 'fav' ? B.view === 'favs' || (B.view === 'sessions' ? p.s.star : p.fav) : GROUPS[k][2](p, B.f[k])));
+const order = (a, b) => (B.down ? -1 : 1) * SORTS[B.sort][1](a, b) || b.end - a.end || a.name.localeCompare(b.name, 'pl');
+function compute() {
+  const favs = B.view === 'favs', groups = [];
+  for (const s of B.sessions) {
+    const photos = s.photos.filter(p => (!favs || p.fav || B.touched.has(p.id)) && passes(p));
+    if (photos.length) groups.push({ s, photos });
+  }
+  groups.sort((a, b) => order(a.s, b.s));
+  B.groups = groups;
+  B.list = groups.map(g => g.s);
+  B.shown = groups.flatMap(g => g.photos);
+  B.stars = favs ? B.sessions.filter(s => (s.star || B.touched.has('s' + s.id)) && s.photos.some(p => passes(p))).sort(order) : [];
+  const opened = B.sessions.filter(s => s.opened).sort((a, b) => b.opened - a.opened);
+  B.hero = opened.find(s => s.left && !s.offline) ?? opened[0] ?? [...B.sessions].sort((a, b) => b.end - a.end)[0] ?? null;
+}
+const eyebrow = s => s === B.hero && s.opened ? 'Ostatnia selekcja' : !s.left ? 'Zakończona' : s.done ? 'Niedokończona' : 'Nowa sesja';
+const action = s => s.offline ? 'Dysk odłączony' : !s.left ? 'Otwórz selekcję' : s.done ? 'Kontynuuj' : 'Zacznij selekcję';
+const status = s => s.offline ? 'Dysk odłączony' : !s.left ? 'Gotowe' : s.done ? `Zostało ${s.left}` : 'Nowa';
+const segs = s => `<span class="segs" role="img" aria-label="Przejrzane ${s.done} z ${s.photos.length}">${['keep', 'edit', 'drop'].map(m => `<i class="${m}" style="width:${(s[m] / s.photos.length * 100).toFixed(1)}%"></i>`).join('')}</span>`;
+
+/* Wspólne części */
+const act = (name, label, more = '') => `data-a="${name}" aria-label="${esc(label)}" title="${esc(label)}" ${more}`;
+const starLabel = s => s.star ? 'Usuń sesję z ulubionych' : 'Dodaj sesję do ulubionych';
+const starButton = (s, cls) => `<button class="${cls}${s.star ? ' on' : ''}" ${act('star:' + s.id, starLabel(s), `aria-pressed="${s.star}"`)}>${icon('fav')}</button>`;
+const smallStar = s => s.star ? `<svg class="sm" role="img" aria-label="Ulubiona" viewBox="0 0 24 24"><path d="${ICONS.fav}"/></svg>` : '';
+const brand = () => `<span class="logo">${document.querySelector('header .logo').innerHTML}</span><b>PhotoSelector</b>${scanNote()}`;
+const scanNote = () => B.scan?.[1] ? `<span class="scan" role="status">Wczytuję ${B.scan[0]} z ${B.scan[1]}</span>` : '';
+const option = (a, label, on) => `<button class="opt" data-a="${esc(a)}" aria-pressed="${on}">${esc(label)}</button>`;
+function sorter() {
+  const open = B.menu === 'sort', by = SORTS[B.sort];
+  return `<div class="bar"><span class="chip"><button class="h" data-a="menu:sort" aria-expanded="${open}" title="Kolejność">${icon('sort')}${by[B.down ? 3 : 4]}</button>${open ? `<span class="pop"><span class="opts"><b>Sortuj według</b>${Object.entries(SORTS).map(([k, s]) => option('sort:' + k, s[0], k === B.sort)).join('')}<b class="cut">Kolejność</b>${[by[2], !by[2]].map(d => option('way:' + (d ? 1 : ''), by[d ? 3 : 4], d === B.down)).join('')}</span></span>` : ''}</span></div>`;
+}
+function filters() {
+  const options = k => `<span class="opts"><b>${GROUPS[k][0]}</b>${GROUPS[k][1]().map(([v, t]) => option(`filter:${k}:${v}`, t, B.f[k] === v)).join('')}</span>`;
+  const chip = k => {
+    const on = k in B.f, [title, list] = GROUPS[k], open = B.menu === k;
+    return `<span class="chip${on ? ' on' : ''}"><button class="h" data-a="${list && k !== 'dir' ? 'menu:' + k : k === 'dir' ? 'dirs' : 'filter:' + k + ':1'}" aria-pressed="${on}">${icon(k)}${esc(on && list ? list().find(x => x[0] === B.f[k])?.[1] ?? B.f[k] : title)}</button>${on ? `<button class="x" ${act('unfilter:' + k, 'Wyłącz filtr ' + title)}>${icon('drop')}</button>` : ''}${open ? `<span class="pop">${options(k)}</span>` : ''}</span>`;
+  };
+  const extra = ['date', 'lens', 'score'];
+  return `<div class="bar filters" role="group" aria-label="Filtry">${['cam', 'mark', 'fav', 'open'].filter(k => k !== 'fav' || B.view !== 'favs').map(chip).join('')}${[...extra, 'dir'].filter(k => k in B.f).map(chip).join('')}<span class="chip"><button class="h" data-a="menu:more" aria-expanded="${B.menu === 'more'}">${icon('set')}Więcej</button>${B.menu === 'more' ? `<span class="pop wide">${extra.filter(k => GROUPS[k][1]().length).map(options).join('')}</span>` : ''}</span>${Object.keys(B.f).length ? '<button class="h wipe" data-a="wipe">Wyczyść</button>' : ''}</div>`;
+}
+function slot() {
+  const j = B.job;
+  if (B.picked.size) {
+    const size = [...B.picked].reduce((n, id) => n + B.byId.get(id).size, 0);
+    return `<div class="bar slot" role="group" aria-label="Zaznaczone zdjęcia"><span class="txt"><b>Zaznaczono ${B.picked.size}</b><span>${mb(size)}</span></span>${B.view !== 'sessions' && B.shown.some(p => !B.picked.has(p.id)) ? '<button class="h" data-a="all">Zaznacz wszystkie</button>' : ''}<button class="h" data-a="none">Odznacz</button><button class="main" data-a="into"${j && !j.ended ? ' disabled title="Poczekaj na koniec poprzedniego przenoszenia"' : ''}>${icon('add')}Dodaj do folderu</button></div>`;
+  }
+  if (!j) return '';
+  const n = j.done - j.failed, bad = j.failed ? ` <em title="${esc(j.error)}">Nie udało się: ${j.failed}. ${esc(j.error)}</em>` : '';
+  const text = !j.ended ? `${j.undo ? 'Cofam' : j.move ? 'Przenoszenie' : 'Kopiowanie'}${j.undo ? '' : ` do „${esc(j.name)}”`}: ${j.done} z ${j.total}`
+    : j.undo ? j.failed ? 'Nie wszystko udało się cofnąć.' : j.move ? 'Cofnięto. Zdjęcia są tam, gdzie były.' : 'Cofnięto. Kopie są w Koszu Windows.'
+      : `${j.stopped ? 'Przerwano. ' : ''}${j.move ? 'Przeniesiono' : 'Skopiowano'} ${photosWord(n)} do „${esc(j.name)}”`;
+  return `<div class="bar slot" role="status"><span class="txt">${text}${bad}</span>${j.ended ? '' : `<i class="run" style="--p:${j.done / j.total}"></i>`}${j.ended && !j.undo && n ? '<button class="h" data-a="showjob">Pokaż</button>' : ''}${j.ended && j.can_undo ? '<button class="h" data-a="undojob">Cofnij</button>' : ''}<button class="h ic" ${act('closejob', j.ended ? 'Ukryj' : 'Przerwij')}>${icon('drop')}</button></div>`;
+}
+function empty() {
+  if (!B.ready) return '';
+  if (!B.places.length) return ['Dodaj folder ze zdjęciami', 'Wskaż folder, w którym trzymasz sesje, także na dysku zewnętrznym. Zdjęcia zostaną na swoim miejscu.', `<button class="main" data-a="add">${icon('add')}Dodaj folder</button>`];
+  if (!B.photos.length) return B.scan || B.busy ? ['Wczytuję zdjęcia', B.scan?.[1] ? `${B.scan[0]} z ${B.scan[1]}` : 'Szukam plików w folderach.', `<span class="well"><i style="width:${B.scan?.[1] ? B.scan[0] / B.scan[1] * 100 : 0}%"></i></span>`]
+    : B.places.every(p => p.offline) ? ['Dysk ze zdjęciami jest odłączony', 'Podłącz go i odśwież bibliotekę.', '<button class="main" data-a="refresh">Odśwież</button>']
+      : ['Nie ma tu zdjęć', 'W dodanych folderach nie ma plików JPG, RAF, NEF ani ARW.', '<button class="main" data-a="add">Dodaj inny folder</button>'];
+  if (B.groups.length || B.stars.length) return '';
+  return Object.keys(B.f).length ? ['Nic nie pasuje do filtrów', 'Wyłącz jeden z nich albo pokaż wszystko.', '<button class="main" data-a="wipe">Wyczyść filtry</button>'] : ['Nie masz jeszcze ulubionych', 'Kliknij serduszko na zdjęciu albo na sesji, a pojawi się tutaj.', ''];
+}
+
+/* Lewa kolumna osi czasu i skala miesięcy */
+function months() {
+  const all = [...new Set(B.sessions.map(s => s.month))].sort(), top = Math.max(1, ...all.map(m => monthCount(m)));
+  if (!(B.sort === 'date' && !B.down)) all.reverse();
+  return all.map((m, i) => ({ m, year: all[i - 1]?.slice(0, 4) === m.slice(0, 4) ? '' : m.slice(0, 4), name: MONTHS[m.slice(5) - 1], n: monthCount(m), bar: Math.sqrt(monthCount(m) / top) * 100, off: !B.list.some(s => s.month === m) }));
+}
+const monthCount = m => B.sessions.reduce((n, s) => n + (s.month === m ? s.photos.length : 0), 0);
+const scale = () => months().map(x => `${x.year ? `<b>${x.year}</b>` : ''}<button data-a="month:${x.m}" data-m="${x.m}" aria-label="${x.name} ${x.m.slice(0, 4)}"${x.off ? ' disabled' : ''}>${x.name.slice(0, 3)}<i></i></button>`).join('');
+function tree() {
+  const s = B.sessions.filter(s => s.photos.some(p => passes(p, 'dir'))).sort(order), all = folders().filter(d => s.some(x => within(x.dir, d) && x.dir)), out = [];
+  const leaf = (x, depth) => out.push(`<button class="leaf" data-a="reach:${x.id}" data-s="${x.id}" style="padding-left:${20 + depth * 12}px" title="${esc(x.root)}"><img loading="lazy" alt="" src="${pic(x.cover)}"><span>${esc(x.name)}</span>${smallStar(x)}</button>`);
+  const grow = (d, depth) => {
+    const mine = s.filter(x => x.dir && within(x.dir, d)), open = !B.shut[d], name = esc(nameOf(d)), away = B.places.some(p => p.path === d && p.offline);
+    out.push(`<div class="d${B.f.dir === d ? ' now' : ''}" style="padding-left:${6 + depth * 12}px"><button class="fold" data-a="fold:${esc(d)}" aria-expanded="${open}" aria-label="${open ? 'Zwiń' : 'Rozwiń'} ${name}">${icon('go')}</button><button class="dir" data-a="filter:dir:${esc(d)}" aria-pressed="${B.f.dir === d}" title="Pokaż tylko: ${esc(d)}"><span>${name}</span><em>${away ? 'odłączony' : mine.length}</em></button></div>`);
+    if (!open) return;
+    const kids = all.filter(x => x !== d && within(x, d) && !all.some(y => y !== d && y !== x && within(y, d) && within(x, y)));
+    if (B.sort === 'date' && B.down) kids.reverse();
+    kids.forEach(x => grow(x, depth + 1));
+    s.filter(x => x.dir === d || !x.dir && x.root === d).forEach(x => leaf(x, depth + 1));
+  };
+  all.filter(d => B.places.some(p => p.path === d)).forEach(d => grow(d, 0));
+  s.filter(x => !x.dir && !all.includes(x.root)).forEach(x => leaf(x, 0));
+  return out.join('');
+}
+function rail() {
+  const tabs = [['months', 'Miesiące'], ['names', 'Nazwy'], ['dirs', 'Foldery']];
+  return `<div class="brand">${brand()}</div><div class="lseg" role="group" aria-label="Lista">${tabs.map(([k, t]) => `<button data-a="rail:${k}" aria-pressed="${B.rail === k}">${t}</button>`).join('')}</div>
+    <nav class="years" aria-label="Skocz do">${B.rail === 'months' ? months().map(x => `${x.year ? `<b>${x.year}</b>` : ''}<button class="m" data-a="month:${x.m}" data-m="${x.m}"${x.off ? ' disabled' : ''}><span class="two"><span>${x.name}</span><span>${x.n}</span></span><i style="width:${x.bar}%"></i></button>`).join('')
+      : B.rail === 'names' ? B.list.map(s => `<button class="n" data-a="reach:${s.id}" data-s="${s.id}"><img loading="lazy" alt="" src="${pic(s.cover)}"><span><b>${esc(s.name)}</b><span class="two"><span>${status(s)}</span>${smallStar(s)}</span></span></button>`).join('') : tree()}</nav>`;
+}
+/** Podświetla miejsce, w którym jest teraz lista. Bez podmiany kolumny, żeby miniatury nie mrugały. */
+function markNow() {
+  const at = B.list.find(s => s.id === B.at) ?? (B.view === 'sessions' ? B.list.find(s => s === B.hero) : null) ?? B.list[0];
+  for (const b of lib.querySelectorAll('.years [data-m],.scale [data-m],.years [data-s]')) {
+    const now = !!at && (b.dataset.m ? b.dataset.m === at.month : +b.dataset.s === at.id);
+    if (now !== b.classList.contains('now')) { b.classList.toggle('now', now); if (now) b.scrollIntoView({ block: 'nearest' }); }
+    b.setAttribute('aria-current', now);
+  }
+}
+
+/* Karty sesji */
+const card2 = (s, { hero = false, wide = false } = {}) => ({ id: s.id, cls: `k${hero ? ' hero' : wide ? ' wide' : ''}${s.offline ? ' away' : ''}${B.view === 'favs' && !s.star ? ' out' : ''}`,
+  html: `<img loading="lazy" decoding="async" alt="" src="${pic(s.cover, hero ? 'lview' : 'lthumb')}"><button class="hit" data-a="enter:${s.id}" aria-label="${action(s)}: ${esc(s.name)}"></button>${starButton(s, 'fv')}<div class="lcap">${hero ? `<span class="eye">${eyebrow(s)}</span>` : ''}<h2>${esc(s.name)}</h2><span class="two"><span>${s.date}${s.cam ? ', ' + esc(s.cam) : ''}</span><span>${status(s)}</span></span>${s.left ? segs(s) : ''}${hero ? `<span class="go"><button class="main" data-a="enter:${s.id}"${s.offline ? ' disabled' : ''}>${action(s)}${icon('next')}</button><span>Przejrzane ${s.done} z ${s.photos.length}</span></span>` : ''}</div>` });
+function wall() {
+  const rest = B.list.filter(s => s !== B.hero), many = [...rest].sort((a, b) => b.photos.length - a.photos.length)[Math.floor(rest.length / 8)]?.photos.length ?? Infinity;
+  return [...(B.list.includes(B.hero) ? [card2(B.hero, { hero: true })] : []), ...rest.map(s => card2(s, { wide: rest.length > 5 && s.photos.length >= many }))];
+}
+function stage(s) {
+  return `<p class="eye">${eyebrow(s)}</p><h1>${esc(s.name)}</h1><p class="sub">${s.date}${s.cam ? ', ' + esc(s.cam) : ''}, ${pl(s.photos.length, 'ujęcie', 'ujęcia', 'ujęć')} ${s.types}</p>
+    <div class="how">${segs(s)}<span class="two"><span>Przejrzane ${s.done} z ${s.photos.length}</span><span>${s.left ? 'Zostało ' + s.left : 'Gotowe'}</span></span></div>
+    <div class="acts"><button class="main" data-a="enter:${s.id}"${s.offline ? ' disabled' : ''}>${action(s)}${icon('next')}</button><button class="bar solo" data-a="see:${s.id}">${icon('tiles')}Zobacz zdjęcia</button>${starButton(s, 'bar round heart')}</div>`;
+}
+/** Okładka na całe okno: najpierw miniatura, a gdy będzie gotowy, ostry podgląd. */
+function scenery(p) {
+  const box = region('bg');
+  if (box.dataset.id === String(p?.id ?? '')) return;
+  box.dataset.id = p?.id ?? '';
+  if (!p) return box.replaceChildren();
+  for (const kind of ['lthumb', 'lview']) {
+    const img = new Image();
+    img.alt = ''; img.className = kind;
+    img.onload = () => {
+      if (box.dataset.id !== String(p.id)) return;
+      const under = [...box.children];
+      box.append(img); img.getBoundingClientRect(); img.classList.add('in');
+      setTimeout(() => under.forEach(x => x.remove()), 400);
+    };
+    img.src = pic(p, kind);
+  }
+}
+
+/* Zdjęcia: układ liczymy dla wszystkich, a w oknie są tylko wiersze widoczne na ekranie. */
+const F = { items: [], sig: '', height: 0, nodes: new Map() };
+const scroller = region('scroll'), flowBox = region('flow');
+function plate(width) {
+  const favs = B.view === 'favs', big = favs ? Math.min(320, width / 2.6) : B.layout === 'scene' ? 212 : 186;
+  return favs ? { h: big, gap: 16, x: width > 900 ? 272 : 200, head: 44, min: 210, pad: 44 } : { h: big, gap: B.layout === 'scene' ? 6 : 10, x: 0, head: 50, min: 0, pad: 36 };
+}
+function arrange() {
+  const width = flowBox.clientWidth; if (!width) return;
+  const o = plate(width), room = width - o.x;
+  const sig = [B.view, B.layout, width, ...B.groups.map(g => g.s.id + ':' + g.photos.map(p => p.id).join())].join('|');
+  if (sig === F.sig) return dressAll();
+  // to samo zdjęcie zostaje na górze ekranu, gdy lista się zmieni
+  const y0 = scroller.scrollTop - flowBox.offsetTop, was = F.sig && y0 > 0 ? F.items.flatMap(i => i.rows.map(r => [i.y + r.y, r])).find(x => x[0] + x[1].h > y0) : null;
+  F.sig = sig; F.items = []; F.nodes.clear(); flowBox.replaceChildren();
+  let y = 0;
+  for (const g of B.groups) {
+    const rows = []; let at = o.head, row = [], sum = 0;
+    const close = h => { rows.push({ y: at, h, photos: row }); at += h + o.gap; row = []; sum = 0; };
+    for (const p of g.photos) {
+      row.push(p); sum += p.ratio;
+      if (sum * o.h + o.gap * (row.length - 1) >= room) close((room - o.gap * (row.length - 1)) / sum);
+    }
+    if (row.length) close(o.h);
+    const height = Math.max(at - o.gap, o.min) + o.pad;
+    F.items.push({ g, y, height, rows, x: o.x, gap: o.gap });
+    y += height;
+  }
+  F.height = y;
+  flowBox.style.height = y + 'px';
+  if (was) for (const i of F.items) for (const r of i.rows) if (r.photos.includes(was[1].photos[0]) || r.photos.some(p => p.id === was[1].photos[0].id)) { scroller.scrollTop = flowBox.offsetTop + i.y + r.y + (y0 - was[0]); break; }
+  fill();
+}
+const cell = (p, r, x) => `<span class="ph" data-p="${p.id}" style="left:${x.toFixed(1)}px;width:${(p.ratio * r.h).toFixed(1)}px"><img decoding="async" alt="" draggable="false" src="${pic(p)}"><button class="hit" data-a="look:${p.id}"></button><span class="mk"></span><button class="fv" data-a="fav:${p.id}">${icon('fav')}</button><button class="ck" data-a="pick:${p.id}"><span>${icon('keep')}</span></button></span>`;
+function groupHead(g) {
+  const full = g.photos.every(p => B.picked.has(p.id)), many = `<button class="many" data-a="many:${g.s.id}">${full ? 'Odznacz sesję' : 'Zaznacz sesję'}</button>`;
+  return B.view === 'favs' ? `<h2>${esc(g.s.name)}</h2><p>${g.s.date}</p><p>${esc(g.s.cam)}</p><p>${photosWord(g.photos.filter(p => p.fav).length)}</p>${many}` : `<h2>${g.s.date}<span>${esc([g.s.name, g.s.cam].filter(Boolean).join(', '))}</span></h2>${many}`;
+}
+function fill() {
+  if (B.view === 'sessions') return;
+  const top = scroller.scrollTop - flowBox.offsetTop - 500, end = top + scroller.clientHeight + 1000, keep = new Set();
+  for (const i of F.items) {
+    if (i.y > end || i.y + i.height < top) continue;
+    const k = 's' + i.g.s.id; keep.add(k);
+    let box = F.nodes.get(k);
+    if (!box) {
+      box = document.createElement('section'); box.className = 'grp'; box.style.cssText = `top:${i.y}px;height:${i.height}px`;
+      box.innerHTML = '<div class="gh"></div>';
+      F.nodes.set(k, box); flowBox.append(box);
+    }
+    put(box.firstChild, groupHead(i.g));
+    i.rows.forEach((r, n) => {
+      if (i.y + r.y > end || i.y + r.y + r.h < top) return;
+      const rk = k + '-' + n; keep.add(rk);
+      if (F.nodes.has(rk)) return;
+      const el = document.createElement('div'); let x = i.x;
+      el.className = 'ln'; el.style.cssText = `top:${r.y}px;height:${r.h}px`;
+      el.innerHTML = r.photos.map(p => { const c = cell(p, r, x); x += p.ratio * r.h + i.gap; return c; }).join('');
+      for (const c of el.children) dressCell(c);
+      F.nodes.set(rk, el); box.append(el);
+    });
+  }
+  for (const [k, el] of F.nodes) if (!keep.has(k)) { el.remove(); F.nodes.delete(k); }
+}
+/** Oznaczenie, serduszko i zaznaczenie na gotowym zdjęciu. */
+function dressCell(el) {
+  const p = B.byId.get(+el.dataset.p); if (!p) return;
+  const on = B.picked.has(p.id), [, hit, mk, fv, ck] = el.children;
+  el.className = `ph${(B.view === 'favs' ? !p.fav : p.mark === 'drop') ? ' out' : ''}${on ? ' chosen' : ''}`;
+  hit.setAttribute('aria-label', [p.name, p.s.name, LABELS[p.mark], p.score == null ? '' : 'ocena ' + p.score].filter(Boolean).join(', '));
+  mk.className = 'mk ' + p.mark; put(mk, p.mark === 'none' ? '' : icon(p.mark));
+  for (const [b, v, label] of [[fv, p.fav, p.fav ? 'Usuń z ulubionych' : 'Dodaj do ulubionych'], [ck, on, on ? 'Odznacz zdjęcie' : 'Zaznacz zdjęcie']]) {
+    b.classList.toggle('on', v); b.setAttribute('aria-pressed', v); b.setAttribute('aria-label', label); b.title = label;
+  }
+  ck.classList.toggle('soft', !on && B.picked.size > 0);
+}
+function dressAll() { fill(); for (const c of flowBox.querySelectorAll('.ph')) dressCell(c); }
+const spotOf = id => { for (const i of F.items) for (const [n, r] of i.rows.entries()) { const c = r.photos.findIndex(p => p.id === id); if (c >= 0) return { i, n, r, c }; } return null; };
+/** Przewija tylko wtedy, gdy zdjęcia nie widać w całości. */
+function bring(id) {
+  const s = spotOf(id); if (!s) return;
+  const y = flowBox.offsetTop + s.i.y + s.r.y, head = padTop(), foot = B.layout === 'scene' && B.view === 'photos' ? 40 : 160;
+  if (y < scroller.scrollTop + head) scroller.scrollTop = y - head - 10;
+  else if (y + s.r.h > scroller.scrollTop + scroller.clientHeight - foot) scroller.scrollTop = y + s.r.h - scroller.clientHeight + foot;
+  fill();
+}
+const padTop = () => parseFloat(getComputedStyle(scroller).paddingTop);
+
+/* Rysowanie */
+function renderLib() {
+  if (!S.lib) return;
+  compute();
+  const focus = document.activeElement?.dataset?.a, favs = B.view === 'favs', scene = B.layout === 'scene' || favs, sessions = B.view === 'sessions', some = B.photos.length > 0;
+  const mode = `${scene ? 'scene' : 'wall'} ${B.view}${some ? '' : ' none'}`;
+  if (lib.className !== mode) { lib.className = mode; scroller.scrollTop = 0; F.sig = ''; B.at = null; }
+  const cur = B.list.find(s => s.id === B.sel) ?? (B.list.includes(B.hero) ? B.hero : B.list[0]);
+  put(region('brand'), scene ? brand() : '');
+  put(region('toggle'), [['sessions', 'Sesje'], ['photos', 'Wszystkie zdjęcia'], ['favs', 'Ulubione']].map(([k, t]) => `<button class="h" data-a="view:${k}" aria-pressed="${B.view === k}">${t}</button>`).join(''));
+  put(region('right'), `${scene || !some ? '' : sorter()}${favs ? '' : `<div class="bar" role="group" aria-label="Układ">${[['scene', 'Scena'], ['wall', 'Oś czasu']].map(([k, t]) => `<button class="h ic" ${act('layout:' + k, t, `aria-pressed="${B.layout === k}"`)}>${icon(k)}</button>`).join('')}</div>`}<button class="bar solo add" ${act('add', 'Dodaj folder')}>${icon('add')}<span>Dodaj folder</span></button><button class="bar round" ${act('tools', 'Ustawienia')}>${icon('set')}</button>`);
+  put(region('low'), some ? (scene ? sorter() : '') + filters() : '');
+  put(region('slot'), slot());
+  put(region('rail'), scene ? '' : rail());
+  put(region('scale'), scene && B.view === 'photos' ? scale() : '');
+  const e = empty();
+  put(region('empty'), e ? `<h2>${e[0]}</h2><p>${e[1]}</p>${e[2]}` : '');
+  region('empty').hidden = !e;
+  region('shade').hidden = !B.menu;
+  put(region('stage'), scene && sessions && cur ? stage(cur) : '');
+  scenery(scene && sessions ? cur?.cover : null);
+  put(region('tape'), scene && sessions ? B.list.map(s => `<button class="t" data-a="sel:${s.id}" data-s="${s.id}"><img loading="lazy" alt="" src="${pic(s.cover)}"><span class="mini">${smallStar(s)}</span><span class="lund"><b>${esc(s.name)}</b><span class="two"><span>${s.short}</span><span>${status(s)}</span></span>${s.left ? segs(s) : ''}</span></button>`).join('') : '');
+  for (const t of region('tape').children) { const on = +t.dataset.s === cur?.id; t.classList.toggle('sel', on); t.setAttribute('aria-pressed', on); }
+  sync(region('mosaic'), !scene && sessions ? wall() : []);
+  put(region('title'), favs && !e ? `<h1>Ulubione</h1><p>${sessionsWord(B.stars.filter(s => s.star).length)} i ${photosWord(B.shown.filter(p => p.fav).length)}</p>` : '');
+  region('starred').hidden = !B.stars.length;
+  put(region('starsum'), `<h2>Ulubione sesje</h2><p>${sessionsWord(B.stars.filter(s => s.star).length)}</p>`);
+  sync(region('duo'), B.stars.map(s => card2(s)));
+  if (sessions) { F.sig = ''; F.items = []; F.nodes.clear(); flowBox.replaceChildren(); flowBox.style.height = ''; } else arrange();
+  markNow();
+  renderPlaces();
+  if (focus && !document.activeElement?.dataset?.a && !document.querySelector('dialog[open]')) lib.querySelector(`[data-a="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+}
+function renderPlaces() {
+  put($('places'), `<h3>Foldery w bibliotece</h3>${B.places.map(p => `<div class="row"><span>${esc(p.path)}${p.offline ? ' <em>dysk odłączony</em>' : ''}</span><button class="soft" data-place="${esc(p.path)}">Usuń z listy</button></div>`).join('') || '<p class="dim">Nie dodano jeszcze żadnego.</p>'}
+    <p class="dim">Usunięcie z listy nie rusza zdjęć ani oznaczeń.</p><button id="libRefresh" class="soft">Odśwież bibliotekę</button>
+    <p class="dim">Klawisze: 1, 2, 3 zmienia widok. Strzałki chodzą po zdjęciach i sesjach, Enter otwiera, spacja zaznacza, H dodaje do ulubionych, Ctrl+A zaznacza wszystko, Esc cofa.</p>`);
+}
+
+/* Dane */
+let pulling = null;
+/** Pobiera nowy stan, a dopóki coś trwa, pyta dalej. */
+function pull() {
+  return pulling ??= (async () => {
+    try {
+      for (;;) {
+        const a = await invoke('library', { rev: B.rev });
+        if (!a) return;
+        const ended = a.job?.ended && B.job && !B.job.ended;
+        Object.assign(B, { stamp: a.stamp, scan: a.scan, busy: a.refreshing, job: a.job });
+        if (a.data) { digest(a.data); B.rev = a.rev; if (B.errors.length && S.note !== B.errors[0]) { S.note = B.errors[0]; note(); } }
+        if (ended) afterJob().catch(showError);
+        renderLib();
+        if (!a.refreshing && !(a.job && !a.job.ended)) return;
+        await new Promise(r => setTimeout(r, a.job && !a.job.ended ? 200 : 500));
+      }
+    } catch (e) { showError(e); } finally { pulling = null; }
+  })();
+}
+async function again() { while (pulling) await pulling; await pull(); }
+/** Otwarta selekcja mogła stracić lub zyskać pliki. Czekamy, aż nic jej nie zajmuje. */
+async function afterJob() {
+  while (!S.lib && (pending.length || !$('crop').hidden || !$('light').hidden || $('confirm').open || !$('busy').hidden)) await new Promise(r => setTimeout(r, 200));
+  if (!S.lib) await load(S.root);
+}
+async function openLibrary(text = '') {
+  S.note = text;
+  // najpierw zapis ostatnich decyzji, żeby liczby w bibliotece się zgadzały
+  while (pending.length) await new Promise(r => setTimeout(r, 30));
+  S.zoom = null;
+  showLib(true);
+  renderLib();
+  try { await invoke('library_refresh'); } catch (e) { showError(e); }
+  await again();
+}
+function showLib(on) {
+  S.lib = on;
+  document.body.classList.toggle('lib', on);
+  lib.hidden = !on;
+  options(false);
+  note();
+}
+/** Otwiera sesję do selekcji, opcjonalnie od wskazanego zdjęcia. */
+async function enter(s, p) {
+  if (!s) return;
+  if (s.offline) { S.note = 'Dysk z tą sesją jest odłączony. Podłącz go i spróbuj jeszcze raz.'; return note(); }
+  const d = p && await invoke('library_shot', { id: p.id }).catch(() => null), focus = d && (d.shot.jpg || d.shot.raw).rel;
+  S.view = 'one';
+  await select(s.root, '', { session: true, focus });
+}
+/** Wczytuje folder do selekcji i dopiero wtedy zasłania bibliotekę. Przy błędzie biblioteka zostaje. */
+async function select(path, text, how) {
+  const turn = S.turn;
+  await load(path, text, how);
+  if (S.turn === turn) return false;
+  showLib(false);
+  render();
+  return true;
+}
+async function addPlace() {
+  try {
+    const path = await busy('Wybierz folder ze zdjęciami', () => invoke('pick'));
+    if (!path) return;
+    S.note = await invoke('library_add', { path }) ? '' : 'Ten folder jest już w bibliotece.';
+    note();
+    await again();
+  } catch (e) { showError(e); }
+}
+
+/* Zaznaczanie i ulubione */
+function pick2(id, range) {
+  const list = B.shown.map(p => p.id), a = list.indexOf(B.last), b = list.indexOf(id);
+  if (range && a >= 0 && b >= 0) list.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(x => B.picked.add(x));
+  else if (!B.picked.delete(id)) B.picked.add(id);
+  B.last = id;
+}
+function pickMany(ids) {
+  const full = ids.every(id => B.picked.has(id));
+  for (const id of ids) if (full) B.picked.delete(id); else B.picked.add(id);
+}
+async function heart(p) {
+  p.fav = !p.fav; B.touched.add(p.id);
+  try { await invoke('library_heart', { id: p.id, on: p.fav }); } catch (e) { p.fav = !p.fav; showError(e); renderLib(); }
+}
+async function star(s) {
+  s.star = !s.star; B.touched.add('s' + s.id);
+  try { await invoke('library_star', { id: s.id, on: s.star }); } catch (e) { s.star = !s.star; showError(e); renderLib(); }
+}
+/** Przewija listę do sesji. */
+function jump(s) {
+  if (!s) return;
+  if (B.view === 'sessions') {
+    const el = region('mosaic').querySelector(`[data-id="${s.id}"]`);
+    if (el) { scroller.scrollTop = el.offsetTop - padTop(); el.classList.add('glow'); setTimeout(() => el.classList.remove('glow'), 1200); }
+  } else {
+    const i = F.items.find(i => i.g.s.id === s.id);
+    if (i) scroller.scrollTop = flowBox.offsetTop + i.y - padTop();
+    fill();
+  }
+  B.at = s.id; B.landed = scroller.scrollTop;
+  markNow();
+}
+
+const ACTS = {
+  view: v => { B.view = v; B.touched.clear(); },
+  layout: v => { B.layout = v; keepLook(); },
+  rail: v => { B.rail = v; keepLook(); },
+  dirs: () => { B.rail = 'dirs'; if (B.view === 'favs') B.view = 'photos'; B.layout = 'wall'; keepLook(); },
+  menu: v => { B.menu = B.menu === v ? null : v; return true; },
+  sort: v => { if (v !== B.sort) B.down = SORTS[v][2]; B.sort = v; keepLook(); },
+  way: v => { B.down = !!v; keepLook(); },
+  filter: v => { const i = v.indexOf(':'), k = v.slice(0, i), x = v.slice(i + 1); if (B.f[k] === x) delete B.f[k]; else B.f[k] = x; },
+  unfilter: k => { delete B.f[k]; },
+  wipe: () => { B.f = {}; },
+  fold: d => { if (B.shut[d]) delete B.shut[d]; else B.shut[d] = true; keepLook(); },
+  sel: id => { B.sel = +id; },
+  see: id => { const s = session(id); if (!s) return; B.view = 'photos'; renderLib(); jump(s); return false; },
+  reach: id => { const s = session(id); if (B.f.dir && !within(s.dir, B.f.dir)) delete B.f.dir; renderLib(); jump(s); return false; },
+  month: m => { jump(B.list.find(s => s.month === m)); return false; },
+  enter: id => { enter(session(id)).catch(showError); return false; },
+  star: id => { star(session(id)); },
+  fav: id => { heart(B.byId.get(+id)); },
+  look: (id, e) => { B.focus = +id; if (!B.picked.size) { openLook(+id); return false; } pick2(+id, e.shiftKey); },
+  pick: (id, e) => { B.focus = +id; pick2(+id, e.shiftKey); },
+  many: id => pickMany(B.groups.find(g => g.s.id === +id).photos.map(p => p.id)),
+  all: () => B.shown.forEach(p => B.picked.add(p.id)),
+  none: () => B.picked.clear(),
+  into: () => { openInto(); return false; },
+  add: () => { addPlace(); return false; },
+  refresh: () => { invoke('library_refresh').then(again).catch(showError); return false; },
+  tools: () => { options($('tools').hidden); return false; },
+  showjob: () => { const id = B.job.to; closeJob(); B.view = 'sessions'; B.f = {}; B.sel = id; renderLib(); if (B.layout === 'wall') jump(session(id)); else region('tape').querySelector('.sel')?.scrollIntoView({ block: 'nearest', inline: 'center' }); return false; },
+  undojob: () => { invoke('transfer_undo').then(again).catch(showError); return false; },
+  closejob: () => { closeJob(); },
+};
+const session = id => B.sessions.find(s => s.id === +id);
+function closeJob() { if (B.job?.ended) B.job = null; invoke('transfer_close').catch(showError); }
+lib.addEventListener('click', e => {
+  const b = e.target.closest('[data-a]');
+  if (!b || b.disabled) { if (B.menu && !e.target.closest('.pop')) { B.menu = null; renderLib(); } return; }
+  const i = b.dataset.a.indexOf(':'), name = i < 0 ? b.dataset.a : b.dataset.a.slice(0, i), r = ACTS[name](i < 0 ? '' : b.dataset.a.slice(i + 1), e);
+  if (r !== true) B.menu = null;
+  if (r !== false || region('shade').hidden === false) renderLib();
+});
+region('tape').addEventListener('dblclick', e => { const t = e.target.closest('.t'); if (t) enter(session(t.dataset.s)).catch(showError); });
+region('tape').addEventListener('wheel', e => { if (!e.deltaX && !e.shiftKey) { region('tape').scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+$('places').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'libRefresh') ACTS.refresh(); else invoke('library_remove', { path: b.dataset.place }).then(again).catch(showError);
+});
+let drawing = 0;
+scroller.addEventListener('scroll', () => {
+  drawing ||= requestAnimationFrame(() => {
+    drawing = 0; fill();
+    if (Math.abs(scroller.scrollTop - B.landed) < 2) return;
+    B.landed = null;
+    const y = scroller.scrollTop + scroller.clientHeight * .35;
+    const at = B.view === 'sessions' ? [...region('mosaic').children].filter(c => c.offsetTop <= y).at(-1)?.dataset.id : F.items.filter(i => flowBox.offsetTop + i.y <= y).at(-1)?.g.s.id;
+    if (at != null && +at !== B.at) { B.at = +at; markNow(); }
+  });
+});
+new ResizeObserver(() => { if (S.lib && B.ready && B.view !== 'sessions') arrange(); }).observe(scroller);
+// miniatura pominięta przy szybkim przewijaniu albo dopiero powstająca: jedna druga próba
+lib.addEventListener('error', e => { const i = e.target; if (i.tagName === 'IMG' && !i.dataset.again) { i.dataset.again = 1; setTimeout(() => { if (i.isConnected) i.src += '?2'; }, 1200); } else if (i.tagName === 'IMG') i.classList.add('bad'); }, true);
+
+/* Klawiatura */
+/** Najbliższy sąsiad w podanym kierunku, według położenia na ekranie. */
+function neighbour(list, from, k) {
+  const a = from.getBoundingClientRect(), cx = a.left + a.width / 2, cy = a.top + a.height / 2, flat2 = k === 'arrowleft' || k === 'arrowright', sign = k === 'arrowright' || k === 'arrowdown' ? 1 : -1;
+  let best = null, least = Infinity;
+  for (const el of list) {
+    const b = el.getBoundingClientRect(), dx = b.left + b.width / 2 - cx, dy = b.top + b.height / 2 - cy, along = (flat2 ? dx : dy) * sign, across = Math.abs(flat2 ? dy : dx);
+    if (el !== from && along > 4 && along + across * 2 < least) { least = along + across * 2; best = el; }
+  }
+  return best;
+}
+function walk(k) {
+  const spot = B.focus != null && spotOf(B.focus);
+  let next;
+  if (!spot) next = (F.items.find(i => flowBox.offsetTop + i.y + i.height > scroller.scrollTop + padTop()) ?? F.items[0])?.rows[0].photos[0];
+  else if (k === 'arrowleft' || k === 'arrowright') next = B.shown[B.shown.findIndex(p => p.id === B.focus) + (k === 'arrowright' ? 1 : -1)];
+  else {
+    const rows = F.items.flatMap(i => i.rows), r = rows[rows.indexOf(spot.r) + (k === 'arrowdown' ? 1 : -1)];
+    if (r) {
+      const mid = (row, n) => row.photos.slice(0, n).reduce((x, p) => x + p.ratio * row.h + 8, 0) + row.photos[n].ratio * row.h / 2, x = mid(spot.r, spot.c);
+      next = r.photos.reduce((a, p, n) => Math.abs(mid(r, n) - x) < a[0] ? [Math.abs(mid(r, n) - x), p] : a, [Infinity, null])[1];
+    }
+  }
+  if (next) focusPhoto(next.id);
+}
+function focusPhoto(id) {
+  B.focus = id; bring(id);
+  flowBox.querySelector(`[data-p="${id}"] .hit`)?.focus({ preventScroll: true });
+}
+function libKey(e) {
+  const k = e.key.toLowerCase(), arrow = k.startsWith('arrow');
+  if ($('into').open || e.altKey || e.metaKey) return;
+  if ($('look').open) return lookKey(e, k);
+  if (e.ctrlKey) {
+    if (k === 'a' && B.view !== 'sessions' && B.shown.length) { e.preventDefault(); ACTS.all(); renderLib(); }
+    return;
+  }
+  if (['INPUT', 'SELECT'].includes(e.target.tagName)) return;
+  if (k === 'escape') {
+    if (!$('tools').hidden) return options(false);
+    if (B.menu) B.menu = null; else if (B.picked.size) B.picked.clear(); else if (S.full) return fullscreen(false); else return;
+    return renderLib();
+  }
+  if (!$('tools').hidden || B.menu) return;
+  if ('123'.includes(k)) { ACTS.view(['sessions', 'photos', 'favs'][k - 1]); return renderLib(); }
+  if (!B.photos.length) return;
+  if (B.view === 'sessions') {
+    if (B.layout === 'scene') {
+      const i = B.list.findIndex(s => s.id === (B.sel ?? B.hero?.id)), next = B.list[(i < 0 ? 0 : i) + ({ arrowright: 1, arrowleft: -1 }[k] ?? 0)];
+      if (k === 'enter' && !e.target.closest('button')) return enter(B.list[i < 0 ? 0 : i]).catch(showError);
+      if (k === 'h' && !e.repeat) { star(B.list[i < 0 ? 0 : i]); return renderLib(); }
+      if (!['arrowright', 'arrowleft'].includes(k) || !next) return;
+      e.preventDefault(); B.sel = next.id; renderLib();
+      const t = region('tape').querySelector('.sel'); t.scrollIntoView({ block: 'nearest', inline: 'nearest' }); t.focus({ preventScroll: true });
+    } else {
+      const all = [...region('mosaic').querySelectorAll('.k>.hit')], now = all.includes(document.activeElement) ? document.activeElement : null;
+      if (k === 'h' && now && !e.repeat) { star(session(now.parentNode.dataset.id)); return renderLib(); }
+      if (!arrow || e.target.closest('.rail')) return;
+      e.preventDefault();
+      const next = now ? neighbour(all, now, k) : all[0];
+      next?.focus({ preventScroll: true }); next?.scrollIntoView({ block: 'nearest' });
+    }
+    return;
+  }
+  const on = document.activeElement?.closest?.('.ph') ? B.focus : null;
+  if (arrow) { if (!e.target.closest('.rail')) { e.preventDefault(); walk(k); } return; }
+  if (on != null && k === ' ') { e.preventDefault(); if (!e.repeat) { pick2(on, e.shiftKey); renderLib(); } return; }
+  if (on != null && k === 'h' && !e.repeat) { heart(B.byId.get(on)); return renderLib(); }
+  const jumpBy = { pagedown: scroller.clientHeight * .8, pageup: -scroller.clientHeight * .8, home: -1e9, end: 1e9 }[k];
+  if (jumpBy) { e.preventDefault(); scroller.scrollBy(0, jumpBy); }
+}
+flowBox.addEventListener('focusin', e => { const p = e.target.closest('.ph'); if (p) B.focus = +p.dataset.p; });
+
+/* Duży podgląd */
+const look = $('look');
+function openLook(id) {
+  B.look = { id, list: B.shown.map(p => p.id), zoom: null };
+  look.showModal();
+  look.focus();
+  renderLook();
+}
+function renderLook() {
+  const L = B.look; if (!L) return;
+  const p = B.byId.get(L.id), i = L.list.indexOf(L.id);
+  if (!p) return look.close();
+  if (L.shown !== p.id) {
+    L.shown = p.id; L.zoom = null; L.info = '';
+    const box = look.querySelector('.view');
+    box.classList.remove('zoom', 'broken');
+    box.innerHTML = `<img class="low" alt="" src="${pic(p)}"><img class="fine" alt="${esc(p.name)}" src="${pic(p, 'lview')}"><span class="unseen">${p.s.offline ? 'Dysk ze zdjęciem jest odłączony' : 'Nie udało się wczytać zdjęcia'}</span>`;
+    box.querySelector('.fine').onerror = () => box.classList.add('broken');
+    invoke('library_shot', { id: p.id }).then(d => { if (d && B.look?.id === p.id) { L.info = [settings(d.shot.settings), files2(d.shot)].filter(Boolean).join(', '); renderLook(); } }).catch(e => report('podgląd: ' + e));
+    L.pre = [L.list[i + 1], L.list[i - 1]].filter(x => x != null && B.byId.has(x)).map(x => { const img = new Image(); img.src = pic(B.byId.get(x), 'lview'); return img; });
+  }
+  put(look.querySelector('.top'), `<span class="who"><b>${esc(p.name)}</b><span>${[p.s.name, `${day(p.time)}, ${hour(p.time)}`, p.cam, p.lens].filter(Boolean).map(esc).join(', ')}</span><span>${esc(L.info || ' ')}</span></span>
+    <span class="tags">${p.mark === 'none' ? '' : tag(p.mark)}${p.score == null ? '' : `<span class="tag">Ocena ${p.score}</span>`}<span class="tag">${i + 1} z ${L.list.length}</span></span>
+    <span class="bar tools2"><button class="h ic${p.fav ? ' on' : ''}" data-l="fav" aria-pressed="${p.fav}" aria-label="Ulubione" title="Ulubione (H)">${icon('fav')}</button><button class="h ic" data-l="zoom" aria-pressed="${!!L.zoom}" aria-label="Powiększ 100%" title="Powiększ 100% (spacja)">${icon('zoom')}</button><button class="h ic" data-l="reveal" aria-label="Pokaż w folderze" title="Pokaż w folderze">${icon('dir')}</button><button class="h ic" data-l="close" aria-label="Zamknij" title="Zamknij (Esc)">${icon('drop')}</button></span>`);
+  look.querySelector('[data-l=prev]').disabled = i <= 0;
+  look.querySelector('[data-l=next]').disabled = i >= L.list.length - 1;
+  look.querySelector('[data-l=enter]').disabled = p.s.offline;
+}
+const files2 = x => [x.jpg, x.raw].filter(Boolean).map(f => `${fileExt(f)} ${mb(f.size)}`).join(' + ');
+function turnLook(d) {
+  const L = B.look, id = L.list[L.list.indexOf(L.id) + d];
+  if (id != null) { L.id = id; renderLook(); }
+}
+function zoomLook(at) {
+  const L = B.look, box = look.querySelector('.view');
+  L.zoom = L.zoom ? null : at ?? { x: .5, y: .5 };
+  box.classList.toggle('zoom', !!L.zoom);
+  if (L.zoom && !box.querySelector('.exact')) {
+    const img = new Image();
+    img.className = 'exact'; img.alt = ''; img.onload = panLook; img.src = pic(B.byId.get(L.id), 'lfull');
+    box.append(img);
+  }
+  panLook(); renderLook();
+}
+function panLook() {
+  const L = B.look, box = look.querySelector('.view'), img = box.querySelector('.exact');
+  if (!L?.zoom || !img?.naturalWidth) return;
+  const w = img.naturalWidth / devicePixelRatio, h = img.naturalHeight / devicePixelRatio, place = (room, size, f) => (size <= room ? (room - size) / 2 : -(size - room) * f) + 'px';
+  Object.assign(img.style, { width: w + 'px', height: h + 'px', left: place(box.clientWidth, w, L.zoom.x), top: place(box.clientHeight, h, L.zoom.y) });
+}
+const pointer = e => { const r = look.querySelector('.view').getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; };
+const LOOK = {
+  prev: () => turnLook(-1), next: () => turnLook(1), close: () => look.close(), zoom: () => zoomLook(),
+  fav: () => { heart(B.byId.get(B.look.id)); renderLook(); },
+  reveal: () => invoke('library_reveal', { id: B.look.id }).catch(e => { look.close(); showError(e); }),
+  enter: () => { const p = B.byId.get(B.look.id); look.close(); enter(p.s, p).catch(showError); },
+};
+look.addEventListener('click', e => {
+  const b = e.target.closest('[data-l]');
+  // po kliknięciu myszą spacja i Enter mają działać na zdjęcie, a nie na ostatni przycisk
+  if (e.detail) look.focus();
+  if (b) { if (!b.disabled) LOOK[b.dataset.l](); } else if (e.target.closest('.view')) zoomLook(pointer(e));
+});
+look.addEventListener('mousemove', e => { if (B.look?.zoom) { B.look.zoom = pointer(e); panLook(); } });
+function lookKey(e, k) {
+  const f = { arrowright: 'next', arrowleft: 'prev', h: 'fav', ' ': 'zoom', enter: 'enter' }[k];
+  if (!f || (k === ' ' || k === 'enter') && e.target.closest('button')) return;
+  e.preventDefault();
+  if (!e.repeat || k.startsWith('arrow')) LOOK[f]();
+}
+look.addEventListener('close', () => {
+  // zdarzenie przychodzi z opóźnieniem, więc podgląd mógł się już otworzyć na nowo
+  if (look.open) return;
+  const id = B.look?.id;
+  B.look = null;
+  look.querySelector('.view').replaceChildren();
+  if (!S.lib) return;
+  renderLib();
+  if (id != null) focusPhoto(id);
+});
+
+/* Okno „Dodaj do folderu” */
+const into = $('into');
+function openInto() {
+  const chosen = B.shown.filter(p => B.picked.has(p.id)).concat([...B.picked].map(id => B.byId.get(id))).filter((p, i, a) => a.indexOf(p) === i);
+  if (!chosen.length) return;
+  const home = chosen.find(p => !p.s.offline)?.s, places = B.places.filter(p => !p.offline).map(p => p.path);
+  const place = folders().includes(B.lastPlace) ? B.lastPlace : home ? home.dir || home.root : places[0];
+  B.into = { chosen, fresh: true, name: '', place, target: null, move: true, check: null, error: '' };
+  put(into.querySelector('.pics'), chosen.slice(0, 5).map((p, i) => `<img class="c${Math.min(chosen.length, 5)}${i}" alt="" src="${pic(p)}">`).join('') + `<div class="sum"><b>${photosWord(chosen.length)}</b><span>${mb(chosen.reduce((n, p) => n + p.size, 0))}, JPG i RAW razem</span></div>`);
+  $('intoName').value = '';
+  into.showModal();
+  renderInto(); check();
+  $('intoPlaces').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
+  $('intoName').focus();
+}
+function renderInto() {
+  const d = B.into; if (!d) return;
+  const away = path => B.places.some(p => p.offline && within(path, p.path)), pressed = (id, on) => $(id).setAttribute('aria-pressed', on);
+  pressed('intoNew', d.fresh); pressed('intoOld', !d.fresh); pressed('intoMove', d.move); pressed('intoCopy', !d.move);
+  $('intoFresh').hidden = !d.fresh; $('intoThere').hidden = d.fresh;
+  put($('intoPlaces'), folders().filter(x => !away(x)).map(x => `<button data-into="${esc(x)}" aria-pressed="${x === d.place}" title="${esc(x)}" style="padding-left:${14 + (chain(placeOf(x), x).length - 1) * 20}px">${icon('dir')}<span>${esc(nameOf(x))}</span></button>`).join(''));
+  put($('intoTargets'), [...B.sessions].filter(s => !s.offline).sort((a, b) => b.end - a.end).map(s => `<button data-target="${s.id}" aria-pressed="${s.id === d.target}" title="${esc(s.root)}"><img loading="lazy" alt="" src="${pic(s.cover)}"><span><b>${esc(s.name)}</b><small>${esc(s.dir ? crumbs(s.dir) : s.root)}</small></span></button>`).join(''));
+  const name = d.name.trim(), c = d.check, wait = d.fresh && !name || !d.fresh && d.target == null;
+  $('intoPath').textContent = d.fresh ? `${crumbs(d.place)} › ${name || '…'}` : '';
+  $('intoSaid').textContent = wait ? d.fresh ? 'Podaj nazwę nowego folderu.' : 'Wybierz folder z listy.' : d.error ? d.error : !c ? '' : !c.go ? 'Te zdjęcia już są w tym folderze.'
+    : (d.move ? 'Zdjęcia znikną z dotychczasowych folderów. ' : 'Zdjęcia zostaną też w dotychczasowych folderach. ') + (c.skip ? `Pominięte, bo już tam są: ${c.skip}. ` : '')
+      + (c.need && c.free != null ? `Zajmą ${mb(c.need)}, na dysku jest wolne ${mb(c.free)}. ` : '') + (d.move ? 'Możesz to potem cofnąć.' : '');
+  $('intoSaid').classList.toggle('bad', !wait && !!d.error);
+  $('intoGo').textContent = `${d.move ? 'Przenieś' : 'Kopiuj'} ${photosWord(!wait && c?.go || d.chosen.length)}`;
+  $('intoGo').disabled = wait || !c?.go || !!d.error || d.sending;
+}
+const orderOf = d => ({ ids: d.chosen.map(p => p.id), target: d.fresh ? null : d.target, place: d.fresh ? d.place : null, name: d.fresh ? d.name.trim() : '', move: d.move });
+let checks = 0;
+/** Pyta program, co się stanie: ile zdjęć pominie i czy starczy miejsca. */
+async function check() {
+  const d = B.into, seq = ++checks;
+  d.check = null; d.error = '';
+  renderInto();
+  if (d.fresh ? !d.name.trim() : d.target == null) return;
+  await new Promise(r => setTimeout(r, 90));
+  if (seq !== checks || B.into !== d) return;
+  try { const c = await invoke('transfer_check', { order: orderOf(d) }); if (seq === checks) d.check = c; } catch (e) { if (seq === checks) d.error = String(e?.message ?? e); }
+  if (seq === checks) renderInto();
+}
+async function sendInto() {
+  const d = B.into;
+  if (!d || $('intoGo').disabled) return;
+  d.sending = true; renderInto();
+  try {
+    await invoke('transfer', { order: orderOf(d) });
+    if (d.fresh) B.lastPlace = d.place;
+    B.picked.clear();
+    into.close();
+    renderLib();
+    await again();
+  } catch (e) { d.sending = false; d.error = String(e?.message ?? e); renderInto(); }
+}
+into.addEventListener('click', e => {
+  const b = e.target.closest('button'), d = B.into; if (!b || !d) return;
+  if (b.id === 'intoCancel') return into.close();
+  if (b.id === 'intoGo') return sendInto();
+  if (b.id === 'intoNew' || b.id === 'intoOld') d.fresh = b.id === 'intoNew';
+  else if (b.id === 'intoMove' || b.id === 'intoCopy') d.move = b.id === 'intoMove';
+  else if (b.dataset.into) d.place = b.dataset.into;
+  else if (b.dataset.target) d.target = +b.dataset.target;
+  check();
+});
+$('intoName').addEventListener('input', e => { B.into.name = e.target.value; check(); });
+$('intoName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); sendInto(); } });
+into.addEventListener('close', () => { if (into.open) return; B.into = null; checks++; });
+
+start().catch(showError);

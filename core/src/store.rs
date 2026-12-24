@@ -3,16 +3,16 @@ use crate::analyze::{self, Analysis};
 use crate::lock;
 use crate::scan::{FileRef, Shot};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::fs::DirEntry;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
 /// Podnieść po zmianie sposobu oceniania, podglądu lub miniatury.
-const VERSION: u32 = 13;
+pub const VERSION: u32 = 13;
 /// Miejsce na podglądy ekranowe, ok. 4–6 tysięcy zdjęć. Usunięty podgląd powstanie znów, gdy będzie potrzebny.
 const VIEWS_LIMIT: u64 = 3_000_000_000;
 
@@ -65,6 +65,84 @@ impl SavedMark {
 }
 
 pub type Marks = BTreeMap<String, SavedMark>;
+
+/// Oznaczenie z pełnymi ścieżkami, niezależne od tego, z jakiego katalogu je postawiono.
+#[derive(Clone, Debug)]
+pub struct Placed {
+    pub mark: Mark,
+    pub files: Vec<(PathBuf, u64, u64)>,
+}
+
+impl Placed {
+    pub fn new(root: &Path, shot: &Shot, mark: Mark) -> Self {
+        Self { mark, files: shot.files().map(|f| (root.join(&f.rel), f.size, f.mtime)).collect() }
+    }
+    /// Zapis względem `base`. Pliki spoza niego pomijamy, bo z tego katalogu ich nie widać.
+    fn under(&self, base: &Path) -> SavedMark {
+        let file = |(p, size, mtime): &(PathBuf, u64, u64)| Some(FileRef { rel: p.strip_prefix(base).ok()?.to_string_lossy().into_owned(), size: *size, mtime: *mtime });
+        SavedMark::Shot { mark: self.mark, files: self.files.iter().filter_map(file).collect() }
+    }
+}
+
+/// Oznaczenia dopasowane do ujęć, które są teraz na dysku.
+#[derive(Default)]
+pub struct Resolved {
+    pub marks: BTreeMap<String, Mark>,
+    pub legacy: Vec<String>,
+    pub stale: usize,
+    /// Oznaczone do usunięcia, zanim dograno RAW.
+    pub grown: usize,
+    /// Same RAW-y, których JPG usunięto wcześniej w PhotoSelectorze.
+    pub gone: Vec<usize>,
+}
+
+/// `saved` dostaje przy okazji „Do edycji” zapamiętane przy samym ujęciu.
+pub fn resolve(shots: &[Shot], saved: &mut Marks, history: &History) -> Resolved {
+    let mut r = Resolved::default();
+    for shot in shots {
+        let key = &shot.source().rel;
+        let fate = shot.identity().and_then(|i| history.get(&i));
+        if fate == Some(&Fate::Edit) {
+            // „Do edycji” przechodzi na RAW dograny później, także do innego folderu
+            saved.insert(key.clone(), SavedMark::new(shot, Mark::Edit));
+        } else if fate == Some(&Fate::Gone) && shot.jpg.is_none() {
+            r.gone.push(shot.id);
+        }
+        if let Some(entry) = saved.get(key) {
+            if let Some(m) = entry.for_shot(shot) {
+                r.grown += usize::from(m == Mark::Drop && entry.grown(shot));
+                r.marks.insert(key.clone(), m);
+                if matches!(entry, SavedMark::Legacy(Mark::Drop)) {
+                    r.legacy.push(key.clone());
+                }
+            } else {
+                r.stale += 1;
+            }
+        }
+    }
+    r
+}
+
+/// Oznaczenia jednego katalogu, ułożone według ścieżek małymi literami.
+struct MarkFile {
+    changed: SystemTime,
+    marks: BTreeMap<String, (String, SavedMark)>,
+}
+
+/// Pliki oznaczeń przeczytane najwyżej raz, przydatne przy przeglądaniu wielu katalogów naraz.
+pub struct MarkFiles {
+    names: HashSet<String>,
+    read: HashMap<String, Arc<MarkFile>>,
+}
+
+fn low(p: &Path) -> String {
+    p.to_string_lossy().to_lowercase()
+}
+
+/// Ścieżka bez pierwszych `n` folderów.
+fn cut(rel: &str, n: usize) -> String {
+    Path::new(rel).components().skip(n).collect::<PathBuf>().to_string_lossy().into_owned()
+}
 
 pub struct Store {
     dir: PathBuf,
@@ -229,6 +307,36 @@ impl Store {
         replace(&self.key(root, f).with_extension("json"), &serde_json::to_vec(&a).unwrap_or_default(), false).map_err(|e| e.to_string())?;
         Ok(a)
     }
+    /// Mały obraz do biblioteki, bez oceniania zdjęcia. Ocena zrobiona później zapisze go od nowa.
+    pub fn small(&self, root: &Path, f: &FileRef) -> Result<Vec<u8>, String> {
+        let path = self.thumb(root, f);
+        self.cached(self.key(root, f), || std::fs::read(&path).ok().filter(|b| b.starts_with(&[0xFF, 0xD8])), || {
+            let b = analyze::thumb(&root.join(&f.rel))?;
+            let _ = replace(&path, &b, false);
+            Ok(b)
+        })
+    }
+    /// Nazwa zdjęcia w pamięci podręcznej.
+    pub fn stamp(&self, root: &Path, f: &FileRef) -> String {
+        self.key(root, f).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+    /// Zdjęcia, które mają już ocenę.
+    pub fn rated(&self) -> HashSet<String> {
+        files(&self.cache()).filter_map(|(n, _)| n.strip_suffix(".json").map(str::to_string)).collect()
+    }
+    pub fn score(&self, stamp: &str) -> Option<f32> {
+        std::fs::read(self.cache().join(stamp).with_extension("json")).ok().and_then(|b| serde_json::from_slice::<Analysis>(&b).ok()).map(|a| a.total)
+    }
+    /// Miniatura i ocena idą za plikiem przeniesionym lub skopiowanym w inne miejsce.
+    pub fn carry(&self, from: (&Path, u64), to: (&Path, u64), size: u64, copy: bool) {
+        let key = |(p, mtime): (&Path, u64)| self.key(Path::new(""), &FileRef { rel: p.to_string_lossy().into_owned(), size, mtime });
+        let (old, new) = (key(from), key(to));
+        // miniatura przed oceną, bo ocena bez miniatury i tak byłaby liczona od nowa
+        for ext in ["jpg", "json", "view.jpg"] {
+            let (a, b) = (old.with_extension(ext), new.with_extension(ext));
+            let _ = if copy { if ext == "view.jpg" { continue } else { std::fs::copy(a, b).map(|_| ()) } } else { std::fs::rename(a, b) };
+        }
+    }
     pub fn last_root(&self) -> Option<PathBuf> {
         std::fs::read_to_string(self.dir.join("last.txt")).ok().map(PathBuf::from).filter(|p| p.is_dir())
     }
@@ -244,8 +352,8 @@ impl Store {
             for (name, e) in files(&self.dir.join("marks")).filter(|(n, _)| n.ends_with(".json")) {
                 std::fs::copy(e.path(), to.join("marks").join(name))?;
             }
-            if self.history_path().exists() {
-                std::fs::copy(self.history_path(), to.join("history.json"))?;
+            for file in ["history.json", "library.json"].iter().filter(|f| self.dir.join(f).exists()) {
+                std::fs::copy(self.dir.join(file), to.join(file))?;
             }
             Ok(())
         };
@@ -264,9 +372,114 @@ impl Store {
             Err(e) => Err(format!("Nie udało się odczytać oznaczeń z {}: {e}", path.display())),
         }
     }
-    pub fn save_marks(&self, root: &Path, m: &Marks) -> Result<(), String> {
-        let data = serde_json::to_vec(m).map_err(|e| e.to_string())?;
-        write(&self.marks_path(root), &data).map_err(|e| format!("Nie udało się zapisać oznaczeń: {e}"))
+    pub fn mark_files(&self) -> MarkFiles {
+        MarkFiles { names: files(&self.dir.join("marks")).map(|(n, _)| n).collect(), read: HashMap::new() }
+    }
+    fn mark_file(&self, base: &Path, seen: &mut MarkFiles) -> Result<Option<Arc<MarkFile>>, String> {
+        let path = self.marks_path(base);
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if !seen.names.contains(&name) {
+            return Ok(None);
+        }
+        if let Some(f) = seen.read.get(&name) {
+            return Ok(Some(f.clone()));
+        }
+        let changed = std::fs::metadata(&path).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
+        let f = Arc::new(MarkFile { changed, marks: self.marks(base)?.into_iter().map(|(k, m)| (k.to_lowercase(), (k, m))).collect() });
+        seen.read.insert(name, f.clone());
+        Ok(Some(f))
+    }
+    /// Oznaczenia zdjęć z `root` bez względu na to, czy postawiono je po otwarciu tego katalogu,
+    /// nadrzędnego czy podfolderu. Przy różnicy wygrywa później zmieniony plik.
+    pub fn marks_in(&self, root: &Path, shots: &[Shot], seen: &mut MarkFiles) -> Result<Marks, String> {
+        let mut found: Vec<(SystemTime, Marks)> = Vec::new();
+        for base in root.ancestors() {
+            let Some(f) = self.mark_file(base, seen)? else { continue };
+            let sub = root.strip_prefix(base).unwrap_or(Path::new(""));
+            let n = sub.components().count();
+            let start = if n == 0 { String::new() } else { low(sub) + std::path::MAIN_SEPARATOR_STR };
+            let inside = f.marks.range(start.clone()..).take_while(|(k, _)| k.starts_with(&start)).map(|(_, (rel, m))| (cut(rel, n), match m {
+                SavedMark::Shot { mark, files } => SavedMark::Shot { mark: *mark, files: files.iter().filter(|f| f.rel.to_lowercase().starts_with(&start)).map(|f| FileRef { rel: cut(&f.rel, n), ..f.clone() }).collect() },
+                old => old.clone(),
+            }));
+            found.push((f.changed, inside.collect()));
+        }
+        let dirs: std::collections::BTreeSet<&Path> = shots.iter().flat_map(Shot::files).flat_map(|f| Path::new(&f.rel).ancestors().skip(1)).filter(|d| !d.as_os_str().is_empty()).collect();
+        for d in dirs {
+            let Some(f) = self.mark_file(&root.join(d), seen)? else { continue };
+            let full = |rel: &str| d.join(rel).to_string_lossy().into_owned();
+            found.push((f.changed, f.marks.values().map(|(rel, m)| (full(rel), match m {
+                SavedMark::Shot { mark, files } => SavedMark::Shot { mark: *mark, files: files.iter().map(|f| FileRef { rel: full(&f.rel), ..f.clone() }).collect() },
+                old => old.clone(),
+            })).collect()));
+        }
+        found.sort_by_key(|f| f.0);
+        Ok(found.into_iter().flat_map(|f| f.1).collect())
+    }
+    /// Nowa treść plików oznaczeń obejmujących zmienione zdjęcia. Pliki dla `roots` powstaną, nawet gdy ich nie było.
+    fn spread(&self, roots: &[&Path], skip: Option<&Path>, changes: &[(PathBuf, Option<Placed>)]) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
+        let mut by: BTreeMap<PathBuf, (&Path, Marks)> = BTreeMap::new();
+        for (path, change) in changes {
+            for base in path.ancestors().skip(1).filter(|b| Some(*b) != skip) {
+                let file = self.marks_path(base);
+                if !by.contains_key(&file) {
+                    if !file.exists() && !(change.is_some() && roots.contains(&base)) {
+                        continue;
+                    }
+                    by.insert(file.clone(), (base, self.marks(base)?));
+                }
+                let Some((_, marks)) = by.get_mut(&file) else { continue };
+                let rel = path.strip_prefix(base).unwrap_or(path).to_string_lossy().into_owned();
+                match change {
+                    Some(p) => marks.insert(rel, p.under(base)),
+                    None => marks.remove(&rel),
+                };
+            }
+        }
+        by.into_iter().map(|(file, (_, m))| Ok((file, serde_json::to_vec(&m).map_err(|e| e.to_string())?))).collect()
+    }
+    /// Zapisuje wszystkie pliki albo żaden.
+    fn commit(&self, files: Vec<(PathBuf, Vec<u8>)>) -> Result<(), String> {
+        let mut done: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+        for (path, data) in files {
+            let old = std::fs::read(&path).ok();
+            if let Err(e) = write(&path, &data) {
+                for (path, old) in done {
+                    let _ = match old { Some(b) => write(&path, &b), None => std::fs::remove_file(&path) };
+                }
+                return Err(format!("Nie udało się zapisać oznaczeń: {e}"));
+            }
+            done.push((path, old));
+        }
+        Ok(())
+    }
+    /// Zapisuje oznaczenia otwartego katalogu. Zmienione `keys` trafiają też tam, gdzie te same zdjęcia
+    /// oznaczono po otwarciu innego katalogu, żeby biblioteka i selekcja zawsze pokazywały to samo.
+    pub fn save_marks<'a>(&self, root: &Path, m: &Marks, keys: impl IntoIterator<Item = &'a String>) -> Result<(), String> {
+        let changes: Vec<_> = keys.into_iter().map(|k| (root.join(k), m.get(k).and_then(|s| match s {
+            SavedMark::Shot { mark, files } => Some(Placed { mark: *mark, files: files.iter().map(|f| (root.join(&f.rel), f.size, f.mtime)).collect() }),
+            SavedMark::Legacy(_) => None,
+        }))).collect();
+        let mut files = self.spread(&[], Some(root), &changes)?;
+        files.push((self.marks_path(root), serde_json::to_vec(m).map_err(|e| e.to_string())?));
+        self.commit(files)
+    }
+    /// Zmienia oznaczenia pojedynczych zdjęć według pełnych ścieżek. `root` to sesja, do której trafiają nowe.
+    pub fn place_marks(&self, root: &Path, changes: &[(PathBuf, Option<Placed>)]) -> Result<(), String> {
+        self.commit(self.spread(&[root], None, changes)?)
+    }
+    /// Zapisuje plik z danymi biblioteki obok oznaczeń.
+    pub fn save_file<T: Serialize>(&self, name: &str, value: &T, safe: bool) -> Result<(), String> {
+        let data = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+        replace(&self.dir.join(name), &data, safe).map_err(|e| format!("Nie udało się zapisać {name}: {e}"))
+    }
+    /// `None`, gdy pliku nie ma. Uszkodzony to błąd, żeby nikt nie zastąpił go pustym.
+    pub fn read_file<T: serde::de::DeserializeOwned>(&self, name: &str) -> Result<Option<T>, String> {
+        match std::fs::read(self.dir.join(name)) {
+            Ok(b) => serde_json::from_slice(&b).map(Some).map_err(|e| format!("Uszkodzony plik {name}: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("Nie udało się odczytać {name}: {e}")),
+        }
     }
 }
 
@@ -333,7 +546,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("photoselector-backup-{}", std::process::id()));
         let st = Store::new(dir.clone()).unwrap();
         let (root, marks) = (Path::new("C:/zdjecia"), Marks::from([("1.jpg".into(), SavedMark::Legacy(Mark::Keep))]));
-        st.save_marks(root, &marks).unwrap();
+        st.save_marks(root, &marks, []).unwrap();
         st.change_history(|h| { h.insert("a".into(), Fate::Edit); }).unwrap();
         st.backup("0.1.0").unwrap();
         st.backup("0.1.0").unwrap();
@@ -342,6 +555,49 @@ mod tests {
             assert!(matches!(s.marks(root).unwrap()["1.jpg"], SavedMark::Legacy(Mark::Keep)));
             assert_eq!(s.history().unwrap()["a"], Fate::Edit);
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn marks_are_the_same_from_every_folder() {
+        let dir = std::env::temp_dir().join(format!("photoselector-marks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let st = Store::new(dir.clone()).unwrap();
+        // ta sama para widziana z katalogu nadrzędnego i z samej sesji
+        let shots = |at: &str| pair(["JPG", "RAW"].map(|d| {
+            let rel = format!("{at}{d}\\1.{}", if d == "JPG" { "jpg" } else { "raf" });
+            Found { path: Path::new("C:\\x").join(&rel), file: FileRef { rel, size: 2, mtime: 3 }, meta: Meta { camera: "X".into(), time: Some(5), ..Default::default() } }
+        }).into());
+        let (top, session) = (Path::new("C:\\Zdjęcia"), Path::new("C:\\Zdjęcia\\Las"));
+        let (wide, own) = (shots("Las\\"), shots(""));
+        let get = |root: &Path, s: &[Shot]| {
+            let mut m = st.marks_in(root, s, &mut st.mark_files()).unwrap();
+            resolve(s, &mut m, &History::new()).marks.into_values().next()
+        };
+        let set = |root: &Path, s: &[Shot], mark: Option<Mark>| {
+            let mut m = st.marks_in(root, s, &mut st.mark_files()).unwrap();
+            let key = s[0].source().rel.clone();
+            match mark { Some(v) => m.insert(key.clone(), SavedMark::new(&s[0], v)), None => m.remove(&key) };
+            st.save_marks(root, &m, [&key]).unwrap();
+        };
+        set(top, &wide, Some(Mark::Drop));
+        assert_eq!((get(top, &wide), get(session, &own)), (Some(Mark::Drop), Some(Mark::Drop)));
+        set(session, &own, Some(Mark::Keep));
+        assert_eq!((get(top, &wide), get(session, &own)), (Some(Mark::Keep), Some(Mark::Keep)));
+        set(top, &wide, Some(Mark::Edit));
+        assert_eq!((get(top, &wide), get(session, &own)), (Some(Mark::Edit), Some(Mark::Edit)));
+        set(session, &own, None);
+        assert_eq!((get(top, &wide), get(session, &own)), (None, None));
+        // przeniesienie do innego folderu
+        set(top, &wide, Some(Mark::Keep));
+        let new = Path::new("C:\\Zdjęcia\\Nowy");
+        st.place_marks(new, &[(session.join("JPG\\1.jpg"), None), (new.join("1.jpg"), Some(Placed { mark: Mark::Keep, files: vec![(new.join("1.jpg"), 2, 3), (new.join("1.raf"), 2, 3)] }))]).unwrap();
+        assert_eq!(get(session, &own), None);
+        let moved = pair(["jpg", "raf"].map(|e| Found { path: format!("1.{e}").into(), file: FileRef { rel: format!("1.{e}"), size: 2, mtime: 3 }, meta: Meta { camera: "X".into(), time: Some(5), ..Default::default() } }).into());
+        assert_eq!(get(new, &moved), Some(Mark::Keep));
+        // uszkodzonego pliku nie nadpisujemy
+        std::fs::write(st.marks_path(top), "{").unwrap();
+        assert!(st.marks_in(session, &own, &mut st.mark_files()).is_err());
+        assert!(st.save_marks(session, &Marks::new(), [&own[0].source().rel]).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]

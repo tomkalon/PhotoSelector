@@ -426,11 +426,15 @@ fn encode(img: &RgbImage, icc: Option<&[u8]>, exif: Option<&[u8]>, q: u8, sampli
 
 /// Zmniejszenie do podglądu, jeszcze przed obrotem. `None`, gdy oryginał jest nie większy.
 pub fn screen(rgb: &RgbImage) -> Result<Option<RgbImage>, String> {
+    shrink_to(rgb, VIEW)
+}
+
+fn shrink_to(rgb: &RgbImage, side: u32) -> Result<Option<RgbImage>, String> {
     let (w, h) = rgb.dimensions();
-    if w.max(h) <= VIEW {
+    if w.max(h) <= side {
         return Ok(None);
     }
-    let k = f64::from(VIEW) / f64::from(w.max(h));
+    let k = f64::from(side) / f64::from(w.max(h));
     let (nw, nh) = (((f64::from(w) * k) as u32).max(1), ((f64::from(h) * k) as u32).max(1));
     let src = fir::images::ImageRef::new(w, h, rgb.as_raw(), fir::PixelType::U8x3).map_err(|e| e.to_string())?;
     let mut dst = fir::images::Image::new(nw, nh, fir::PixelType::U8x3);
@@ -486,6 +490,13 @@ pub fn view(path: &Path) -> Result<Option<Vec<u8>>, String> {
     }
     let l = load(path, &b)?;
     screen(&l.rgb)?.map(|v| encode_view(v, l.icc.as_deref(), l.o)).transpose()
+}
+
+/// Sama miniatura, bez oceny. Dla biblioteki, w której większości zdjęć nikt jeszcze nie oceniał.
+pub fn thumb(path: &Path) -> Result<Vec<u8>, String> {
+    let l = load(path, &meta::jpg_bytes(path).map_err(|e| e.to_string())?)?;
+    let small = shrink_to(&l.rgb, THUMB)?.unwrap_or(l.rgb);
+    encode(&turn(small.into(), l.o).into_rgb8(), l.icc.as_deref(), None, 82, jpeg_encoder::SamplingFactor::F_2_2)
 }
 
 /// Pełny JPG dla przeglądarki. Podgląd z RAW-a bez własnej informacji o obrocie jest obracany.

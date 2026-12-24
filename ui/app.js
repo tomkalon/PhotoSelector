@@ -8,7 +8,7 @@ const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && 
 
 /** Zapamiętywane między uruchomieniami. Pojedyncza wartość spoza listy nie psuje pozostałych. */
 const DEFAULTS = { sort: 'total', level: 1, only: false, use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', zoom: ' ', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l' }, over: '', details: false, full: false, updates: true, tones: { highlights: 'plain', shadows: 'plain' } };
-const S = { root: '', turn: 0, shots: [], info: [], series: [], marks: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
+const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
 const key = id => (S.shots[id].jpg || S.shots[id].raw).rel;
 const markOf = id => S.marks[key(id)];
@@ -306,7 +306,12 @@ function renderDetails(ids, list) {
 
 const progress = () => S.info.filter(Boolean).length + Object.keys(S.failed).length;
 
+function note() { $('notice').hidden = !S.note; $('message').textContent = S.note; }
 function render() {
+  note();
+  $('updates').checked = S.updates; $('only').checked = S.only;
+  renderKeys();
+  if (S.lib) return;
   const drop = dropped(), edits = marked('edit'), lone = lonely();
   // w katalogu z samymi RAW-ami brak JPG jest zwyczajny
   const raws = lone.gone.length || S.shots.some(x => x.jpg) ? lone.gone.length + lone.other.length : 0;
@@ -316,14 +321,12 @@ function render() {
   put($('tabs'), [['one', 'Seria'], ['two', 'Porównaj'], ['all', 'Wszystkie']].map(([v, t]) => tab(v, t, icon(v) + t)).join(''));
   put($('marks'), [...(raws ? [['raw', 'RAW bez JPG', 'raw', raws, '']] : []), ['edit', 'Do edycji', 'edit', edits.length, 'c-edit'], ['drop', 'Odrzucone', 'bin', drop.length, 'c-drop']]
     .map(([v, t, i, n, c]) => tab(v, t, `<span class="${c}" style="display:flex">${icon(i)}</span><span class="name">${t}</span><b>${n}</b>`, `title="${t}" aria-label="${t}: ${n}"`)).join(''));
-  $('folder').textContent = S.root ? S.root.split(/[\\/]/).filter(Boolean).pop() : 'PhotoSelector';
+  $('folder').textContent = S.root.split(/[\\/]/).filter(Boolean).pop() ?? '';
   const types = [...new Set(S.shots.flatMap(x => [x.jpg, x.raw]).filter(Boolean).map(fileExt))].map(t => t === 'JPEG' ? 'JPG' : t);
-  $('counts').textContent = !S.root ? 'Wybierz katalog ze zdjęciami' : [pl(S.shots.length, 'ujęcie', 'ujęcia', 'ujęć'), S.series.length && pl(S.series.length, 'seria', 'serie', 'serii'), [...new Set(types)].join(' i ')].filter(Boolean).join(', ');
-  $('pick').title = S.root ? S.root + '\nKliknij, aby wybrać inny katalog' : 'Wybierz katalog';
-  $('tabs').hidden = !S.root; $('marks').hidden = !S.root;
-  $('updates').checked = S.updates; $('only').checked = S.only; $('sort').value = S.sort; put($('level'), LEVELS.map(([t, tip], i) => `<button data-level="${i}" aria-pressed="${S.level === i}" title="${tip}">${t}</button>`).join('')); $('pattern').value = S.pattern;
+  $('counts').textContent = [pl(S.shots.length, 'ujęcie', 'ujęcia', 'ujęć'), S.series.length && pl(S.series.length, 'seria', 'serie', 'serii'), [...new Set(types)].join(' i ')].filter(Boolean).join(', ');
+  $('pick').title = S.root + '\nWróć do biblioteki (Esc)';
+  $('sort').value = S.sort; put($('level'), LEVELS.map(([t, tip], i) => `<button data-level="${i}" aria-pressed="${S.level === i}" title="${tip}">${t}</button>`).join('')); $('pattern').value = S.pattern;
   $('patternRow').hidden = !S.use.comp && S.sort !== 'comp' && S.over !== 'grid';
-  renderKeys();
   $('full').setAttribute('aria-pressed', S.full); put($('full'), icon(S.full ? 'small' : 'full'));
   const on = Object.keys(USES).filter(k => S.use[k]);
   for (const k in USES) {
@@ -334,7 +337,6 @@ function render() {
   }
   $('work').hidden = !work; $('page').hidden = work;
   $('work').classList.toggle('emptyWork', !any);
-  $('notice').hidden = !S.note; $('message').textContent = S.note;
   if (work) renderWork(s); else if (S.view === 'all') renderAll(); else if (S.view === 'raw') renderRaw(lone); else if (S.view === 'edit') renderEdit(edits); else renderDrop(drop);
   if (any && work) backdrop(S.cur);
   for (const name of ['pick', 'purge', 'restore']) {
@@ -419,9 +421,9 @@ function renderDock(s) {
 function renderWork(s) {
   if (!S.shots.length) {
     $('side').hidden = true;
-    put($('main'), `<div class="empty"><h2>${S.root ? 'Brak obsługiwanych zdjęć' : 'Wybierz zdjęcia do selekcji'}</h2>
-      <p>${S.root ? 'W tym katalogu i jego podfolderach nie ma zdjęć JPG, RAF, NEF ani ARW.' : 'Otwórz katalog ze zdjęciami. Aplikacja sprawdzi też podfoldery, połączy pary JPG i RAW i porówna podobne ujęcia.'}</p>
-      <button id="openFolder" class="main">Wybierz katalog</button></div>`);
+    put($('main'), `<div class="empty"><h2>Brak obsługiwanych zdjęć</h2>
+      <p>W tym folderze nie ma zdjęć JPG, RAF, NEF ani ARW.</p>
+      <button id="toLibrary" class="main">Wróć do biblioteki</button></div>`);
     return;
   }
   renderList(s);
@@ -775,13 +777,14 @@ async function refresh() {
   selectVisible();
   render();
 }
-async function load(path, note = '') {
-  const was = S.cur != null && path === S.root ? key(S.cur) : null;
+/** `session`: tylko ta sesja z biblioteki, bez osobnych sesji w podfolderach. `focus`: zdjęcie, od którego zacząć. */
+async function load(path, note = '', { session = S.session, focus = null } = {}) {
+  const was = focus ?? (S.cur != null && path === S.root ? key(S.cur) : null);
   try {
     await busy('Wczytuję katalog i łączę pary JPG + RAW', async () => {
-      const r = await invoke('open', { path });
+      const r = await invoke('open', { path, session });
       if (S.root !== r.root) S.view = 'one';
-      Object.assign(S, { root: r.root, turn: r.turn, shots: r.shots, info: [], failed: {}, series: [], marks: r.marks,
+      Object.assign(S, { session, root: r.root, turn: r.turn, shots: r.shots, info: [], failed: {}, series: [], marks: r.marks,
         legacy: new Set(r.legacy), gone: new Set(r.gone), restorable: r.restorable, hist: [], cur: null, other: null, zoom: null, dirty: true, ratio: {}, charts: new Map() });
       S.note = [r.crashed && 'Poprzednio program nie zamknął się normalnie. Szczegóły są w dzienniku, w ustawieniach po prawej u góry.',
         note, r.gone?.length && `Dograno RAW-y do usuniętych wcześniej JPG: ${r.gone.length}. Znajdziesz je u góry okna, w „RAW bez JPG”.`,
@@ -800,12 +803,6 @@ async function poll(turn) {
     await new Promise(r => setTimeout(r, 1000));
     if (turn === S.turn) await refresh();
   }
-}
-async function pick() {
-  try {
-    const path = await busy('Wybierz katalog', () => invoke('pick'));
-    if (path) await load(path);
-  } catch (e) { showError(e); }
 }
 function confirmPurge() {
   const ids = dropped();
@@ -834,11 +831,11 @@ function filterOnly(value) {
   S.only = value; S.dirty = true; remember(); selectVisible(); render();
 }
 document.addEventListener('click', e => {
-  if (!$('tools').hidden && !e.target.closest('#tools,#more')) options(false);
+  if (!$('tools').hidden && !e.target.closest('#tools,#more,[data-a=tools]')) options(false);
   if (e.target.closest('.tools,.quick') && !e.target.closest('button')) return;
   const b = e.target.closest('button,[data-zoom]'); if (!b || !$('busy').hidden) return;
   const d = b.dataset;
-  if (b.id === 'pick' || b.id === 'openFolder') pick();
+  if (b.id === 'pick' || b.id === 'toLibrary') openLibrary();
   else if (b.id === 'dismiss') { S.note = ''; render(); }
   else if ('undo' in d) undo();
   else if (b.id === 'more') options($('tools').hidden);
@@ -870,7 +867,7 @@ document.addEventListener('click', e => {
   else if (b.id === 'log') invoke('show_log').catch(showError);
   else if (d.drop) drop(+d.drop);
   else if (d.zoom) { const r = b.getBoundingClientRect(); S.zoom = S.zoom ? null : { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; render(); }
-  if (b.tagName === 'BUTTON' && e.detail) b.blur();
+  if (b.tagName === 'BUTTON' && e.detail && !S.lib) b.blur();
 });
 document.addEventListener('error', e => {
   if (e.target.matches?.('img.full')) e.target.parentNode?.classList.add('broken');
@@ -905,11 +902,14 @@ document.addEventListener('keydown', e => {
     e.preventDefault(); if (!e.repeat) assign(e.key.toLowerCase()); return;
   }
   if (e.key === 'F11') { e.preventDefault(); if (!e.repeat) fullscreen(!S.full); return; }
+  if (S.lib) { if ($('busy').hidden) libKey(e); return; }
   if (!$('crop').hidden || !$('light').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open) return;
   const k = e.key.toLowerCase();
   if (k === 'escape' && !$('tools').hidden) return options(false);
   if (k === 'escape' && S.details) return toggle('info');
+  if (k === 'escape' && S.zoom) return toggle('zoom');
   if (k === 'escape' && S.full) return fullscreen(false);
+  if (k === 'escape') return openLibrary();
   if (k === S.keys.undo) { e.preventDefault(); return undo(); }
   if ((S.view !== 'one' && S.view !== 'two') || S.cur == null) return;
   const own = Object.keys(S.keys).find(a => S.keys[a] === k);
@@ -951,6 +951,6 @@ async function start() {
   if (v) { $('version').textContent = `Wersja ${v}`; localStorage.setItem('version', v); }
   checkUpdate().catch(e => report('sprawdzanie wersji: ' + e));
   const p = await invoke('initial'), note = v && old && old !== v ? `Program jest teraz w wersji ${v}. Oznaczenia i ustawienia zostały bez zmian.` : '';
-  if (p) await load(p, note); else if (note) { S.note = note; render(); }
+  // katalog z wiersza poleceń otwieramy od razu do selekcji
+  if (!p || !await select(p, note, { session: false })) await openLibrary(p ? S.note : note);
 }
-start().catch(showError);

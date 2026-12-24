@@ -1,11 +1,44 @@
 # PhotoSelector
 
-Selekcja zdjęć JPG + RAW (RAF, NEF, ARW) na Windows. Łączy pliki w pary, układa podobne zdjęcia
+Biblioteka i selekcja zdjęć JPG + RAW (RAF, NEF, ARW) na Windows. Łączy pliki w pary, układa podobne zdjęcia
 w serie od najlepszego do najsłabszego i przenosi odrzucone pary do Kosza.
 
 - `core/` – silnik: metadane, parowanie, ocena, serie, pamięć podręczna, Kosz
 - `app/` – okno (Tauri 2)
 - `ui/` – interfejs, zwykły HTML/CSS/JS bez kroku budowania
+
+## Biblioteka
+
+To ekran startowy. **Dodaj folder** wskazuje miejsce, w którym trzymasz zdjęcia, także na dysku zewnętrznym.
+Program tylko je czyta: pliki zostają tam, gdzie są, a biblioteka odzwierciedla prawdziwe foldery.
+Sesja to jeden folder ze zdjęciami razem z podfolderami JPG i RAW. Para JPG + RAW jest jednym ujęciem.
+
+- **Sesje**: największa jest ostatnia niedokończona selekcja, z przyciskiem **Kontynuuj**. Przełącznik u góry
+  zmienia układ: **Scena** pokazuje jedną sesję na całe okno, a **Oś czasu** wszystkie naraz, z listą miesięcy,
+  nazw albo folderów po lewej.
+- **Wszystkie zdjęcia**: zdjęcia ze wszystkich sesji. Kliknięcie otwiera duży podgląd, strzałki idą po wynikach
+  filtra, a **Otwórz w selekcji** prowadzi do sesji od tego zdjęcia.
+- **Ulubione**: zdjęcia i sesje z serduszkiem.
+
+Filtry łączą się ze sobą, a włączone zawsze widać. Pod **Więcej** są data, obiektyw i ocena. Ocenę mają zdjęcia
+z sesji otwartych już w selekcji. Strzałka przy nazwie folderu albo **Esc** wraca z selekcji do biblioteki.
+
+Klawisze: **1**, **2**, **3** zmieniają widok, strzałki chodzą po zdjęciach, **Enter** otwiera, **spacja** zaznacza,
+**H** dodaje do ulubionych, **Ctrl+A** zaznacza wszystko, **Esc** cofa.
+
+### Dodawanie do folderu
+
+Kółko w rogu zdjęcia zaznacza je, a **Shift** zaznacza zakres. **Dodaj do folderu** tworzy nowy folder albo używa
+istniejącego. Domyślnie zdjęcia są przenoszone, można też wybrać kopiowanie.
+
+- JPG, RAW i plik XMP idą razem. Gdy czegoś nie da się przenieść, całe ujęcie zostaje na miejscu.
+- Nic nie jest nadpisywane. Przy zajętej nazwie całe ujęcie dostaje dopisek ` (2)`.
+- Zdjęcia, które już są w wybranym folderze, program pomija.
+- Oznaczenia, oceny i serduszka idą za zdjęciem.
+- **Cofnij** przywraca zdjęcia na dawne miejsca, a kopie przenosi do Kosza. Działa do zamknięcia komunikatu.
+
+Gdy dysk jest odłączony, jego sesje widać dalej, ale nie można ich otworzyć do selekcji ani przenosić.
+Po zmianie nazwy lub przeniesieniu folderu poza programem oznaczenia nie zostaną odnalezione, z wyjątkiem „Do edycji”.
 
 ## Jak porównać zdjęcia
 
@@ -121,7 +154,8 @@ szczegółów nie da się odzyskać z JPG. Do dużych zmian lepszy jest RAW.
 
 1. Zgraj same JPG-i, przebierz je i przenieś odrzucone do Kosza. Program zapamięta usunięte ujęcia.
 2. Zdjęcia, z których warto coś wyciągnąć, oznacz **Do edycji**.
-3. Dograj wszystkie RAW-y, do tego samego lub sąsiedniego folderu, i otwórz katalog, który obejmuje oba.
+3. Dograj wszystkie RAW-y, do tego samego lub sąsiedniego folderu, i otwórz sesję, która obejmuje oba. Podfoldery JPG i RAW
+   jednego folderu należą do tej samej sesji.
 4. W zakładce **RAW bez JPG** odrzuć jednym przyciskiem RAW-y usuniętych JPG-ów. Trafią na listę
    „Odrzucone”, a do Kosza dopiero po potwierdzeniu.
 5. W zakładce **Do edycji** otwórz RAW-a albo pokaż wszystkie zaznaczone w folderze.
@@ -136,9 +170,10 @@ Wymaga Rusta i Visual Studio C++ Build Tools.
     cargo build --release        # wynik: target\release\photoselector.exe
     cargo test                   # test Kosza działa na własnych plikach tymczasowych
     cargo run --release -p photoselector-core --example bench -- <katalog>   # szybkość, tylko czyta zdjęcia
-    node tests/ui.cjs            # opcjonalny test interfejsu z atrapą Tauri, wymaga Playwright i Chrome
+    node tests/ui.cjs            # opcjonalny test selekcji z atrapą Tauri, wymaga Playwright i Chrome
+    node tests/library.cjs       # to samo dla biblioteki
 
-Można podać katalog na start: `photoselector.exe "D:\Zdjęcia\Wyjazd"`.
+`photoselector.exe "D:\Zdjęcia\Wyjazd"` otwiera ten katalog od razu do selekcji, z pominięciem biblioteki.
 
 ## Aktualizacje
 
@@ -171,10 +206,11 @@ przerwany. Dziennik zawiera ścieżki do zdjęć i nie jest nigdzie wysyłany.
 
 - Para to ta sama nazwa, data z EXIF (z ułamkiem sekundy) i aparat. Gdy coś się nie zgadza, pliki nie są łączone.
 - Inne kopie i obróbki tego samego ujęcia nigdy nie są usuwane razem z parą.
+- Biblioteka sama niczego nie przenosi ani nie zmienia. Pliki zmieniają miejsce tylko po użyciu **Dodaj do folderu**.
 - Usuwanie odbywa się wyłącznie przez Kosz. Na dyskach bez Kosza apka odmawia.
 - Przed przeniesieniem sprawdź ścieżki w zakładce **Odrzucone**. Tu też możesz przywrócić ostatnią partię z bieżącej sesji po otwarciu odpowiedniego katalogu. Gdy plik o danej nazwie już istnieje, przywracanie zostanie zatrzymane.
 - Nowe oznaczenia uwzględniają ścieżki, rozmiary i czasy modyfikacji plików ujęcia. Dogranie RAW-a do oznaczonego JPG rozszerza oznaczenie na oba pliki. Przy starszych oznaczeniach do usunięcia, zapisanych według samej ścieżki, aplikacja pokazuje ostrzeżenie.
-- Oceny, miniatury i oznaczenia są w `%LOCALAPPDATA%\pl.photoselector.app`, nie w katalogu zdjęć. Podglądy ekranowe zajmują tam najwyżej ok. 3 GB, najstarsze są usuwane po ocenie katalogu.
+- Oceny, miniatury, oznaczenia, ulubione i lista folderów biblioteki są w `%LOCALAPPDATA%\pl.photoselector.app`, nie w katalogu zdjęć. Podglądy ekranowe zajmują tam najwyżej ok. 3 GB, najstarsze są usuwane po ocenie katalogu.
 
 ## Licencja
 

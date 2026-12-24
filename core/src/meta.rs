@@ -4,7 +4,7 @@ use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 /// Ustawienia aparatu do pokazania przy zdjęciu.
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
     /// Ogniskowa w milimetrach.
     pub focal: Option<f32>,
@@ -14,16 +14,28 @@ pub struct Settings {
     pub iso: Option<u32>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Meta {
     /// Czas wykonania w sekundach (zegar aparatu).
     pub time: Option<i64>,
     pub subsec: u32,
     pub camera: String,
+    pub lens: String,
+    /// Szerokość i wysokość z EXIF, przed obrotem.
+    pub dims: Option<(u32, u32)>,
     pub orientation: u16,
     /// Położenie największego podglądu JPG w pliku RAW: (offset, długość).
     pub preview: Option<(u64, u64)>,
     pub settings: Settings,
+}
+
+impl Meta {
+    /// Proporcje zdjęcia ustawionego prosto.
+    pub fn ratio(&self) -> Option<f32> {
+        let (w, h) = self.dims.filter(|d| d.0 > 0 && d.1 > 0)?;
+        let r = w as f32 / h as f32;
+        Some(if self.orientation >= 5 { 1.0 / r } else { r })
+    }
 }
 
 fn bad(m: &str) -> io::Error {
@@ -149,6 +161,7 @@ fn read_tiff<R: Read + Seek>(r: &mut R, base: u64) -> io::Result<Meta> {
     let mut m = Meta { orientation: 1, ..Meta::default() };
     let mut todo = vec![t.u32(&h[4..])];
     let mut seen = Vec::new();
+    let (mut wide, mut high) = (0, 0);
     while let Some(off) = todo.pop() {
         if off == 0 || seen.contains(&off) || seen.len() > 32 {
             continue;
@@ -176,6 +189,9 @@ fn read_tiff<R: Read + Seek>(r: &mut R, base: u64) -> io::Result<Meta> {
                 0x829D => m.settings.aperture = t.ratio(e),
                 0x920A => m.settings.focal = t.ratio(e),
                 0x8827 => m.settings.iso = Some(t.num(e)).filter(|v| *v > 0),
+                0xA434 => m.lens = t.text(e).unwrap_or_default(),
+                0xA002 => wide = t.num(e),
+                0xA003 => high = t.num(e),
                 0x0201 => jo = t.num(e),
                 0x0202 => jl = t.num(e),
                 _ => {}
@@ -186,6 +202,7 @@ fn read_tiff<R: Read + Seek>(r: &mut R, base: u64) -> io::Result<Meta> {
         }
         todo.push(next);
     }
+    m.dims = (wide > 0 && high > 0).then_some((wide, high));
     if !(1..=8).contains(&m.orientation) {
         m.orientation = 1;
     }

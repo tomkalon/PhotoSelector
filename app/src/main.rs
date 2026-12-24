@@ -1,9 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Okno PhotoSelector: polecenia dla interfejsu i podawanie obrazów.
+mod library;
 mod log;
 mod shell;
 mod update;
-use photoselector_core::{analyze::{self, Analysis}, crop::{self, Crop}, light::{self, Light, Tones, Scene}, lock, scan::{self, FileRef, Shot}, series, store::{Fate, Mark, Marks, SavedMark, Store}, trashing::{self, Report}};
+use photoselector_core::{analyze::{self, Analysis}, crop::{self, Crop}, light::{self, Light, Tones, Scene}, lock, scan::{self, FileRef, Shot}, series, store::{self, Fate, Mark, Marks, Resolved, SavedMark, Store}, trashing::{self, Report}};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -22,6 +23,9 @@ struct Project {
 
 struct App {
     store: Store,
+    library: library::Library,
+    /// Inny numer w każdym uruchomieniu.
+    session: u64,
     project: Mutex<Option<Project>>,
     /// Rośnie przy każdym otwarciu katalogu; stara analiza po tym poznaje, że ma się skończyć.
     turn: AtomicU64,
@@ -30,8 +34,11 @@ struct App {
     moved: Mutex<Option<Moved>>,
     /// Czekające podglądy, najnowszy na końcu.
     views: Mutex<Vec<Job>>,
+    /// Czekające miniatury biblioteki. Przy szybkim przewijaniu najstarsze odpadają.
+    thumbs: Mutex<Vec<Job>>,
     /// Osobna, mała pula: tworzenie podglądu dekoduje całe zdjęcie w pamięci.
     view_pool: rayon::ThreadPool,
+    thumb_pool: rayon::ThreadPool,
     /// Poprzednie uruchomienie skończyło się awarią. Pokazujemy to raz.
     crashed: AtomicBool,
     /// Zdjęcie otwarte w poprawianiu światła, już zdekodowane.
@@ -40,7 +47,16 @@ struct App {
     release: Mutex<Option<update::Release>>,
 }
 
-type Job = Box<dyn FnOnce() + Send>;
+/// `false`: obraz nie jest już potrzebny, trzeba tylko odpowiedzieć.
+type Job = Box<dyn FnOnce(bool) + Send>;
+/// Tyle miniatur naraz mieści się na bardzo dużym ekranie.
+const THUMBS: usize = 400;
+
+impl App {
+    fn queue(&self, small: bool) -> &Mutex<Vec<Job>> {
+        if small { &self.thumbs } else { &self.views }
+    }
+}
 
 struct Lit {
     file: FileRef,
@@ -118,14 +134,14 @@ fn pick() -> Option<String> {
     rfd::FileDialog::new().set_title("Wybierz katalog ze zdjęciami").pick_folder().map(|p| p.to_string_lossy().into_owned())
 }
 
-/// Katalog na start: z wiersza poleceń albo ostatnio otwarty.
+/// Katalog z wiersza poleceń. Bez niego program zaczyna od biblioteki.
 #[tauri::command(async)]
-fn initial(app: Shared) -> Option<String> {
-    std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.is_dir()).or_else(|| app.store.last_root()).map(|p| p.to_string_lossy().into_owned())
+fn initial() -> Option<String> {
+    std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned())
 }
 
 #[tauri::command(async)]
-fn open(path: String, app: Shared, handle: AppHandle) -> Result<Opened, String> {
+fn open(path: String, session: Option<bool>, app: Shared, handle: AppHandle) -> Result<Opened, String> {
     let _operation = lock(&app.operation);
     let _task = log::task(format!("wczytywanie katalogu {path}"));
     let started = std::time::Instant::now();
@@ -133,38 +149,15 @@ fn open(path: String, app: Shared, handle: AppHandle) -> Result<Opened, String> 
     if !root.is_dir() {
         return Err(format!("Nie ma katalogu {path}"));
     }
-    let mut saved = app.store.marks(&root)?;
-    let (shots, mut errors) = scan::scan(&root);
+    // sesja z biblioteki to jej własne zdjęcia, bez innych sesji leżących w podfolderach
+    let (shots, mut errors) = if session == Some(true) { scan::session(&root) } else { scan::scan(&root) };
+    let mut saved = app.store.marks_in(&root, &shots, &mut app.store.mark_files())?;
     let history = app.store.history().unwrap_or_else(|e| {
         errors.insert(0, e);
         Default::default()
     });
     let shots = Arc::new(shots);
-    let mut marks = BTreeMap::new();
-    let mut legacy = Vec::new();
-    let (mut stale, mut grown) = (0, 0);
-    let mut gone = Vec::new();
-    for shot in shots.iter() {
-        let key = &shot.source().rel;
-        let fate = shot.identity().and_then(|i| history.get(&i));
-        if fate == Some(&Fate::Edit) {
-            // „Do edycji” przechodzi na RAW dograny później, także do innego folderu
-            saved.insert(key.clone(), SavedMark::new(shot, Mark::Edit));
-        } else if fate == Some(&Fate::Gone) && shot.jpg.is_none() {
-            gone.push(shot.id);
-        }
-        if let Some(entry) = saved.get(key) {
-            if let Some(m) = entry.for_shot(shot) {
-                grown += usize::from(m == Mark::Drop && entry.grown(shot));
-                marks.insert(key.clone(), m);
-                if matches!(entry, SavedMark::Legacy(Mark::Drop)) {
-                    legacy.push(key.clone());
-                }
-            } else {
-                stale += 1;
-            }
-        }
-    }
+    let Resolved { marks, legacy, stale, grown, gone } = store::resolve(&shots, &mut saved, &history);
     let restorable = lock(&app.moved).as_ref().is_some_and(|m| m.root == root);
     let turn;
     {
@@ -173,6 +166,7 @@ fn open(path: String, app: Shared, handle: AppHandle) -> Result<Opened, String> 
         *p = Some(Project { root: root.clone(), info: vec![None; shots.len()], shots: shots.clone(), failed: BTreeMap::new(), marks: saved });
     }
     app.store.set_last_root(&root);
+    app.library.opened(&app, &root);
     log::write("KATALOG", &format!("{}: ujęć {}, samych RAW-ów po usuniętych JPG {}, błędów {}, wczytano w {:.1} s", root.display(), shots.len(), gone.len(), errors.len(), started.elapsed().as_secs_f32()));
     for e in &errors {
         log::write("BŁĄD", &format!("odczyt: {e}"));
@@ -263,6 +257,7 @@ fn mark(turn: u64, changes: Vec<(usize, Option<Mark>)>, app: Shared) -> Result<(
     }
     let mut next = p.marks.clone();
     let mut edits = Vec::new();
+    let mut keys = Vec::new();
     for (id, m) in changes {
         let shot = p.shots.get(id).ok_or("Nieznane zdjęcie")?;
         let key = &shot.source().rel;
@@ -271,8 +266,9 @@ fn mark(turn: u64, changes: Vec<(usize, Option<Mark>)>, app: Shared) -> Result<(
             Some(m) => next.insert(key.clone(), SavedMark::new(shot, m)),
             None => next.remove(key),
         };
+        keys.push(key.clone());
     }
-    app.store.save_marks(&p.root, &next)?;
+    app.store.save_marks(&p.root, &next, &keys)?;
     let saved = app.store.change_history(|h| {
         for (id, edit) in edits {
             if edit {
@@ -284,7 +280,7 @@ fn mark(turn: u64, changes: Vec<(usize, Option<Mark>)>, app: Shared) -> Result<(
     });
     if let Err(e) = saved {
         // oba zapisy razem albo żaden
-        app.store.save_marks(&p.root, &p.marks)?;
+        app.store.save_marks(&p.root, &p.marks, &keys)?;
         return Err(e);
     }
     p.marks = next;
@@ -320,13 +316,14 @@ fn purge(turn: u64, ids: Vec<usize>, app: Shared) -> Result<Report, String> {
         }
         let gone: Vec<String> = shots.iter().filter(|s| s.jpg.as_ref().is_some_and(|f| moved.contains(&f.rel))).filter_map(Shot::identity).collect();
         // Po przeniesieniu nawet błąd zapisu oznaczeń nie może zgubić opcji przywracania.
+        let keys: Vec<String> = marks.keys().cloned().collect();
         *lock(&app.moved) = (!rep.items.is_empty()).then(|| Moved {
             root: root.clone(), items: std::mem::take(&mut rep.items), marks, gone: gone.clone(),
         });
         if let Err(e) = app.store.change_history(|h| h.extend(gone.into_iter().map(|i| (i, Fate::Gone)))) {
             rep.warnings.push(e);
         }
-        if let Err(e) = app.store.save_marks(&root, &p.marks) {
+        if let Err(e) = app.store.save_marks(&root, &p.marks, &keys) {
             rep.warnings.push(e);
         }
     }
@@ -352,11 +349,12 @@ fn restore(turn: u64, app: Shared) -> Result<(usize, Option<String>), String> {
     let forget = app.store.change_history(|h| batch.gone.iter().for_each(|i| {
         h.remove(i);
     })).err();
+    let keys: Vec<String> = batch.marks.keys().cloned().collect();
     for (key, m) in &batch.marks {
         p.marks.entry(key.clone()).or_insert_with(|| m.clone());
     }
     *moved = None;
-    Ok((n, app.store.save_marks(&p.root, &p.marks).err().or(forget)))
+    Ok((n, app.store.save_marks(&p.root, &p.marks, &keys).err().or(forget)))
 }
 
 /// Pełne ścieżki RAW-ów podanych ujęć, a gdy RAW-a nie ma, JPG-ów. Interfejs podaje tylko numery.
@@ -499,7 +497,7 @@ fn save_light(turn: u64, id: usize, light: Light, over: bool, app: Shared) -> Re
     // oznaczenie dotyczyło starego pliku, a zdjęcie jest to samo
     if let Some(mark) = p.marks.get(&new.rel).and_then(|m| m.for_shot(&old)) {
         p.marks.insert(new.rel.clone(), SavedMark::new(&shot, mark));
-        if let Err(e) = app.store.save_marks(&root, &p.marks) {
+        if let Err(e) = app.store.save_marks(&root, &p.marks, [&p.shots[id].source().rel]) {
             log::write("BŁĄD", &format!("oznaczenie po nadpisaniu: {e}"));
         }
     }
@@ -526,6 +524,9 @@ fn check_update(app: Shared) -> Option<String> {
 /// Pobiera nową wersję, robi kopię oznaczeń, podmienia plik programu i zamyka okno. Nowe otworzy się samo.
 #[tauri::command(async)]
 fn install_update(app: Shared, handle: AppHandle) -> Result<(), String> {
+    if app.library.working() {
+        return Err("Poczekaj, aż skończy się przenoszenie zdjęć.".into());
+    }
     let release = lock(&app.release).clone().ok_or("Nie znaleziono nowszej wersji")?;
     let _task = log::task(format!("aktualizacja do {}", release.version));
     let data = update::download(&release).inspect_err(|e| log::write("BŁĄD", &format!("aktualizacja: {e}")))?;
@@ -572,9 +573,13 @@ fn show_log() -> Result<usize, String> {
 }
 
 /// `/<rodzaj>/<tura>/<numer>`, rodzaj to `thumb`, `view` (rozmiar ekranu) lub `full`.
+/// Z literą `l` na początku to zdjęcia z biblioteki, a zamiast tury jest numer uruchomienia.
 fn locate<'a>(app: &App, path: &'a str) -> Option<(&'a str, PathBuf, FileRef)> {
     let mut it = path.trim_start_matches('/').split('/');
     let (kind, turn, id) = (it.next()?, it.next()?.parse::<u64>().ok()?, it.next()?.parse::<usize>().ok()?);
+    if kind.starts_with('l') {
+        return app.library.file(id as u32).filter(|_| turn == app.session).map(|(root, f)| (kind, root, f));
+    }
     let p = lock(&app.project);
     let p = p.as_ref().filter(|_| app.turn.load(Ordering::SeqCst) == turn)?;
     Some((kind, p.root.clone(), p.shots.get(id)?.source().clone()))
@@ -586,13 +591,14 @@ fn image(app: &App, path: &str) -> Option<Vec<u8>> {
     let _task = log::task(format!("obraz {kind} {}", path.display()));
     let r = match kind {
         "thumb" => std::fs::read(app.store.thumb(&root, &file)).map_err(|e| e.to_string()),
-        "view" => app.store.view(&root, &file).map(|(b, warning)| {
+        "lthumb" => app.store.small(&root, &file),
+        "view" | "lview" => app.store.view(&root, &file).map(|(b, warning)| {
             if let Some(e) = warning {
                 log::write("BŁĄD", &format!("podgląd {}: {e}, pokazano oryginał", path.display()));
             }
             b
         }),
-        "full" => analyze::full(&path),
+        "full" | "lfull" => analyze::full(&path),
         _ => return None,
     };
     r.map_err(|e| log::write("BŁĄD", &format!("obraz {kind} {}: {e}", path.display()))).ok()
@@ -621,7 +627,10 @@ fn main() {
             let crashed = log::start(dir.join("logs"));
             let session = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
             let view_pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
-            let app = Arc::new(App { views: Mutex::default(), view_pool, store: Store::new(dir)?, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None), lit: Mutex::new(None) });
+            let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, 6);
+            let thumb_pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
+            let store = Store::new(dir)?;
+            let app = Arc::new(App { views: Mutex::default(), thumbs: Mutex::default(), view_pool, thumb_pool, session, library: library::Library::new(&store), store, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None), lit: Mutex::new(None) });
             t.manage(app.clone());
             std::thread::spawn(move || {
                 let n = app.store.tidy();
@@ -644,36 +653,50 @@ fn main() {
             let app = ctx.app_handle().state::<Arc<App>>().inner().clone();
             let path = req.uri().path().to_string();
             rayon::spawn(move || {
-                // gotowy obraz to tylko odczyt pliku; na utworzenie podglądu czeka się w kolejce
-                let make = path.starts_with("/view/") && locate(&app, &path).is_some_and(|(_, root, f)| !app.store.has_view(&root, &f));
+                // gotowy obraz to tylko odczyt pliku; na utworzenie nowego czeka się w kolejce
+                let small = path.starts_with("/lthumb/");
+                let make = (small || path.starts_with("/view/") || path.starts_with("/lview/")) && locate(&app, &path).is_some_and(|(_, root, f)| if small { !app.store.thumb(&root, &f).exists() } else { !app.store.has_view(&root, &f) });
                 let state = app.clone();
-                let job = move || {
+                let job = move |wanted: bool| {
                     // awaria dekodera ma dać brak obrazu, a nie zapytanie bez odpowiedzi
-                    let b = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| image(&app, &path))).unwrap_or(None);
+                    let b = wanted.then(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| image(&app, &path))).ok().flatten()).flatten();
                     let r = http::Response::builder().status(if b.is_some() { 200 } else { 404 }).header("Content-Type", "image/jpeg").header("Cache-Control", if b.is_some() { "max-age=3600" } else { "no-store" });
                     if let Ok(r) = r.body(b.unwrap_or_default()) {
                         reply.respond(r);
                     }
                 };
                 if !make {
-                    return job();
+                    return job(true);
                 }
                 // najpierw najnowsze: przy szybkim przewijaniu starsze już nikogo nie interesują
-                lock(&state.views).push(Box::new(job));
+                let late = {
+                    let mut queue = lock(state.queue(small));
+                    queue.push(Box::new(job));
+                    (small && queue.len() > THUMBS).then(|| queue.remove(0))
+                };
+                if let Some(job) = late {
+                    job(false);
+                }
                 let next = state.clone();
-                state.view_pool.spawn(move || {
-                    let job = lock(&next.views).pop();
+                let pool = if small { &state.thumb_pool } else { &state.view_pool };
+                pool.spawn(move || {
+                    let job = lock(next.queue(small)).pop();
                     if let Some(job) = job {
-                        job();
+                        job(true);
                     }
                 });
             });
         })
-        .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, save_crop, light_plan, light_view, save_light, fullscreen, version, check_update, install_update, release_page, report, show_log])
+        .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, save_crop, light_plan, light_view, save_light, fullscreen, version, check_update, install_update, release_page, report, show_log,
+            library::library, library::library_refresh, library::library_add, library::library_remove, library::library_heart, library::library_star, library::library_shot, library::library_reveal,
+            library::transfer_check, library::transfer, library::transfer_undo, library::transfer_close])
         .build(tauri::generate_context!());
     match window {
-        Ok(w) => w.run(|_, e| {
+        Ok(w) => w.run(|handle, e| {
             if matches!(e, tauri::RunEvent::Exit) {
+                if let Some(app) = handle.try_state::<Arc<App>>() {
+                    app.library.finish();
+                }
                 log::stop();
                 // dopiero po zamknięciu dziennika, żeby nowe okno nie uznało tego za awarię
                 if let Some(exe) = update::NEXT.get() && let Err(e) = std::process::Command::new(exe).spawn() {
