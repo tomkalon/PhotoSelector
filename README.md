@@ -143,7 +143,8 @@ Można podać katalog na start: `photoselector.exe "D:\Zdjęcia\Wyjazd"`.
 ## Aktualizacje
 
 Przy starcie program pyta GitHuba, czy jest nowsza wersja, i pokazuje pasek z przyciskiem **Aktualizuj**.
-Po kliknięciu pobiera plik, sprawdza jego sumę kontrolną, podmienia program i sam uruchamia się ponownie.
+Po kliknięciu pobiera plik, sprawdza jego sumę kontrolną, uruchamia nową wersję na próbę, podmienia program i sam
+uruchamia się ponownie. Gdy próba się nie uda, na przykład przez antywirusa, zostaje dotychczasowa wersja.
 Bez kliknięcia nic się nie zmienia. Sprawdzanie można wyłączyć w ustawieniach.
 
 Oznaczenia, oceny i ustawienia są poza plikiem programu i aktualizacja ich nie dotyka. Na wszelki wypadek

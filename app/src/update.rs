@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Publiczne repozytorium z wydaniami, `właściciel/nazwa`. Puste wyłącza sprawdzanie.
 pub const REPO: &str = "tomkalon/PhotoSelector";
@@ -95,9 +95,54 @@ fn verify(data: &[u8], r: &Release) -> Result<(), String> {
     Ok(())
 }
 
-/// Podmienia plik programu. Działającego pliku Windows nie da się nadpisać, ale można go przemianować,
+/// Uruchomienie na próbę: `photoselector.exe --check <plik>` zapisuje w nowym pliku swoją wersję i kończy pracę.
+const CHECK: &str = "--check";
+
+/// Obsługuje próbne uruchomienie. `None` oznacza zwykły start.
+pub fn checked() -> Option<i32> {
+    let mut args = std::env::args_os().skip(1);
+    let file = args.next().filter(|a| a == CHECK).and_then(|_| args.next())?;
+    let saved = std::fs::OpenOptions::new().write(true).create_new(true).open(file).and_then(|mut f| f.write_all(VERSION.as_bytes()));
+    Some(i32::from(saved.is_err()))
+}
+
+/// Sprawdza, czy `exe` naprawdę działa na tym komputerze. Antywirus potrafi zatrzymać świeżo pobrany program
+/// albo zamknąć go w piaskownicy. Wtedy plik ze znakiem się nie pojawia, bo zapisy z piaskownicy są udawane.
+pub fn try_out(exe: &Path, version: &str, limit: Duration) -> Result<(), String> {
+    let sign = exe.with_extension("znak");
+    let _ = std::fs::remove_file(&sign);
+    let run = || -> std::io::Result<bool> {
+        let mut child = std::process::Command::new(exe).arg(CHECK).arg(&sign).spawn()?;
+        let start = Instant::now();
+        let mut ended = false;
+        while !ended && start.elapsed() < limit {
+            std::thread::sleep(Duration::from_millis(50));
+            ended = child.try_wait()?.is_some();
+        }
+        if !ended {
+            // nie zostawiamy po sobie zawieszonego procesu; na jego koniec też nie czekamy bez końca
+            let _ = child.kill();
+            for _ in 0..60 {
+                if child.try_wait()?.is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        Ok(ended && std::fs::read_to_string(&sign).is_ok_and(|v| v == version))
+    };
+    let works = run();
+    let _ = std::fs::remove_file(&sign);
+    match works {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("nowa wersja nie uruchomiła się na próbę. Mógł ją zatrzymać antywirus".into()),
+        Err(e) => Err(format!("nowej wersji nie da się uruchomić: {e}")),
+    }
+}
+
+/// Podmienia plik programu, o ile `works` potwierdzi, że nowy działa. Działającego pliku Windows nie da się nadpisać, ale można go przemianować,
 /// więc poprzednia wersja zostaje obok z dopiskiem `-poprzedni`.
-pub fn replace(exe: &Path, data: &[u8]) -> Result<(), String> {
+pub fn replace(exe: &Path, data: &[u8], works: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
     let stem = exe.file_stem().ok_or("Nieznane położenie programu")?.to_string_lossy();
     let (new, old) = (exe.with_file_name(format!("{stem}-nowy.exe")), exe.with_file_name(format!("{stem}-poprzedni.exe")));
     let run = || -> std::io::Result<()> {
@@ -105,6 +150,7 @@ pub fn replace(exe: &Path, data: &[u8]) -> Result<(), String> {
         f.write_all(data)?;
         f.sync_all()?;
         drop(f);
+        works(&new).map_err(std::io::Error::other)?;
         // `rename` zastępuje starszą kopię
         std::fs::rename(exe, &old)?;
         std::fs::rename(&new, exe).inspect_err(|_| {
@@ -140,6 +186,19 @@ mod tests {
     }
 
     #[test]
+    fn program_that_does_not_answer_is_not_trusted() {
+        // zwykły program systemowy kończy pracę, ale nie zostawia znaku
+        let dir = std::env::temp_dir().join(format!("photoselector-try-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(try_out(&dir.join("brak.exe"), VERSION, Duration::from_secs(1)).is_err());
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("where.exe");
+        let copy = dir.join("obcy.exe");
+        std::fs::copy(system, &copy).unwrap();
+        assert!(try_out(&copy, VERSION, Duration::from_secs(10)).unwrap_err().contains("antywirus"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn damaged_download_is_refused() {
         let r = |d: &[u8]| Release { version: "1.0.0".into(), url: String::new(), sha256: Sha256::digest(d).iter().map(|b| format!("{b:02x}")).collect() };
         assert!(verify(b"MZ dobry", &r(b"MZ dobry")).is_ok());
@@ -154,13 +213,18 @@ mod tests {
         let (exe, old) = (dir.join("photoselector.exe"), dir.join("photoselector-poprzedni.exe"));
         std::fs::write(&exe, "1").unwrap();
         for (new, before) in [("2", "1"), ("3", "2")] {
-            replace(&exe, new.as_bytes()).unwrap();
+            replace(&exe, new.as_bytes(), |_| Ok(())).unwrap();
             assert_eq!((std::fs::read_to_string(&exe).unwrap(), std::fs::read_to_string(&old).unwrap()), (new.into(), before.into()));
         }
+        // nowy program, który nie działa, niczego nie podmienia i nie zostaje na dysku
+        let e = replace(&exe, b"4", |new| { assert_eq!(std::fs::read(new).unwrap(), b"4"); Err("nie działa".into()) }).unwrap_err();
+        assert!(e.contains("nie działa") && e.contains("została dotychczasowa"), "{e}");
+        assert_eq!((std::fs::read_to_string(&exe).unwrap(), std::fs::read_to_string(&old).unwrap()), ("3".into(), "2".into()));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         // gdy nie da się przemianować, program zostaje na miejscu
         std::fs::remove_file(&old).unwrap();
         std::fs::create_dir_all(old.join("x")).unwrap();
-        assert!(replace(&exe, b"4").is_err());
+        assert!(replace(&exe, b"4", |_| Ok(())).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "3");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();

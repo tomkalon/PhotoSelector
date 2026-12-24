@@ -532,7 +532,7 @@ fn install_update(app: Shared, handle: AppHandle) -> Result<(), String> {
     // po uzyskaniu blokady nic już nie zapisuje oznaczeń ani nie przenosi plików
     let operation = lock(&app.operation);
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    app.store.backup(update::VERSION).and_then(|()| update::replace(&exe, &data)).inspect_err(|e| log::write("BŁĄD", &format!("aktualizacja: {e}")))?;
+    app.store.backup(update::VERSION).and_then(|()| update::replace(&exe, &data, |new| update::try_out(new, &release.version, std::time::Duration::from_secs(60)))).inspect_err(|e| log::write("BŁĄD", &format!("aktualizacja: {e}")))?;
     log::write("AKTUALIZACJA", &format!("z {} do {}", update::VERSION, release.version));
     let _ = update::NEXT.set(exe);
     // do zamknięcia okna nikt nie może zacząć nowego zapisu
@@ -611,6 +611,9 @@ fn fatal(e: &str) -> ! {
 }
 
 fn main() {
+    if let Some(code) = update::checked() {
+        std::process::exit(code);
+    }
     let window = tauri::Builder::default()
         .setup(|t| {
             let start = || -> Result<(), Box<dyn std::error::Error>> {
