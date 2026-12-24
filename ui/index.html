@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="pl">
+<head><meta charset="utf-8"><title>PhotoSelector</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<canvas id="backdrop" width="96" height="64" aria-hidden="true"></canvas>
+<header>
+  <div class="brand">
+    <span class="logo"><svg aria-hidden="true" viewBox="48 48 416 416"><path d="M275.0 345.2L232.0 451.5A197 197 0 0 1 95.7 370.4Z M188.2 317.0L74.7 333.0A197 197 0 0 1 76.7 174.4Z M169.2 227.8L98.7 137.5A197 197 0 0 1 237.1 59.9Z M237.0 166.8L280.0 60.5A197 197 0 0 1 416.3 141.6Z M342.8 284.2L413.3 374.5A197 197 0 0 1 274.9 452.1Z"/><path class="pick" d="M323.8 195.0L437.3 179.0A197 197 0 0 1 435.3 337.6Z"/></svg></span>
+    <button id="pick"><span class="folder"><b id="folder"></b><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg></span><span id="counts"></span></button>
+  </div>
+  <nav id="tabs" class="bar" aria-label="Widok"></nav>
+  <div class="right">
+    <div id="marks" class="bar" role="group" aria-label="Oznaczone zdjęcia"></div>
+    <button id="full" class="bar round" aria-pressed="false" aria-label="Pełny ekran" title="Pełny ekran (F11)"></button>
+    <button id="more" class="bar round" aria-expanded="false" aria-controls="tools" aria-label="Ustawienia" title="Ustawienia"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.800v4.400M9 14.800v4.400"/></svg></button>
+  </div>
+</header>
+<div id="tools" class="panel" hidden>
+  <label><span>Pokaż tylko serie</span><input type="checkbox" id="only"></label>
+  <label><span>Sprawdzaj przy starcie, czy jest nowa wersja</span><input type="checkbox" id="updates"></label>
+  <h3>Skróty klawiszowe</h3>
+  <p class="dim" id="keyhelp"></p>
+  <dl id="keys"></dl>
+  <p class="dim">Ustawienia zapisują się same.</p>
+  <button id="reset" class="soft">Przywróć domyślne</button>
+  <button id="log" class="soft" title="Pokaż plik z zapisem błędów i awarii">Pokaż dziennik błędów</button>
+  <p class="dim" id="version"></p>
+</div>
+<div id="notice" role="status" hidden><span id="message"></span><button id="dismiss" aria-label="Zamknij komunikat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6.500 6.500l11 11M17.500 6.500l-11 11"/></svg></button></div>
+<div id="update" role="status" hidden><span id="updateText"></span><button id="news" class="soft">Co nowego</button><button id="install" class="main">Aktualizuj</button><button id="later" class="soft" title="Przypomnę przy następnym uruchomieniu">Później</button></div>
+<div id="work">
+  <aside id="list" class="glass" aria-label="Serie"><div id="progress" aria-live="polite"></div>
+    <div id="use" role="group" aria-label="Co liczyć w ocenie"><b>Oceniaj według</b><div class="chips"></div><b>Łącz w serie</b><div id="level" class="seg" role="group" aria-label="Łączenie podobnych zdjęć w serie"></div><label id="patternRow"><span>Wzorzec</span><select id="pattern"></select></label><label><span>Kolejność</span><select id="sort"><option value="total">ocena łączna</option><option value="sharp">ostrość</option><option value="face">ostrość twarzy</option><option value="expo">ekspozycja</option><option value="frame">kadr</option><option value="comp">kompozycja</option><option value="noise">najmniejszy szum</option><option value="time">czas wykonania</option></select></label></div>
+    <div id="series"></div></aside>
+  <main id="main"></main>
+  <aside id="side" class="panel" aria-label="Szczegóły zdjęcia" hidden></aside>
+</div>
+<main id="page" hidden></main>
+<div id="crop" role="dialog" tabindex="-1" aria-modal="true" aria-label="Kadrowanie" hidden>
+  <div id="cropArea"><div id="cropStage">
+    <img id="cropPhoto" alt="" draggable="false">
+    <div id="cropFrame" title="Przeciągnij, aby przesunąć kadr"><span class="thirds"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <b data-grip="-1 -1"></b><b data-grip="1 -1"></b><b data-grip="-1 1"></b><b data-grip="1 1"></b><b data-grip="0 -1"></b><b data-grip="0 1"></b><b data-grip="-1 0"></b><b data-grip="1 0"></b></div>
+  </div></div>
+  <aside class="panel">
+    <div><h2>Kadrowanie</h2><p id="cropName" class="dim"></p></div>
+    <div id="cropRoom" title="Tak będzie wyglądać zapisany plik"><div id="cropResult"><img alt="Podgląd wyniku" draggable="false"></div></div>
+    <p id="cropSize" class="dim"></p>
+    <button id="cropAuto" class="soft" title="Zaproponuj kadr od nowa (A)">Dobierz automatycznie</button>
+    <p id="cropSaid" role="status"></p>
+    <label for="cropAngle"><span>Obrót</span><b id="cropAngleText"></b></label>
+    <input id="cropAngle" type="range" min="-15" max="15" step="0.1" title="Strzałki ← → obracają o 0,1°. Dwa kliknięcia wracają do zera.">
+    <div id="cropRatios" role="group" aria-label="Proporcje kadru"></div>
+    <div class="twin"><button id="cropSwap" class="soft"></button><button id="cropWhole" class="soft">Całe zdjęcie</button></div>
+    <div class="last"><p id="cropNote" class="dim"></p>
+      <div class="twin"><button id="cropCancel" class="soft" title="Zamknij bez zapisu (Esc)">Anuluj</button><button id="cropSave" class="main" title="Zapisz (Enter)">Zapisz kopię</button></div></div>
+  </aside>
+</div>
+<dialog id="confirm">
+  <h2>Przenieść zdjęcia do Kosza?</h2>
+  <p id="summary"></p>
+  <p class="dim">Pliki z listy trafią do Kosza systemu Windows.</p>
+  <div class="actions"><button id="cancel" class="soft" autofocus>Anuluj</button><button id="confirmPurge" class="warn">Przenieś do Kosza</button></div>
+</dialog>
+<div id="busy" hidden><p id="busytext" class="panel"></p></div>
+<script src="app.js"></script>
+<script src="crop.js"></script>
+</body>
+</html>

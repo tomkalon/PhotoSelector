@@ -1,0 +1,666 @@
+//! Ocena zdjęcia: ostrość, szum, ekspozycja i podpis do szukania podobnych.
+//!
+//! Podpis (`signature`) opiera się na `crates/pipeline/src/cull.rs` z projektu LightCraft
+//! (MIT OR Apache-2.0, © 2026 ArtCraft Team and the LightCraft contributors), zmieniony tutaj.
+use crate::{crop, faces, meta};
+use fast_image_resize as fir;
+use image::{DynamicImage, ImageDecoder, RgbImage, codecs::jpeg::JpegDecoder, metadata::Orientation};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// Dłuższy bok, na którym mierzymy ostrość. Wspólny, żeby porównywać JPG z podglądem z RAW-a.
+const EDGE: usize = 3000;
+const THUMB: u32 = 720;
+/// Podgląd na ekran. Oryginał wczytujemy dopiero w powiększeniu 100%. Z podglądu powstaje też
+/// obraz do szukania twarzy, więc po zmianie rozmiaru trzeba podnieść wersję w `store.rs`.
+const VIEW: u32 = 2560;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Analysis {
+    pub sharp: f32,
+    pub expo: f32,
+    pub total: f32,
+    /// Szum luminancji w poziomach 8-bitowego JPG, przed skalowaniem.
+    pub noise: Option<f32>,
+    /// Udział prześwietleń i zupełnej czerni, 0..1.
+    pub blown: f32,
+    pub crushed: f32,
+    pub width: u32,
+    pub height: u32,
+    /// Główne twarze, ich średnia ostrość i liczba tych, które mogą mieć zamknięte oczy.
+    #[serde(default)]
+    pub faces: u32,
+    #[serde(default)]
+    pub face: Option<f32>,
+    #[serde(default)]
+    pub closed: u32,
+    /// Kadr: błędy, przechył w stopniach, twarze przy brzegu i położenie tematu.
+    #[serde(default)]
+    pub frame: f32,
+    #[serde(default)]
+    pub tilt: f32,
+    #[serde(default)]
+    pub cut: u32,
+    #[serde(default)]
+    pub spot: [f32; 2],
+    #[serde(default)]
+    pub sig: Vec<f32>,
+    /// Rozkład jasności od czerni do bieli, 0..100 względem najwyższego słupka.
+    #[serde(default)]
+    pub hist: Vec<u8>,
+    /// Ostrość kolejnych pól kadru, wierszami, 0..100. Zero to także pole bez detali.
+    #[serde(default)]
+    pub map: Vec<u8>,
+    #[serde(default)]
+    pub map_cols: u32,
+}
+
+/// Gdy są twarze, liczy się głównie ich ostrość: ostre tło nie uratuje nieostrego człowieka.
+fn total(sharp: f32, face: Option<f32>, expo: f32) -> f32 {
+    0.75 * face.map_or(sharp, |f| 0.6 * f + 0.4 * sharp) + 0.25 * expo
+}
+
+impl Analysis {
+    /// Umowna skala do rankingu. 0 poziomów szumu daje 100 pkt, 6 daje 50 pkt.
+    pub fn clarity(&self) -> Option<f32> {
+        self.noise.map(|sigma| 600.0 / (6.0 + sigma))
+    }
+}
+
+pub struct Gray {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<f32>,
+}
+
+/// Pola źródła przypadające na kolejne z `n` punktów wyniku.
+fn spans(from: usize, n: usize) -> Vec<(usize, usize)> {
+    (0..n).map(|i| (i * from / n, ((i + 1) * from / n).max(i * from / n + 1))).collect()
+}
+
+/// Uśrednia `sw` × `sh` punktów do `w` × `h`. `add` dodaje podany wiersz źródła do sumy.
+/// Najpierw całe wiersze, potem kolumny: procesor liczy to wektorowo i czyta pamięć po kolei.
+fn average(sw: usize, sh: usize, w: usize, h: usize, mut add: impl FnMut(usize, &mut [f32])) -> Gray {
+    let cols = spans(sw, w);
+    let mut px = Vec::with_capacity(w * h);
+    let mut sum = vec![0f32; sw];
+    for (y0, y1) in spans(sh, h) {
+        sum.fill(0.0);
+        (y0..y1).for_each(|y| add(y, &mut sum));
+        px.extend(cols.iter().map(|&(a, b)| sum[a..b].iter().sum::<f32>() / ((b - a) * (y1 - y0)) as f32));
+    }
+    Gray { w, h, px }
+}
+
+pub fn shrink(g: &Gray, w: usize, h: usize) -> Gray {
+    average(g.w, g.h, w, h, |y, sum| sum.iter_mut().zip(&g.px[y * g.w..][..g.w]).for_each(|(s, v)| *s += v))
+}
+
+fn luma(p: &[u8; 3]) -> f32 {
+    (0.299 * f32::from(p[0]) + 0.587 * f32::from(p[1]) + 0.114 * f32::from(p[2])) / 255.0
+}
+
+/// To samo co `shrink(&gray(rgb), w, h)`, ale bez kopii całego zdjęcia w pamięci.
+pub fn shrink_gray(rgb: &RgbImage, w: usize, h: usize) -> Gray {
+    let (sw, src) = (rgb.width() as usize, rgb.as_raw().as_chunks::<3>().0);
+    average(sw, rgb.height() as usize, w, h, |y, sum| sum.iter_mut().zip(&src[y * sw..][..sw]).for_each(|(s, p)| *s += luma(p)))
+}
+
+/// Zmniejszenie w kolorze przez uśrednianie.
+pub fn shrink_rgb(rgb: &RgbImage, w: u32, h: u32) -> RgbImage {
+    let row = rgb.width() as usize * 3;
+    let cols = spans(rgb.width() as usize, w as usize);
+    let mut out = Vec::with_capacity((w * h * 3) as usize);
+    let mut sum = vec![0u32; row];
+    for (y0, y1) in spans(rgb.height() as usize, h as usize) {
+        sum.fill(0);
+        for y in y0..y1 {
+            sum.iter_mut().zip(&rgb.as_raw()[y * row..][..row]).for_each(|(s, v)| *s += u32::from(*v));
+        }
+        let px = sum.as_chunks::<3>().0;
+        for &(a, b) in &cols {
+            let n = ((b - a) * (y1 - y0)) as u32;
+            for c in 0..3 {
+                out.push(((px[a..b].iter().map(|p| p[c]).sum::<u32>() + n / 2) / n) as u8);
+            }
+        }
+    }
+    RgbImage::from_raw(w, h, out).expect("rozmiar bufora wynika z wymiarów")
+}
+
+/// Średni kwadrat laplasjanu w polach `tile` × `tile`.
+pub fn detail(g: &Gray, tile: usize) -> Vec<f32> {
+    let (cols, w) = (g.w / tile, g.w);
+    let mut out = Vec::with_capacity(cols * (g.h / tile));
+    // kwadraty laplasjanu z jednego wiersza pól, dodane w pionie; skrajne kolumny zostają zerem
+    let mut sum = vec![0f32; w];
+    for ty in 0..g.h / tile {
+        sum.fill(0.0);
+        let (y0, y1) = ((ty * tile).max(1), ((ty + 1) * tile).min(g.h - 1));
+        for y in y0..y1 {
+            let (up, mid, down) = (&g.px[(y - 1) * w..][..w], &g.px[y * w..][..w], &g.px[(y + 1) * w..][..w]);
+            for x in 1..w - 1 {
+                let l = 4.0 * mid[x] - mid[x - 1] - mid[x + 1] - up[x] - down[x];
+                sum[x] += l * l;
+            }
+        }
+        for tx in 0..cols {
+            let (x0, x1) = ((tx * tile).max(1), ((tx + 1) * tile).min(w - 1));
+            out.push(sum[x0..x1].iter().sum::<f32>() / ((x1 - x0) * y1.saturating_sub(y0)).max(1) as f32);
+        }
+    }
+    out
+}
+
+/// Energia szumu po przeskalowaniu zależy m.in. od kompresji JPG. Mierzymy
+/// ją w tych samych trzech skalach co ostrość, na polach bez wyraźnych krawędzi.
+fn noise_floor(quarter: &Gray, fine: &[f32], middle: &[f32], coarse: &[f32]) -> [f32; 3] {
+    let cols = quarter.w / 16;
+    let mut flat = Vec::new();
+    for (i, &c) in coarse.iter().enumerate() {
+        let (f, m) = (fine[i], middle[i]);
+        // Szum traci energię przy uśrednianiu, krawędzie najczęściej zyskują.
+        if f < 1.5 * m || m < 1.5 * c || f < 1e-6 {
+            continue;
+        }
+        let base = i / cols * 16 * quarter.w + i % cols * 16;
+        let (mut low, mut high) = (1.0_f32, 0.0_f32);
+        for y in (0..16).step_by(4) {
+            for x in (0..16).step_by(4) {
+                let mean = (0..4).map(|row| {
+                    let start = base + (y + row) * quarter.w + x;
+                    quarter.px[start..start + 4].iter().sum::<f32>()
+                }).sum::<f32>() / 16.0;
+                low = low.min(mean);
+                high = high.max(mean);
+            }
+        }
+        if low > 0.05 && high < 0.95 && high - low < 0.05 {
+            flat.push([f, m, c]);
+        }
+    }
+    if flat.len() < 8 {
+        return [0.0; 3];
+    }
+    let mid = flat.len() / 2;
+    std::array::from_fn(|k| {
+        flat.select_nth_unstable_by(mid, |a, b| a[k].total_cmp(&b[k]));
+        flat[mid][k]
+    })
+}
+
+/// Ostrość 0..100. Patrzy na najbardziej kontrastowe fragmenty i porównuje w nich drobne
+/// szczegóły z czterokrotnie grubszymi: rozmycie zabiera najpierw te drobne, a wynik mało
+/// zależy od kontrastu sceny. Bierze ostrzejszą część tych pól, więc rozmyte tło nie szkodzi.
+/// Skala dobrana na zdjęciach z X-S20 rozmywanych sztucznie (`examples/calib.rs`).
+pub fn sharpness(g: &Gray) -> f32 {
+    sharpness_and_floor(g).0
+}
+
+/// Ostrość całego kadru i poziom szumu potrzebny do [`sharpness_in`].
+pub fn sharpness_and_floor(g: &Gray) -> (f32, Floor) {
+    let (sharp, floor, _) = sharpness_map(g, 1, 1);
+    (sharp, floor)
+}
+
+/// Jak [`sharpness_and_floor`], a do tego ostrość w siatce `cols` × `rows` pól kadru.
+fn sharpness_map(g: &Gray, cols: usize, rows: usize) -> (f32, Floor, Vec<u8>) {
+    if g.w < 256 || g.h < 256 {
+        return (0.0, [0.0; 3], vec![0; cols * rows]);
+    }
+    let l = Layers::new(g, 64);
+    let floor = noise_floor(&l.quarter, &l.fine, &l.middle, &l.coarse);
+    (l.score(floor, 10).unwrap_or(0.0), floor, l.map(floor, cols, rows))
+}
+
+/// Ostrość małego wycinka, na przykład twarzy, w skali tej samej co całe zdjęcie.
+/// Szum trzeba zmierzyć na całym zdjęciu, bo wycinek ma na to za mało gładkich pól.
+pub fn sharpness_in(g: &Gray, floor: Floor) -> Option<f32> {
+    if g.w < 64 || g.h < 64 { None } else { Layers::new(g, 16).score(floor, 3) }
+}
+
+/// Energia szumu w skali pełnej, 1/2 i 1/4.
+pub type Floor = [f32; 3];
+
+struct Layers {
+    quarter: Gray,
+    fine: Vec<f32>,
+    middle: Vec<f32>,
+    coarse: Vec<f32>,
+    cols: [usize; 3],
+    rows: usize,
+}
+
+impl Layers {
+    fn new(g: &Gray, tile: usize) -> Self {
+        let (half, quarter) = (shrink(g, g.w / 2, g.h / 2), shrink(g, g.w / 4, g.h / 4));
+        Self {
+            fine: detail(g, tile),
+            middle: detail(&half, tile / 2),
+            coarse: detail(&quarter, tile / 4),
+            cols: [g.w / tile, half.w / (tile / 2), quarter.w / (tile / 4)],
+            rows: (g.h / tile).min(half.h / (tile / 2)).min(quarter.h / (tile / 4)),
+            quarter,
+        }
+    }
+
+    fn width(&self) -> usize {
+        self.cols[0].min(self.cols[1]).min(self.cols[2])
+    }
+
+    /// Drobne szczegóły pola, grubsze szczegóły i ziarno.
+    fn tile(&self, x: usize, y: usize, [nf, nm, nc]: Floor) -> (f32, f32, f32) {
+        let [fw, mw, cw] = self.cols;
+        let f = (self.fine[y * fw + x] - nf).max(0.0);
+        let m = (self.middle[y * mw + x] - nm).max(0.0);
+        let c = (self.coarse[y * cw + x] - nc).max(0.0);
+        // Szum i ziarno filmu (Grain Effect) słabną 4 razy z każdym zmniejszeniem, a krawędzie
+        // nie. Drobna skala silniejsza od średniej to więc ziarno: odejmujemy je, żeby
+        // nieostre zdjęcie z ziarnem nie wyszło na ostre.
+        let grain = ((f - m) * 4.0 / 3.0).clamp(0.0, f);
+        // pole zdominowane przez ziarno jest słabym dowodem ostrości, stąd ziarno w mianowniku
+        (f - grain, (c - grain / 16.0).max(0.0), (grain + nf) / 4.0)
+    }
+
+    /// Ta sama miara co w [`Self::score`], osobno dla każdej części kadru.
+    fn map(&self, floor: Floor, cols: usize, rows: usize) -> Vec<u8> {
+        let (w, h) = (self.width(), self.rows);
+        let mut out = Vec::with_capacity(cols * rows);
+        for (y0, y1) in spans(h, rows) {
+            for (x0, x1) in spans(w, cols) {
+                let mut r: Vec<f32> = (y0..y1.min(h)).flat_map(|y| (x0..x1.min(w)).map(move |x| (x, y)))
+                    .map(|(x, y)| self.tile(x, y, floor)).filter(|v| v.1 > 1e-4).map(ratio).collect();
+                r.sort_by(f32::total_cmp);
+                out.push(r.get(r.len() * 4 / 5).map_or(0, |v| points(*v) as u8));
+            }
+        }
+        out
+    }
+
+    /// Patrzy na `1/share` najbardziej kontrastowych pól.
+    fn score(&self, floor: Floor, share: usize) -> Option<f32> {
+    let mut t: Vec<_> = (0..self.rows).flat_map(|y| (0..self.width()).map(move |x| (x, y))).map(|(x, y)| self.tile(x, y, floor)).collect();
+    t.sort_by(|a, b| b.1.total_cmp(&a.1));
+    t.truncate((t.len() / share).max(4));
+    // jednolita powierzchnia: nie ma na czym mierzyć
+    t.retain(|v| v.1 > 1e-5);
+    if t.is_empty() {
+        return None;
+    }
+    let mut r: Vec<f32> = t.into_iter().map(ratio).collect();
+    r.sort_by(f32::total_cmp);
+    Some(points(r[r.len() * 4 / 5]))
+    }
+}
+
+fn ratio((fine, coarse, grain): (f32, f32, f32)) -> f32 {
+    (fine / (coarse + grain)).sqrt()
+}
+
+fn points(v: f32) -> f32 {
+    (100.0 * (v / 0.1).ln() / 15f32.ln()).clamp(0.0, 100.0)
+}
+
+/// 64 słupki. Skrajne przycinamy do najwyższego ze środkowych, żeby przepalone niebo nie spłaszczyło reszty.
+fn histogram(g: &Gray) -> Vec<u8> {
+    let mut n = [0u32; 64];
+    g.px.iter().for_each(|v| n[((v * 64.0) as usize).min(63)] += 1);
+    let top = n[1..63].iter().copied().max().unwrap_or(0).max(1);
+    n.iter().map(|v| (u64::from(*v) * 100 / u64::from(top)).min(100) as u8).collect()
+}
+
+/// Jasność 0..1.
+pub fn gray(rgb: &RgbImage) -> Gray {
+    let px = rgb.as_raw().as_chunks::<3>().0.iter().map(luma).collect();
+    Gray { w: rgb.width() as usize, h: rgb.height() as usize, px }
+}
+
+fn signature(g: &Gray) -> Vec<f32> {
+    let mut s = shrink(g, 8, 8).px;
+    let mean = s.iter().sum::<f32>() / 64.0;
+    s.iter_mut().for_each(|v| *v -= mean);
+    let norm = s.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
+    s.iter_mut().for_each(|v| *v /= norm);
+    s
+}
+
+/// Szacuje szum w gładkich partiach obrazu. Próbkujemy do 32 × 32 pól
+/// w natywnej rozdzielczości, żeby pomiar nie zależał od skali miniatury.
+pub fn noise_sigma(g: &Gray) -> Option<f32> {
+    noise_in(g.w, g.h, |x, y, out| out.copy_from_slice(&g.px[y * g.w + x..][..out.len()]))
+}
+
+/// Jak [`noise_sigma`], ale liczy jasność tylko w próbkowanych polach.
+fn noise_rgb(rgb: &RgbImage) -> Option<f32> {
+    let (w, src) = (rgb.width() as usize, rgb.as_raw().as_chunks::<3>().0);
+    noise_in(w, rgb.height() as usize, |x, y, out| out.iter_mut().zip(&src[y * w + x..]).for_each(|(o, p)| *o = luma(p)))
+}
+
+/// `read(x, y, wiersz)` wypełnia fragment wiersza `y` od kolumny `x`.
+fn noise_in(w: usize, h: usize, read: impl Fn(usize, usize, &mut [f32])) -> Option<f32> {
+    const TILE: usize = 32;
+    let (nx, ny) = ((w / TILE).min(32), (h / TILE).min(32));
+    let mut samples = Vec::new();
+    let mut px = [0f32; TILE * TILE];
+    for row in 0..ny {
+        for col in 0..nx {
+            let (left, top) = ((col * w / nx) / TILE * TILE, (row * h / ny) / TILE * TILE);
+            px.chunks_exact_mut(TILE).enumerate().for_each(|(i, r)| read(left, top + i, r));
+            let (x, y) = (0, 0);
+            // Rozstęp średnich 8 × 8 pozwala odrzucić krawędzie, głębokie cienie
+            // i przepalenia niezależnie od szumu pojedynczych pikseli.
+            let (mut low, mut high) = (1.0_f32, 0.0_f32);
+            let mut residual = 0.0;
+            for by in (y..y + TILE).step_by(8) {
+                for bx in (x..x + TILE).step_by(8) {
+                    let mut sum = 0.0;
+                    for j in (by..by + 8).step_by(2) {
+                        let k = j * TILE + bx;
+                        let (a, b) = (&px[k..k + 8], &px[k + TILE..k + TILE + 8]);
+                        for i in [0, 2, 4, 6] {
+                            sum += a[i] + a[i + 1] + b[i] + b[i + 1];
+                            // Diagonalna różnica Haara usuwa liniowy gradient.
+                            residual += ((a[i] - a[i + 1]) - (b[i] - b[i + 1])).abs();
+                        }
+                    }
+                    low = low.min(sum / 64.0);
+                    high = high.max(sum / 64.0);
+                }
+            }
+            if low > 0.05 && high < 0.95 && high - low < 0.12 {
+                // Dla niezależnego szumu gaussowskiego E|a-b-c+d| = 2σ√(2/π).
+                let sigma = residual * (255.0 * (std::f32::consts::PI / 2.0).sqrt() / (2.0 * 256.0));
+                samples.push((high - low, sigma));
+            }
+        }
+    }
+    if samples.len() < 8 {
+        return None;
+    }
+    samples.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    samples.truncate((samples.len() / 4).max(8));
+    let mid = samples.len() / 2;
+    samples.select_nth_unstable_by(mid, |a, b| a.1.total_cmp(&b.1));
+    Some(samples[mid].1)
+}
+
+/// Ekspozycja: (ocena, prześwietlenia, czerń).
+fn exposure(g: &Gray) -> (f32, f32, f32) {
+    let n = g.px.len().max(1) as f32;
+    let blown = g.px.iter().filter(|v| **v > 0.985).count() as f32 / n;
+    let crushed = g.px.iter().filter(|v| **v < 0.012).count() as f32 / n;
+    let mean = (g.px.iter().map(|&v| f64::from(v)).sum::<f64>() / f64::from(n)) as f32;
+    // średnia jasność 0,28–0,62 jest zwyczajna; dalej ocena stopniowo spada
+    let off = (0.28 - mean).max(mean - 0.62).max(0.0);
+    let score = 100.0 - (blown * 250.0).min(50.0) - (crushed * 150.0).min(35.0) - (off * 220.0).min(60.0);
+    (score.clamp(0.0, 100.0), blown, crushed)
+}
+
+/// Ustawia prosto obraz o orientacji EXIF `o`.
+pub fn turn(mut img: DynamicImage, o: u16) -> DynamicImage {
+    if let Some(o) = u8::try_from(o).ok().and_then(Orientation::from_exif) {
+        img.apply_orientation(o);
+    }
+    img
+}
+
+/// `icc` to profil kolorów oryginału. Bez niego Adobe RGB wyglądałoby na wyblakłe.
+fn encode(img: &RgbImage, icc: Option<&[u8]>, exif: Option<&[u8]>, q: u8, sampling: jpeg_encoder::SamplingFactor) -> Result<Vec<u8>, String> {
+    let size = |v: u32| u16::try_from(v).map_err(|_| "obraz jest za duży na JPG".to_string());
+    let mut b = Vec::new();
+    let mut e = jpeg_encoder::Encoder::new(&mut b, q);
+    e.set_sampling_factor(sampling);
+    if let Some(exif) = exif {
+        e.add_app_segment(1, exif.to_vec()).map_err(|e| e.to_string())?;
+    }
+    if let Some(icc) = icc {
+        e.add_icc_profile(icc).map_err(|e| e.to_string())?;
+    }
+    e.encode(img.as_raw(), size(img.width())?, size(img.height())?, jpeg_encoder::ColorType::Rgb).map_err(|e| e.to_string())?;
+    Ok(b)
+}
+
+/// Zmniejszenie do podglądu, jeszcze przed obrotem. `None`, gdy oryginał jest nie większy.
+pub fn screen(rgb: &RgbImage) -> Result<Option<RgbImage>, String> {
+    let (w, h) = rgb.dimensions();
+    if w.max(h) <= VIEW {
+        return Ok(None);
+    }
+    let k = f64::from(VIEW) / f64::from(w.max(h));
+    let (nw, nh) = (((f64::from(w) * k) as u32).max(1), ((f64::from(h) * k) as u32).max(1));
+    let src = fir::images::ImageRef::new(w, h, rgb.as_raw(), fir::PixelType::U8x3).map_err(|e| e.to_string())?;
+    let mut dst = fir::images::Image::new(nw, nh, fir::PixelType::U8x3);
+    let o = fir::ResizeOptions::new().resize_alg(fir::ResizeAlg::Convolution(fir::FilterType::Hamming));
+    fir::Resizer::new().resize(&src, &mut dst, &o).map_err(|e| e.to_string())?;
+    Ok(RgbImage::from_raw(nw, nh, dst.into_vec()))
+}
+
+pub fn encode_view(img: RgbImage, icc: Option<&[u8]>, o: u16) -> Result<Vec<u8>, String> {
+    encode(&turn(img.into(), o).into_rgb8(), icc, None, 85, jpeg_encoder::SamplingFactor::F_2_2)
+}
+
+/// Zdekodowane zdjęcie bez obrotu, jego orientacja i profil kolorów.
+struct Loaded {
+    rgb: RgbImage,
+    o: u16,
+    icc: Option<Vec<u8>>,
+}
+
+fn decode(b: &[u8]) -> Result<(RgbImage, Option<Vec<u8>>), String> {
+    let mut d = JpegDecoder::new(std::io::Cursor::new(b)).map_err(|e| e.to_string())?;
+    let icc = d.icc_profile().ok().flatten();
+    Ok((DynamicImage::from_decoder(d).map_err(|e| e.to_string())?.into_rgb8(), icc))
+}
+
+/// Obraz z bajtów JPG ustawiony prosto i jego profil kolorów.
+pub fn upright(b: &[u8]) -> Result<(RgbImage, Option<Vec<u8>>), String> {
+    let (rgb, icc) = decode(b)?;
+    if rgb.width() == 0 || rgb.height() == 0 {
+        return Err("pusty obraz".into());
+    }
+    Ok((turn(rgb.into(), meta::jpg_orientation(b)).into_rgb8(), icc))
+}
+
+/// JPG wysokiej jakości z danymi `exif` oryginału.
+pub fn encode_copy(img: &RgbImage, icc: Option<&[u8]>, exif: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    encode(img, icc, exif, 95, jpeg_encoder::SamplingFactor::F_1_1)
+}
+
+/// `b` to JPG z pliku `path` albo podgląd z RAW-a.
+fn load(path: &Path, b: &[u8]) -> Result<Loaded, String> {
+    let o = if meta::is_jpg(path) { meta::jpg_orientation(b) } else { meta::read(path).map(|m| m.orientation).unwrap_or(1) };
+    let (rgb, icc) = decode(b)?;
+    if rgb.width() == 0 || rgb.height() == 0 { Err("pusty obraz".into()) } else { Ok(Loaded { rgb, o, icc }) }
+}
+
+/// Podgląd, gdy nie ma go jeszcze w pamięci podręcznej. `None`, gdy wystarczy oryginał.
+pub fn view(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let b = meta::jpg_bytes(path).map_err(|e| e.to_string())?;
+    let (w, h) = JpegDecoder::new(std::io::Cursor::new(&b)).map_err(|e| e.to_string())?.dimensions();
+    if w.max(h) <= VIEW {
+        return Ok(None);
+    }
+    let l = load(path, &b)?;
+    screen(&l.rgb)?.map(|v| encode_view(v, l.icc.as_deref(), l.o)).transpose()
+}
+
+/// Pełny JPG dla przeglądarki. Podgląd z RAW-a bez własnej informacji o obrocie jest obracany.
+pub fn full(path: &Path) -> Result<Vec<u8>, String> {
+    let b = meta::jpg_bytes(path).map_err(|e| e.to_string())?;
+    if meta::is_jpg(path) {
+        return Ok(b);
+    }
+    let want = meta::read(path).map(|m| m.orientation).unwrap_or(1);
+    if want == 1 || meta::jpg_orientation(&b) == want {
+        return Ok(b);
+    }
+    let (img, icc) = decode(&b)?;
+    encode(&turn(img.into(), want).into_rgb8(), icc.as_deref(), None, 92, jpeg_encoder::SamplingFactor::F_1_1)
+}
+
+/// Wynik analizy jednego zdjęcia razem z obrazami do pamięci podręcznej.
+pub struct Analyzed {
+    pub info: Analysis,
+    pub thumb: Vec<u8>,
+    /// `None`, gdy nie był potrzebny albo oryginał jest na tyle mały, że podgląd nic nie daje.
+    pub view: Option<Vec<u8>>,
+}
+
+pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
+    let Loaded { rgb, o, icc } = load(path, &meta::jpg_bytes(path).map_err(|e| e.to_string())?)?;
+    let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+    let view = screen(&rgb)?;
+    // rozmiar dla ustawionego prosto, a zmniejszamy jeszcze przed obrotem
+    let (iw, ih) = if o >= 5 { let (a, b) = faces::input_size(h as u32, w as u32); (b, a) } else { faces::input_size(w as u32, h as u32) };
+    let small = turn(shrink_rgb(view.as_ref().unwrap_or(&rgb), iw, ih).into(), o);
+    let view = view.filter(|_| with_view).map(|v| encode_view(v, icc.as_deref(), o)).transpose()?;
+    let thumb = encode(&small.thumbnail(THUMB, THUMB).into_rgb8(), icc.as_deref(), None, 82, jpeg_encoder::SamplingFactor::F_2_2)?;
+    let noise = noise_rgb(&rgb);
+    let k = (EDGE as f64 / w.max(h) as f64).min(1.0);
+    let g = shrink_gray(&rgb, ((w as f64 * k) as usize).max(1), ((h as f64 * k) as usize).max(1));
+    drop(rgb);
+    let (cols, rows) = if h > w { (8, 12) } else { (12, 8) };
+    let (sharp, floor, map) = sharpness_map(&g, cols, rows);
+    let map = image::GrayImage::from_raw(cols as u32, rows as u32, map).map(|m| turn(m.into(), o).into_luma8()).unwrap_or_default();
+    // bez modelu ocena nadal ma sens, a jego awarię zgłasza `faces::check` przy starcie
+    let small = small.into_rgb8();
+    let look = faces::look(&small, &g, o, floor).unwrap_or_default();
+    let framing = crop::framing(&small, &look.found);
+    let (expo, blown, crushed) = exposure(&g);
+    let sig = signature(&g);
+    let (w, h) = if o >= 5 { (h, w) } else { (w, h) };
+    let info = Analysis { sharp, expo, total: total(sharp, look.sharp, expo), faces: look.main, face: look.sharp, closed: look.closed, frame: framing.score, tilt: framing.tilt, cut: framing.cut, spot: framing.spot, noise, blown, crushed, width: w as u32, height: h as u32, sig, hist: histogram(&g), map_cols: map.width(), map: map.into_raw() };
+    Ok(Analyzed { info, thumb, view })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn noise(w: usize, h: usize) -> Gray {
+        // plamy różnej wielkości: szczegóły w każdej skali
+        let mut r = 1u32;
+        let mut next = || {
+            r = r.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (r >> 16) as f32 / 65_535.0
+        };
+        let mut px = vec![0.0; w * h];
+        for k in [1, 2, 4, 8] {
+            let cells: Vec<f32> = (0..(w / k + 1) * (h / k + 1)).map(|_| next() / 4.0).collect();
+            for y in 0..h {
+                for x in 0..w {
+                    px[y * w + x] += cells[y / k * (w / k + 1) + x / k];
+                }
+            }
+        }
+        Gray { w, h, px }
+    }
+    /// Rozmycie; nierozmyta ramka przy krawędziach jest odcinana.
+    fn soft(g: &Gray, r: usize) -> Gray {
+        let (w, h) = (g.w - 2 * r, g.h - 2 * r);
+        let n = 2 * r + 1;
+        let mut px = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                px.push((y..y + n).map(|yy| g.px[yy * g.w + x..yy * g.w + x + n].iter().sum::<f32>()).sum::<f32>() / (n * n) as f32);
+            }
+        }
+        Gray { w, h, px }
+    }
+    #[test]
+    fn one_pass_shrinking_matches_the_plain_definition() {
+        let mut r = 3u32;
+        let mut next = || {
+            r = r.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (r >> 24) as u8
+        };
+        let rgb = RgbImage::from_fn(97, 61, |_, _| image::Rgb([next(), next(), next()]));
+        let (g, small, color) = (gray(&rgb), shrink_gray(&rgb, 40, 25), shrink_rgb(&rgb, 40, 25));
+        for (i, v) in small.px.iter().enumerate() {
+            let (x, y) = (i % 40, i / 40);
+            let (xs, ys) = (x * 97 / 40..(x + 1) * 97 / 40, y * 61 / 25..(y + 1) * 61 / 25);
+            let n = (xs.len() * ys.len()) as f32;
+            let mean: f32 = ys.clone().flat_map(|y| xs.clone().map(move |x| (x, y))).map(|(x, y)| g.px[y * 97 + x]).sum::<f32>() / n;
+            let red: f32 = ys.flat_map(|y| xs.clone().map(move |x| (x, y))).map(|(x, y)| f32::from(rgb.get_pixel(x as u32, y as u32)[0])).sum::<f32>() / n;
+            assert!((v - mean).abs() < 1e-5);
+            assert!((f32::from(color.get_pixel(x as u32, y as u32)[0]) - red).abs() <= 0.51);
+        }
+        assert_eq!(noise_rgb(&rgb), noise_sigma(&g));
+    }
+    #[test]
+    fn noise_tracks_grain_and_ignores_gradients_and_edges() {
+        let (w, h) = (513, 333);
+        let mut g = Gray { w, h, px: vec![0.0; w * h] };
+        for (i, p) in g.px.iter_mut().enumerate() {
+            let x = i % w;
+            *p = 0.2 + x as f32 * 0.0004 + if x >= 169 { 0.35 } else { 0.0 };
+        }
+        assert!(noise_sigma(&g).unwrap() < 0.01);
+        for sigma in [2.0, 6.0, 12.0] {
+            let mut r = 11u32;
+            let px = g.px.iter().map(|p| {
+                let v: f32 = (0..12).map(|_| {
+                    r = r.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (r >> 16) as f32 / 65_535.0
+                }).sum();
+                p + (v - 6.0) * sigma / 255.0
+            }).collect();
+            let measured = noise_sigma(&Gray { w, h, px }).unwrap();
+            assert!((measured - sigma).abs() < 0.1 * sigma, "{sigma} vs {measured}");
+        }
+    }
+    #[test]
+    fn noise_needs_enough_unclipped_smooth_regions() {
+        let mut g = Gray { w: 256, h: 256, px: vec![1.0; 256 * 256] };
+        assert_eq!(noise_sigma(&g), None);
+        for (i, p) in g.px.iter_mut().enumerate() {
+            *p = if i % 16 < 8 { 0.25 } else { 0.75 };
+        }
+        assert_eq!(noise_sigma(&g), None);
+        assert_eq!(noise_sigma(&noise(8, 8)), None);
+    }
+    #[test]
+    fn blur_lowers_score_step_by_step() {
+        let g = noise(640, 512);
+        let s: Vec<f32> = [sharpness(&g), sharpness(&soft(&g, 1)), sharpness(&soft(&g, 3))].into();
+        assert!(s[0] > s[1] + 10.0 && s[1] > s[2] + 10.0, "{s:?}");
+        let dim = Gray { w: g.w, h: g.h, px: g.px.iter().map(|v| v * 0.5).collect() };
+        assert!((sharpness(&dim) - s[0]).abs() < 1.0, "kontrast nie zmienia oceny");
+    }
+    #[test]
+    fn grain_does_not_pass_for_sharpness() {
+        let g = noise(640, 512);
+        let mut r = 7u32;
+        let mut s = soft(&g, 6);
+        for v in &mut s.px {
+            r = r.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *v += ((r >> 16) as f32 / 65_535.0 - 0.5) * 0.12;
+        }
+        assert!(sharpness(&s) < sharpness(&g) - 25.0, "{} {}", sharpness(&s), sharpness(&g));
+    }
+    #[test]
+    fn map_shows_where_the_photo_is_sharp() {
+        let g = noise(1280, 1024);
+        let soft = soft(&g, 6);
+        let mut half = Gray { w: soft.w, h: soft.h, px: soft.px.clone() };
+        for y in 0..half.h {
+            let w = half.w;
+            half.px[y * w..][..w / 2].copy_from_slice(&g.px[(y + 6) * g.w + 6..][..w / 2]);
+        }
+        let (_, _, map) = sharpness_map(&half, 4, 2);
+        assert!(map.chunks(4).all(|r| r[0] > r[3] + 25), "{map:?}");
+        assert!(sharpness_map(&Gray { w: 512, h: 512, px: vec![0.5; 512 * 512] }, 4, 2).2.iter().all(|v| *v == 0));
+    }
+    #[test]
+    fn histogram_keeps_the_middle_readable() {
+        let mut g = Gray { w: 100, h: 1, px: vec![1.0; 100] };
+        g.px[..10].fill(0.5);
+        let h = histogram(&g);
+        assert_eq!((h.len(), h[32], h[63], h[0]), (64, 100, 100, 0));
+    }
+    #[test]
+    fn flat_image_is_safe() {
+        let g = Gray { w: 512, h: 512, px: vec![1.0; 512 * 512] };
+        assert_eq!(sharpness(&g), 0.0);
+        assert!(exposure(&g).0 < 50.0);
+    }
+}

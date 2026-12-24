@@ -1,0 +1,585 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! Okno PhotoSelector: polecenia dla interfejsu i podawanie obrazów.
+mod log;
+mod shell;
+mod update;
+use photoselector_core::{analyze::{self, Analysis}, crop::{self, Crop}, lock, scan::{self, FileRef, Shot}, series, store::{Fate, Mark, Marks, SavedMark, Store}, trashing::{self, Report}};
+use rayon::prelude::*;
+use serde::Serialize;
+use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, Manager, State, http};
+
+struct Project {
+    root: PathBuf,
+    shots: Arc<Vec<Shot>>,
+    info: Vec<Option<Analysis>>,
+    failed: BTreeMap<usize, String>,
+    marks: Marks,
+}
+
+struct App {
+    store: Store,
+    project: Mutex<Option<Project>>,
+    /// Rośnie przy każdym otwarciu katalogu; stara analiza po tym poznaje, że ma się skończyć.
+    turn: AtomicU64,
+    /// Otwieranie, zapis decyzji i operacje na Koszu nie mogą się przeplatać.
+    operation: Mutex<()>,
+    moved: Mutex<Option<Moved>>,
+    /// Czekające podglądy, najnowszy na końcu.
+    views: Mutex<Vec<Job>>,
+    /// Osobna, mała pula: tworzenie podglądu dekoduje całe zdjęcie w pamięci.
+    view_pool: rayon::ThreadPool,
+    /// Poprzednie uruchomienie skończyło się awarią. Pokazujemy to raz.
+    crashed: AtomicBool,
+    /// Nowsza wersja znaleziona przy starcie.
+    release: Mutex<Option<update::Release>>,
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+struct Moved {
+    root: PathBuf,
+    items: trashing::Items,
+    marks: Marks,
+    /// Ujęcia zapisane w historii jako usunięte JPG.
+    gone: Vec<String>,
+}
+type Shared<'a> = State<'a, Arc<App>>;
+
+#[derive(Serialize)]
+struct Opened {
+    root: String,
+    turn: u64,
+    shots: Arc<Vec<Shot>>,
+    errors: Vec<String>,
+    marks: BTreeMap<String, Mark>,
+    restorable: bool,
+    legacy: Vec<String>,
+    stale: usize,
+    /// Same RAW-y, których JPG usunięto wcześniej w PhotoSelectorze.
+    gone: Vec<usize>,
+    /// Oznaczone do usunięcia, zanim dograno RAW.
+    grown: usize,
+    crashed: bool,
+}
+
+#[derive(Serialize)]
+struct Score {
+    sharp: f32,
+    expo: f32,
+    total: f32,
+    noise: Option<f32>,
+    clarity: Option<f32>,
+    width: u32,
+    height: u32,
+    blown: f32,
+    crushed: f32,
+    faces: u32,
+    face: Option<f32>,
+    closed: u32,
+    frame: f32,
+    tilt: f32,
+    cut: u32,
+    spot: [f32; 2],
+}
+
+/// Dane do wykresów, pobierane tylko dla zdjęć na ekranie.
+#[derive(Serialize)]
+struct Charts {
+    hist: Vec<u8>,
+    map: Vec<u8>,
+    cols: u32,
+}
+
+#[derive(Serialize)]
+struct Snapshot {
+    turn: u64,
+    series: Vec<Vec<usize>>,
+    info: Vec<Option<Score>>,
+    failed: BTreeMap<usize, String>,
+}
+
+#[tauri::command(async)]
+fn pick() -> Option<String> {
+    rfd::FileDialog::new().set_title("Wybierz katalog ze zdjęciami").pick_folder().map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Katalog na start: z wiersza poleceń albo ostatnio otwarty.
+#[tauri::command(async)]
+fn initial(app: Shared) -> Option<String> {
+    std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.is_dir()).or_else(|| app.store.last_root()).map(|p| p.to_string_lossy().into_owned())
+}
+
+#[tauri::command(async)]
+fn open(path: String, app: Shared, handle: AppHandle) -> Result<Opened, String> {
+    let _operation = lock(&app.operation);
+    let _task = log::task(format!("wczytywanie katalogu {path}"));
+    let started = std::time::Instant::now();
+    let root = std::path::absolute(&path).map_err(|e| e.to_string())?;
+    if !root.is_dir() {
+        return Err(format!("Nie ma katalogu {path}"));
+    }
+    let mut saved = app.store.marks(&root)?;
+    let (shots, mut errors) = scan::scan(&root);
+    let history = app.store.history().unwrap_or_else(|e| {
+        errors.insert(0, e);
+        Default::default()
+    });
+    let shots = Arc::new(shots);
+    let mut marks = BTreeMap::new();
+    let mut legacy = Vec::new();
+    let (mut stale, mut grown) = (0, 0);
+    let mut gone = Vec::new();
+    for shot in shots.iter() {
+        let key = &shot.source().rel;
+        let fate = shot.identity().and_then(|i| history.get(&i));
+        if fate == Some(&Fate::Edit) {
+            // „Do edycji” przechodzi na RAW dograny później, także do innego folderu
+            saved.insert(key.clone(), SavedMark::new(shot, Mark::Edit));
+        } else if fate == Some(&Fate::Gone) && shot.jpg.is_none() {
+            gone.push(shot.id);
+        }
+        if let Some(entry) = saved.get(key) {
+            if let Some(m) = entry.for_shot(shot) {
+                grown += usize::from(m == Mark::Drop && entry.grown(shot));
+                marks.insert(key.clone(), m);
+                if matches!(entry, SavedMark::Legacy(Mark::Drop)) {
+                    legacy.push(key.clone());
+                }
+            } else {
+                stale += 1;
+            }
+        }
+    }
+    let restorable = lock(&app.moved).as_ref().is_some_and(|m| m.root == root);
+    let turn;
+    {
+        let mut p = lock(&app.project);
+        turn = app.turn.fetch_add(1, Ordering::SeqCst) + 1;
+        *p = Some(Project { root: root.clone(), info: vec![None; shots.len()], shots: shots.clone(), failed: BTreeMap::new(), marks: saved });
+    }
+    app.store.set_last_root(&root);
+    log::write("KATALOG", &format!("{}: ujęć {}, samych RAW-ów po usuniętych JPG {}, błędów {}, wczytano w {:.1} s", root.display(), shots.len(), gone.len(), errors.len(), started.elapsed().as_secs_f32()));
+    for e in &errors {
+        log::write("BŁĄD", &format!("odczyt: {e}"));
+    }
+    let path = root.to_string_lossy().into_owned();
+    let (a, list) = (app.inner().clone(), shots.clone());
+    std::thread::spawn(move || run_analysis(&a, &handle, turn, &root, &list));
+    let crashed = app.crashed.swap(false, Ordering::SeqCst);
+    Ok(Opened { root: path, turn, shots, errors, marks, restorable, legacy, stale, gone, grown, crashed })
+}
+
+fn run_analysis(app: &App, handle: &AppHandle, turn: u64, root: &std::path::Path, shots: &[Shot]) {
+    // Ograniczamy równoczesne dekodowanie zdjęć w pełnej rozdzielczości.
+    let n = std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(2)).clamp(1, 6);
+    let started = std::time::Instant::now();
+    if let Err(e) = photoselector_core::faces::check() {
+        log::write("BŁĄD", &format!("wykrywanie twarzy nie działa, ocena bez twarzy: {e}"));
+    }
+    let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads(n).build() else {
+        log::write("BŁĄD", "Nie udało się uruchomić wątków analizy");
+        let mut p = lock(&app.project);
+        if app.turn.load(Ordering::SeqCst) == turn && let Some(p) = p.as_mut() {
+            p.failed.extend(shots.iter().map(|s| (s.id, "Brak zasobów do analizy".into())));
+        }
+        return;
+    };
+    pool.install(|| {
+        shots.par_iter().with_max_len(1).for_each(|s| {
+            if app.turn.load(Ordering::SeqCst) != turn {
+                return;
+            }
+            let _task = log::task(format!("ocena {}", root.join(&s.source().rel).display()));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.store.analysis(root, s.source()))).unwrap_or_else(|_| Err("uszkodzony plik".into()));
+            if let Err(e) = &r {
+                log::write("BŁĄD", &format!("ocena {}: {e}", root.join(&s.source().rel).display()));
+            }
+            let mut p = lock(&app.project);
+            if app.turn.load(Ordering::SeqCst) != turn {
+                return;
+            }
+            if let Some(p) = p.as_mut() {
+                match r {
+                    Ok(a) => p.info[s.id] = Some(a),
+                    Err(e) => {
+                        p.failed.insert(s.id, e);
+                    }
+                }
+            }
+        });
+    });
+    if app.turn.load(Ordering::SeqCst) == turn {
+        log::write("OCENA", &format!("{} ujęć w {:.1} s, wątki: {n}", shots.len(), started.elapsed().as_secs_f32()));
+    }
+    let _ = handle.emit("analyzed", turn);
+}
+
+#[tauri::command(async)]
+fn snapshot(level: u8, app: Shared) -> Option<Snapshot> {
+    let p = lock(&app.project);
+    let p = p.as_ref()?;
+    Some(Snapshot {
+        turn: app.turn.load(Ordering::SeqCst),
+        series: series::group(&p.shots, &p.info, series::level(level)),
+        info: p.info.iter().map(|a| a.as_ref().map(|a| Score {
+            sharp: a.sharp, expo: a.expo, total: a.total, blown: a.blown, crushed: a.crushed, faces: a.faces, face: a.face, closed: a.closed,
+            frame: a.frame, tilt: a.tilt, cut: a.cut, spot: a.spot,
+            noise: a.noise, clarity: a.clarity(), width: a.width, height: a.height,
+        })).collect(),
+        failed: p.failed.clone(),
+    })
+}
+
+#[tauri::command(async)]
+fn charts(turn: u64, id: usize, app: Shared) -> Option<Charts> {
+    let p = lock(&app.project);
+    let a = p.as_ref().filter(|_| app.turn.load(Ordering::SeqCst) == turn)?.info.get(id)?.as_ref()?;
+    Some(Charts { hist: a.hist.clone(), map: a.map.clone(), cols: a.map_cols })
+}
+
+/// Ustawia lub zdejmuje oznaczenie i od razu zapisuje je na dysku.
+#[tauri::command(async)]
+fn mark(turn: u64, changes: Vec<(usize, Option<Mark>)>, app: Shared) -> Result<(), String> {
+    let _operation = lock(&app.operation);
+    let mut p = lock(&app.project);
+    let p = p.as_mut().ok_or("Nie otwarto katalogu")?;
+    if app.turn.load(Ordering::SeqCst) != turn {
+        return Err("Katalog jest właśnie wczytywany ponownie".into());
+    }
+    let mut next = p.marks.clone();
+    let mut edits = Vec::new();
+    for (id, m) in changes {
+        let shot = p.shots.get(id).ok_or("Nieznane zdjęcie")?;
+        let key = &shot.source().rel;
+        edits.extend(shot.identity().map(|i| (i, m == Some(Mark::Edit))));
+        match m {
+            Some(m) => next.insert(key.clone(), SavedMark::new(shot, m)),
+            None => next.remove(key),
+        };
+    }
+    app.store.save_marks(&p.root, &next)?;
+    let saved = app.store.change_history(|h| {
+        for (id, edit) in edits {
+            if edit {
+                h.insert(id, Fate::Edit);
+            } else if h.get(&id) == Some(&Fate::Edit) {
+                h.remove(&id);
+            }
+        }
+    });
+    if let Err(e) = saved {
+        // oba zapisy razem albo żaden
+        app.store.save_marks(&p.root, &p.marks)?;
+        return Err(e);
+    }
+    p.marks = next;
+    Ok(())
+}
+
+/// Przenosi do Kosza dokładnie te ujęcia, które interfejs pokazał na liście do usunięcia.
+#[tauri::command(async)]
+fn purge(turn: u64, ids: Vec<usize>, app: Shared) -> Result<Report, String> {
+    let _operation = lock(&app.operation);
+    let (root, shots) = {
+        let p = lock(&app.project);
+        let p = p.as_ref().ok_or("Nie otwarto katalogu")?;
+        let marked = |s: &Shot| p.marks.get(&s.source().rel).and_then(|m| m.for_shot(s)) == Some(Mark::Drop);
+        let shots: Vec<Shot> = ids.iter().filter_map(|i| p.shots.get(*i)).filter(|s| marked(s)).cloned().collect();
+        if app.turn.load(Ordering::SeqCst) != turn || shots.len() != ids.len() {
+            return Err("Lista zmieniła się w międzyczasie. Niczego nie usunięto.".into());
+        }
+        (p.root.clone(), shots)
+    };
+    let _task = log::task(format!("przenoszenie do Kosza, ujęć {}", shots.len()));
+    let files: Vec<_> = shots.iter().map(|s| s.files().cloned().collect()).collect();
+    let mut rep = trashing::to_bin(&root, &files)?;
+    if !rep.moved.is_empty() {
+        let mut p = lock(&app.project);
+        let p = p.as_mut().ok_or("Nie otwarto katalogu")?;
+        let moved: HashSet<_> = rep.moved.iter().collect();
+        let mut marks = Marks::new();
+        for shot in shots.iter().filter(|s| s.files().any(|f| moved.contains(&f.rel))) {
+            let key = &shot.source().rel;
+            p.marks.remove(key);
+            marks.insert(key.clone(), SavedMark::new(shot, Mark::Drop));
+        }
+        let gone: Vec<String> = shots.iter().filter(|s| s.jpg.as_ref().is_some_and(|f| moved.contains(&f.rel))).filter_map(Shot::identity).collect();
+        // Po przeniesieniu nawet błąd zapisu oznaczeń nie może zgubić opcji przywracania.
+        *lock(&app.moved) = (!rep.items.is_empty()).then(|| Moved {
+            root: root.clone(), items: std::mem::take(&mut rep.items), marks, gone: gone.clone(),
+        });
+        if let Err(e) = app.store.change_history(|h| h.extend(gone.into_iter().map(|i| (i, Fate::Gone)))) {
+            rep.warnings.push(e);
+        }
+        if let Err(e) = app.store.save_marks(&root, &p.marks) {
+            rep.warnings.push(e);
+        }
+    }
+    log::write("KOSZ", &format!("przeniesiono plików {}, pominięto {}", rep.moved.len(), rep.failed.len()));
+    for e in rep.failed.iter().chain(&rep.warnings) {
+        log::write("BŁĄD", &format!("Kosz: {e}"));
+    }
+    Ok(rep)
+}
+
+/// Przywraca ostatnio usunięte pliki i ich oznaczenia.
+#[tauri::command(async)]
+fn restore(turn: u64, app: Shared) -> Result<(usize, Option<String>), String> {
+    let _operation = lock(&app.operation);
+    let mut p = lock(&app.project);
+    let p = p.as_mut().ok_or("Nie otwarto katalogu")?;
+    let mut moved = lock(&app.moved);
+    let batch = moved.as_ref().filter(|m| m.root == p.root && app.turn.load(Ordering::SeqCst) == turn)
+        .ok_or("Nie ma czego przywracać w tym katalogu")?;
+    let _task = log::task("przywracanie z Kosza".into());
+    let n = trashing::restore(&batch.items)?;
+    log::write("KOSZ", &format!("przywrócono plików {n}"));
+    let forget = app.store.change_history(|h| batch.gone.iter().for_each(|i| {
+        h.remove(i);
+    })).err();
+    for (key, m) in &batch.marks {
+        p.marks.entry(key.clone()).or_insert_with(|| m.clone());
+    }
+    *moved = None;
+    Ok((n, app.store.save_marks(&p.root, &p.marks).err().or(forget)))
+}
+
+/// Pełne ścieżki RAW-ów podanych ujęć, a gdy RAW-a nie ma, JPG-ów. Interfejs podaje tylko numery.
+fn paths(app: &App, turn: u64, ids: &[usize]) -> Result<Vec<PathBuf>, String> {
+    let p = lock(&app.project);
+    let p = p.as_ref().filter(|_| app.turn.load(Ordering::SeqCst) == turn).ok_or("Katalog jest właśnie wczytywany ponownie")?;
+    ids.iter().map(|i| {
+        let s = p.shots.get(*i).ok_or("Nieznane zdjęcie")?;
+        Ok(p.root.join(&s.raw.as_ref().unwrap_or(s.source()).rel))
+    }).collect()
+}
+
+#[tauri::command(async)]
+fn reveal(turn: u64, ids: Vec<usize>, app: Shared) -> Result<usize, String> {
+    shell::reveal(&paths(&app, turn, &ids)?)
+}
+
+#[tauri::command(async)]
+fn edit(turn: u64, id: usize, app: Shared) -> Result<(), String> {
+    paths(&app, turn, &[id])?.first().map_or(Ok(()), |p| shell::open(p))
+}
+
+/// Propozycja kadru, liczona z podglądu dopiero po otwarciu kadrowania.
+#[tauri::command(async)]
+fn frame(turn: u64, id: usize, ratio: Option<f32>, pattern: crop::Pattern, app: Shared) -> Result<crop::Suggestion, String> {
+    let (root, file) = jpg(&app, turn, id)?;
+    let _task = log::task(format!("propozycja kadru {}", root.join(&file.rel).display()));
+    let tilt = lock(&app.project).as_ref().filter(|_| app.turn.load(Ordering::SeqCst) == turn).and_then(|p| p.info.get(id)?.as_ref().map(|a| a.tilt));
+    let (img, _) = analyze::upright(&app.store.view(&root, &file)?.0)?;
+    Ok(crop::suggest(&img, tilt, ratio, pattern))
+}
+
+#[derive(Serialize)]
+struct Saved {
+    rel: String,
+    shot: Shot,
+}
+
+/// Zapisuje kadr jako nowy plik obok oryginału, ocenia go i dopisuje do otwartego katalogu.
+#[tauri::command(async)]
+fn save_crop(turn: u64, id: usize, crop: Crop, app: Shared) -> Result<Saved, String> {
+    let _operation = lock(&app.operation);
+    let (root, file) = jpg(&app, turn, id)?;
+    let _task = log::task(format!("zapis kadru {}", root.join(&file.rel).display()));
+    let path = crop::save(&root.join(&file.rel), &crop)?;
+    let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().into_owned();
+    log::write("KADR", &format!("zapisano {}", path.display()));
+    let mut shot = scan::one(&root, &path).map_err(|e| format!("Kadr jest zapisany jako {rel}, ale nie udało się go wczytać: {e}"))?;
+    let rated = app.store.analysis(&root, shot.source());
+    // blokada `operation` pilnuje, że katalogu nie wczytano w tym czasie od nowa
+    let mut p = lock(&app.project);
+    let p = p.as_mut().ok_or("Nie otwarto katalogu")?;
+    shot.id = p.shots.len();
+    Arc::make_mut(&mut p.shots).push(shot.clone());
+    if let Err(e) = &rated {
+        log::write("BŁĄD", &format!("ocena {}: {e}", path.display()));
+        p.failed.insert(shot.id, e.clone());
+    }
+    p.info.push(rated.ok());
+    Ok(Saved { rel, shot })
+}
+
+#[tauri::command(async)]
+fn version() -> &'static str {
+    update::VERSION
+}
+
+/// Numer nowszej wersji na GitHubie albo nic. Brak internetu to nie błąd, o którym trzeba mówić.
+#[tauri::command(async)]
+fn check_update(app: Shared) -> Option<String> {
+    let r = update::check().unwrap_or_else(|e| {
+        log::write("AKTUALIZACJA", &format!("nie udało się sprawdzić: {e}"));
+        None
+    });
+    let version = r.as_ref().map(|r| r.version.clone());
+    *lock(&app.release) = r;
+    version
+}
+
+/// Pobiera nową wersję, robi kopię oznaczeń, podmienia plik programu i zamyka okno. Nowe otworzy się samo.
+#[tauri::command(async)]
+fn install_update(app: Shared, handle: AppHandle) -> Result<(), String> {
+    let release = lock(&app.release).clone().ok_or("Nie znaleziono nowszej wersji")?;
+    let _task = log::task(format!("aktualizacja do {}", release.version));
+    let data = update::download(&release).inspect_err(|e| log::write("BŁĄD", &format!("aktualizacja: {e}")))?;
+    // po uzyskaniu blokady nic już nie zapisuje oznaczeń ani nie przenosi plików
+    let operation = lock(&app.operation);
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    app.store.backup(update::VERSION).and_then(|()| update::replace(&exe, &data)).inspect_err(|e| log::write("BŁĄD", &format!("aktualizacja: {e}")))?;
+    log::write("AKTUALIZACJA", &format!("z {} do {}", update::VERSION, release.version));
+    let _ = update::NEXT.set(exe);
+    // do zamknięcia okna nikt nie może zacząć nowego zapisu
+    std::mem::forget(operation);
+    handle.exit(0);
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn release_page() -> Result<(), String> {
+    shell::browse(&format!("https://github.com/{}/releases/latest", update::REPO))
+}
+
+fn jpg(app: &App, turn: u64, id: usize) -> Result<(PathBuf, FileRef), String> {
+    let p = lock(&app.project);
+    let p = p.as_ref().filter(|_| app.turn.load(Ordering::SeqCst) == turn).ok_or("Katalog jest właśnie wczytywany ponownie")?;
+    let file = p.shots.get(id).and_then(|s| s.jpg.clone()).ok_or("To ujęcie nie ma JPG")?;
+    Ok((p.root.clone(), file))
+}
+
+#[tauri::command(async)]
+fn fullscreen(on: bool, window: tauri::WebviewWindow) -> Result<bool, String> {
+    window.set_fullscreen(on).map_err(|e| e.to_string())?;
+    Ok(on)
+}
+
+/// Błędy interfejsu trafiają do tego samego dziennika.
+#[tauri::command(async)]
+fn report(text: String) {
+    log::write("INTERFEJS", &text.chars().take(4000).collect::<String>());
+}
+
+#[tauri::command(async)]
+fn show_log() -> Result<usize, String> {
+    let dir = log::dir().ok_or("Dziennik nie działa")?;
+    shell::reveal(&[dir.join("photoselector.log")])
+}
+
+/// `/<rodzaj>/<tura>/<numer>`, rodzaj to `thumb`, `view` (rozmiar ekranu) lub `full`.
+fn locate<'a>(app: &App, path: &'a str) -> Option<(&'a str, PathBuf, FileRef)> {
+    let mut it = path.trim_start_matches('/').split('/');
+    let (kind, turn, id) = (it.next()?, it.next()?.parse::<u64>().ok()?, it.next()?.parse::<usize>().ok()?);
+    let p = lock(&app.project);
+    let p = p.as_ref().filter(|_| app.turn.load(Ordering::SeqCst) == turn)?;
+    Some((kind, p.root.clone(), p.shots.get(id)?.source().clone()))
+}
+
+fn image(app: &App, path: &str) -> Option<Vec<u8>> {
+    let (kind, root, file) = locate(app, path)?;
+    let path = root.join(&file.rel);
+    let _task = log::task(format!("obraz {kind} {}", path.display()));
+    let r = match kind {
+        "thumb" => std::fs::read(app.store.thumb(&root, &file)).map_err(|e| e.to_string()),
+        "view" => app.store.view(&root, &file).map(|(b, warning)| {
+            if let Some(e) = warning {
+                log::write("BŁĄD", &format!("podgląd {}: {e}, pokazano oryginał", path.display()));
+            }
+            b
+        }),
+        "full" => analyze::full(&path),
+        _ => return None,
+    };
+    r.map_err(|e| log::write("BŁĄD", &format!("obraz {kind} {}: {e}", path.display()))).ok()
+}
+
+/// Bez okna i konsoli błąd startu byłby niewidoczny.
+fn fatal(e: &str) -> ! {
+    log::write("AWARIA", &format!("nie udało się uruchomić programu: {e}"));
+    let log = log::dir().map_or_else(String::new, |d| format!("\n\nDziennik: {}", d.join("photoselector.log").display()));
+    let text = format!("Nie udało się uruchomić programu.\n\n{e}{log}");
+    // osobny wątek: nieudane okno zostawia w kolejce głównego sygnał końca, który od razu zamyka komunikat
+    let _ = std::thread::spawn(|| {
+        rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("PhotoSelector").set_description(text).show()
+    }).join();
+    std::process::exit(1)
+}
+
+fn main() {
+    let window = tauri::Builder::default()
+        .setup(|t| {
+            let start = || -> Result<(), Box<dyn std::error::Error>> {
+            let dir = std::env::var_os("PHOTOSELECTOR_DATA").map(PathBuf::from).map_or_else(|| t.path().app_local_data_dir(), Ok)?;
+            let crashed = log::start(dir.join("logs"));
+            let session = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
+            let view_pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
+            let app = Arc::new(App { views: Mutex::default(), view_pool, store: Store::new(dir)?, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None) });
+            t.manage(app.clone());
+            std::thread::spawn(move || {
+                let n = app.store.tidy();
+                if n > 0 {
+                    log::write("PAMIĘĆ", &format!("usunięto {n} niepotrzebnych plików pamięci podręcznej"));
+                }
+            });
+            // okno dopiero teraz (`create: false` w konfiguracji), żeby jego błąd trafił do dziennika
+            for w in &t.config().app.windows {
+                tauri::WebviewWindowBuilder::from_config(t.handle(), w)?.build()?;
+            }
+            Ok(())
+            };
+            if let Err(e) = start() {
+                fatal(&e.to_string());
+            }
+            Ok(())
+        })
+        .register_asynchronous_uri_scheme_protocol("photo", |ctx, req, reply| {
+            let app = ctx.app_handle().state::<Arc<App>>().inner().clone();
+            let path = req.uri().path().to_string();
+            rayon::spawn(move || {
+                // gotowy obraz to tylko odczyt pliku; na utworzenie podglądu czeka się w kolejce
+                let make = path.starts_with("/view/") && locate(&app, &path).is_some_and(|(_, root, f)| !app.store.has_view(&root, &f));
+                let state = app.clone();
+                let job = move || {
+                    // awaria dekodera ma dać brak obrazu, a nie zapytanie bez odpowiedzi
+                    let b = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| image(&app, &path))).unwrap_or(None);
+                    let r = http::Response::builder().status(if b.is_some() { 200 } else { 404 }).header("Content-Type", "image/jpeg").header("Cache-Control", if b.is_some() { "max-age=3600" } else { "no-store" });
+                    if let Ok(r) = r.body(b.unwrap_or_default()) {
+                        reply.respond(r);
+                    }
+                };
+                if !make {
+                    return job();
+                }
+                // najpierw najnowsze: przy szybkim przewijaniu starsze już nikogo nie interesują
+                lock(&state.views).push(Box::new(job));
+                let next = state.clone();
+                state.view_pool.spawn(move || {
+                    let job = lock(&next.views).pop();
+                    if let Some(job) = job {
+                        job();
+                    }
+                });
+            });
+        })
+        .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, save_crop, fullscreen, version, check_update, install_update, release_page, report, show_log])
+        .build(tauri::generate_context!());
+    match window {
+        Ok(w) => w.run(|_, e| {
+            if matches!(e, tauri::RunEvent::Exit) {
+                log::stop();
+                // dopiero po zamknięciu dziennika, żeby nowe okno nie uznało tego za awarię
+                if let Some(exe) = update::NEXT.get() && let Err(e) = std::process::Command::new(exe).spawn() {
+                    rfd::MessageDialog::new().set_title("PhotoSelector").set_description(format!("Aktualizacja jest gotowa, ale program nie uruchomił się sam. Otwórz go ponownie.\n\n{e}")).show();
+                }
+            }
+        }),
+        Err(e) => fatal(&e.to_string()),
+    }
+}

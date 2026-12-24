@@ -1,0 +1,166 @@
+# PhotoSelector
+
+Selekcja zdjęć JPG + RAW (RAF, NEF, ARW) na Windows. Łączy pliki w pary, układa podobne zdjęcia
+w serie od najlepszego do najsłabszego i przenosi odrzucone pary do Kosza.
+
+- `core/` – silnik: metadane, parowanie, ocena, serie, pamięć podręczna, Kosz
+- `app/` – okno (Tauri 2)
+- `ui/` – interfejs, zwykły HTML/CSS/JS bez kroku budowania
+
+## Jak porównać zdjęcia
+
+W widoku **Seria** wybrane zdjęcie jest duże i widoczne w całości, a reszta serii układa się obok.
+Małe zdjęcia mogą mieć lekko przycięte brzegi. Kliknięcie małego zdjęcia zamienia je na duże.
+Panel oceny pokazuje punkty, uzasadnienie i histogram.
+
+W widoku **Porównaj** A to wybrane ujęcie, a B pierwsze z pozostałych według sortowania, najlepiej
+jeszcze nieodrzucone. Kliknięcie małego zdjęcia wstawia je na miejsce B.
+Krzyżyk i ptaszek na zdjęciach od razu odrzucają je lub zostawiają; na miejsce odrzuconego B wchodzi następne. Kliknij duże zdjęcie
+lub naciśnij spację, aby porównać ten sam fragment w powiększeniu 100%.
+
+Narzędzia na dużym zdjęciu: powiększenie, mapa ostrości (im większa kropka, tym ostrzejszy fragment),
+linie kompozycji, kadrowanie oraz szczegóły z pełnymi wynikami i listą plików.
+
+Nad listą serii są ikony składowych oceny, sposób łączenia zdjęć w serie (ścisłe, zwykłe, luźne)
+i kolejność. Nazwa ikony pojawia się po najechaniu. Skróty klawiszowe, filtr serii i dziennik są
+w ustawieniach po prawej u góry. Program pamięta ustawienia między uruchomieniami, a **Przywróć
+domyślne** cofa wszystkie naraz.
+
+Okno otwiera się zmaksymalizowane. Przycisk obok ustawień lub **F11** włącza pełny ekran.
+
+| Wskaźnik | Co oznacza |
+|---|---|
+| Ostrość | Ilość drobnych detali w kontrastowych fragmentach. Silnik porównuje trzy skale i szacuje wpływ ziarna. Ostre tło może podnieść wynik nawet przy nieostrym głównym obiekcie. |
+| Twarze | Średnia ostrość głównych osób, najwyżej dwunastu. Pojawia się, gdy program znajdzie dość duże twarze. |
+| Ekspozycja | Punkty za jasność kadru z uwzględnieniem skrajnych świateł i cieni. Panel pokazuje też, jaki procent obrazu stanowią te obszary. |
+| Szum σ | Szacunkowe wahania jasności na gładkich powierzchniach w skali 0–255. Mniejsza wartość oznacza mniej widocznego szumu. |
+| Kadr | Zaczyna od 100 punktów i odejmuje je za przechył (5 za stopień, najwyżej 25) oraz za twarze ucięte, zbyt blisko brzegu lub przy samym dole. Przechył da się zmierzyć tylko wtedy, gdy w kadrze są wyraźne piony lub horyzont. |
+| Kompozycja | Jak blisko linii wybranego wzorca leży główny temat: trójpodział, złoty podział, centralna albo automatycznie lepsza z dwóch: trójpodziału i centralnej. Temat to twarze, a bez nich najbardziej wyrazisty fragment. |
+| Czystość | Ten sam pomiar szumu przeliczony na punkty według wzoru `600 / (6 + σ)`. Dla σ = 0 to 100 punktów, dla σ = 6 to 50. |
+
+Każdą składową oceny można włączyć i wyłączyć osobno. Wagi włączonych są przeliczane tak, by dawały 100%:
+
+| Składowa | Waga | Domyślnie |
+|---|---|---|
+| Ostrość i twarze | 60 | włączone |
+| Ekspozycja | 20 | włączona |
+| Szum (czystość) | 20 | wyłączony |
+| Kadr | 15 | wyłączony |
+| Kompozycja | 15 | wyłączona |
+
+Domyślnie daje to **75% ostrości i 25% ekspozycji**. Na zdjęciach z twarzami 60% oceny ostrości
+to ostrość twarzy, a 40% ostrość całego kadru. Gdy składowej nie da się zmierzyć, na przykład szumu
+bez gładkich fragmentów, zdjęcie jest oceniane według pozostałych.
+Kolejność **najmniejszy szum** działa niezależnie od wag.
+Ujęcia bez pomiaru trafiają wtedy na koniec.
+
+Analiza dotyczy JPG lub osadzonego podglądu JPG z RAW-a. Kompresja, faktura,
+odszumianie i ziarno wpływają na wynik. Najlepiej porównywać podobne kadry.
+Po aktualizacji silnik jednorazowo przeliczy oceny przy otwieraniu zdjęć.
+
+Napis **Oczy 2/5** na miniaturze ostrzega, że dwie z pięciu osób mogą mieć zamknięte oczy.
+Spojrzenie w dół, na przykład w nuty, wygląda dla programu tak samo, więc ostrzeżenie nie
+zmienia punktów. Twarze są wykrywane na tym komputerze, bez wysyłania zdjęć.
+
+Zdjęcia, które dzielą od najlepszego najwyżej 3 punkty, mają napis **Równorzędne**. Taka różnica
+nie wystarcza, żeby wskazać lepsze, więc wybór należy do Ciebie.
+
+Strzałki ← → zmieniają zdjęcie, ↑ ↓ przełączają serię. **K** oznacza zdjęcie do
+zachowania, **E** do edycji, **Delete** odrzuca, **Z** cofa ostatnią zmianę. Te i pozostałe klawisze,
+poza strzałkami, F11 i Esc, można zmienić w ustawieniach.
+
+- **Zostaw najlepsze, resztę odrzuć** (Enter) zostawia najlepsze zdjęcie i równorzędne z nim, odrzuca
+  resztę i przechodzi do następnej nieprzejrzanej serii.
+- Gdy samodzielnie oznaczysz coś jako „Zostaw”, ten sam przycisk zmienia się w **Zostaw wybrane,
+  resztę odrzuć** i ocena nie ma już znaczenia.
+- Okrągły przycisk obok (S) odrzuca tylko zdjęcia o ponad 3 punkty gorsze od najlepszego, a wybór
+  między równorzędnymi zostawia Tobie. Widać go tylko wtedy, gdy jest co odrzucić.
+
+Żaden z nich nie zmienia zdjęć oznaczonych jako „Zostaje” i „Do edycji” ani nie odrzuca zdjęć bez oceny.
+
+Czerwony przycisk **Odrzuć wszystkie** (X) odrzuca całą serię, także zdjęcia „Zostaje” i te bez oceny,
+i przechodzi dalej. Pomija tylko „Do edycji”. Jedno cofnięcie (Z) przywraca wszystko.
+
+## Kadrowanie JPG
+
+Przycisk kadrowania na dużym zdjęciu (**C**) otwiera podgląd: obrócone zdjęcie, jasny prostokąt
+z tym, co zostanie, i obok gotowy wynik. Program sam proponuje obrót i kadr, a Ty możesz przesunąć
+ramkę, zmienić proporcje i obrót (strzałki ← → co 0,1°) albo dobrać kadr od nowa (**A**).
+
+**Zapisz kopię** (Enter) tworzy obok oryginału nowy plik z dopiskiem `_kadr`, z zachowanymi danymi
+EXIF i profilem kolorów. Oryginał się nie zmienia. Kadr od razu dostaje ocenę i pojawia się obok oryginału, w tej samej
+serii, z napisem **Kadr**. To osobne zdjęcie: usunięcie oryginału go nie usuwa i odwrotnie. Nie konkuruje
+z oryginałem o miano najlepszego, więc **Zostaw najlepsze** zawsze go zostawia, a przez niego nigdy nie
+odrzuci oryginału z RAW-em. Czerwony przycisk odrzuca całą serię razem z kadrami.
+
+Prostowanie działa ostrożnie: bez wyraźnych pionów lub horyzontu program zostawia zdjęcie bez obrotu.
+Zdjęć mających tylko RAW nie da się tu kadrować.
+
+## Najpierw JPG, później RAW
+
+1. Zgraj same JPG-i, przebierz je i przenieś odrzucone do Kosza. Program zapamięta usunięte ujęcia.
+2. Zdjęcia, z których warto coś wyciągnąć, oznacz **Do edycji**.
+3. Dograj wszystkie RAW-y, do tego samego lub sąsiedniego folderu, i otwórz katalog, który obejmuje oba.
+4. W zakładce **RAW bez JPG** odrzuć jednym przyciskiem RAW-y usuniętych JPG-ów. Trafią na listę
+   „Odrzucone”, a do Kosza dopiero po potwierdzeniu.
+5. W zakładce **Do edycji** otwórz RAW-a albo pokaż wszystkie zaznaczone w folderze.
+
+Program rozpoznaje ujęcie po nazwie pliku, dokładnym czasie i aparacie. RAW-y, których JPG
+zniknął poza programem, pokazuje osobno, bo nie wie, czy JPG kiedykolwiek istniał.
+
+## Budowanie
+
+Wymaga Rusta i Visual Studio C++ Build Tools.
+
+    cargo build --release        # wynik: target\release\photoselector.exe
+    cargo test                   # test Kosza działa na własnych plikach tymczasowych
+    cargo run --release -p photoselector-core --example bench -- <katalog>   # szybkość, tylko czyta zdjęcia
+    node tests/ui.cjs            # opcjonalny test interfejsu z atrapą Tauri, wymaga Playwright i Chrome
+
+Można podać katalog na start: `photoselector.exe "D:\Zdjęcia\Wyjazd"`.
+
+## Aktualizacje
+
+Przy starcie program pyta GitHuba, czy jest nowsza wersja, i pokazuje pasek z przyciskiem **Aktualizuj**.
+Po kliknięciu pobiera plik, sprawdza jego sumę kontrolną, podmienia program i sam uruchamia się ponownie.
+Bez kliknięcia nic się nie zmienia. Sprawdzanie można wyłączyć w ustawieniach.
+
+Oznaczenia, oceny i ustawienia są poza plikiem programu i aktualizacja ich nie dotyka. Na wszelki wypadek
+kopia oznaczeń trafia wcześniej do `%LOCALAPPDATA%\pl.photoselector.app\backup\<wersja>`, a poprzedni program
+zostaje obok jako `photoselector-poprzedni.exe`. Nowa wersja może tylko policzyć oceny od nowa.
+
+Wydanie nowej wersji:
+
+1. Podnieś `version` w `app/Cargo.toml` i zbuduj program.
+2. Jeśli zmienił się `Cargo.lock`, odśwież listę licencji: `cargo run --release -p photoselector-core --example licenses`.
+3. Na GitHubie utwórz wydanie z tagiem `v<wersja>`, np. `v0.2.0`, i dołącz `target\release\photoselector.exe`
+   oraz trzy pliki `LICENSE*`.
+
+Repozytorium z wydaniami wskazuje `REPO` w `app/src/update.rs`. Musi być publiczne.
+
+## Gdy coś pójdzie źle
+
+Przycisk **Pokaż dziennik błędów** w ustawieniach pokazuje plik z zapisem błędów i awarii
+(`%LOCALAPPDATA%\pl.photoselector.app\logs\photoselector.log`). Zawiera uszkodzone pliki, prace trwające
+ponad 30 sekund, chwile, gdy okno nie odpowiadało, oraz informację, co program robił, gdy został
+przerwany. Dziennik zawiera ścieżki do zdjęć i nie jest nigdzie wysyłany.
+
+## Zasady bezpieczeństwa plików
+
+- Para to ta sama nazwa, data z EXIF (z ułamkiem sekundy) i aparat. Gdy coś się nie zgadza, pliki nie są łączone.
+- Inne kopie i obróbki tego samego ujęcia nigdy nie są usuwane razem z parą.
+- Usuwanie odbywa się wyłącznie przez Kosz. Na dyskach bez Kosza apka odmawia.
+- Przed przeniesieniem sprawdź ścieżki w zakładce **Odrzucone**. Tu też możesz przywrócić ostatnią partię z bieżącej sesji po otwarciu odpowiedniego katalogu. Gdy plik o danej nazwie już istnieje, przywracanie zostanie zatrzymane.
+- Nowe oznaczenia uwzględniają ścieżki, rozmiary i czasy modyfikacji plików ujęcia. Dogranie RAW-a do oznaczonego JPG rozszerza oznaczenie na oba pliki. Przy starszych oznaczeniach do usunięcia, zapisanych według samej ścieżki, aplikacja pokazuje ostrzeżenie.
+- Oceny, miniatury i oznaczenia są w `%LOCALAPPDATA%\pl.photoselector.app`, nie w katalogu zdjęć. Podglądy ekranowe zajmują tam najwyżej ok. 3 GB, najstarsze są usuwane po ocenie katalogu.
+
+## Licencja
+
+Copyright (C) 2026 tomkalon86
+
+PhotoSelector jest wolnym oprogramowaniem na licencji [GNU GPL w wersji 3](LICENSE). Możesz go używać, zmieniać
+i rozpowszechniać, a kto rozpowszechnia zmienioną wersję, musi udostępnić jej kod na tej samej licencji.
+Program jest udostępniany **bez żadnej gwarancji**.
+
+Użyty kod, modele i czcionka mają własne licencje: [LICENSE-THIRD-PARTY.txt](LICENSE-THIRD-PARTY.txt),
+a biblioteki wbudowane w program: [LICENSE-LIBRARIES.txt](LICENSE-LIBRARIES.txt).

@@ -1,0 +1,25 @@
+[workspace]
+members = ["core", "app"]
+resolver = "2"
+
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package.photoselector-core]
+opt-level = 3
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.zune-core]
+opt-level = 3
+
+[profile.dev.package.tract-linalg]
+opt-level = 3
+[profile.dev.package.tract-core]
+opt-level = 3
+[profile.dev.package.tract-data]
+opt-level = 3
+[profile.dev.package.ndarray]
+opt-level = 3
+[profile.release]
+strip = true

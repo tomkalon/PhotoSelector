@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PhotoSelector",
+  "identifier": "pl.photoselector.app",
+  "build": { "frontendDist": "../ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "create": false, "title": "PhotoSelector", "width": 1400, "height": 920, "maximized": true, "minWidth": 900, "minHeight": 600, "backgroundColor": "#1c1c1c" }],
+    "security": { "csp": "default-src 'self'; img-src 'self' http://photo.localhost photo:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost" }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.ico"] }
+}
