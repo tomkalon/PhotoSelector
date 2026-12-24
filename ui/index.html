@@ -29,6 +29,7 @@
 </div>
 <div id="notice" role="status" hidden><span id="message"></span><button id="dismiss" aria-label="Zamknij komunikat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6.500 6.500l11 11M17.500 6.500l-11 11"/></svg></button></div>
 <div id="update" role="status" hidden><span id="updateText"></span><button id="news" class="soft">Co nowego</button><button id="install" class="main">Aktualizuj</button><button id="later" class="soft" title="Przypomnę przy następnym uruchomieniu">Później</button></div>
+<div id="moved" role="status" hidden><span id="movedText"></span><button id="movedShow" class="soft">Zobacz</button><button id="movedYes" class="main">Zaktualizuj</button><button id="movedLater" class="soft" title="Zapytam przy następnym uruchomieniu">Nie teraz</button></div>
 <div id="library">
   <div class="bg" data-r="bg" aria-hidden="true"></div>
   <div class="rail" data-r="rail"></div>
@@ -124,6 +125,13 @@
     <p id="intoSaid" role="status"></p>
     <div class="end"><button id="intoCancel" class="soft">Anuluj</button><button id="intoGo" class="main"></button></div>
   </div>
+</dialog>
+<dialog id="moves" aria-labelledby="movesTitle">
+  <h2 id="movesTitle">Zdjęcia zmieniły folder poza programem</h2>
+  <p id="movesText"></p>
+  <ul id="movesList"></ul>
+  <p id="movesMore" class="dim"></p>
+  <div class="actions"><button id="movesForget" class="soft" title="Oznaczenia tych zdjęć przepadną, a program nie zapyta o nie więcej">Nie przypisuj</button><button id="movesClose" class="soft" autofocus>Zamknij</button><button id="movesYes" class="main">Zaktualizuj</button></div>
 </dialog>
 <div id="busy" hidden><p id="busytext" class="panel"></p></div>
 <script src="app.js"></script>

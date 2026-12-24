@@ -38,7 +38,20 @@ istniejącego. Domyślnie zdjęcia są przenoszone, można też wybrać kopiowan
 - **Cofnij** przywraca zdjęcia na dawne miejsca, a kopie przenosi do Kosza. Działa do zamknięcia komunikatu.
 
 Gdy dysk jest odłączony, jego sesje widać dalej, ale nie można ich otworzyć do selekcji ani przenosić.
-Po zmianie nazwy lub przeniesieniu folderu poza programem oznaczenia nie zostaną odnalezione, z wyjątkiem „Do edycji”.
+Tak samo jest z sesjami z folderu, którego już nie ma. Mają wtedy napis **Brak folderu**.
+
+### Zmiany zrobione poza programem
+
+Gdy przeniesiesz zdjęcia albo zmienisz nazwę folderu w Eksploratorze, biblioteka przy starcie i po odświeżeniu
+odszuka je w swoich folderach i zapyta, czy przypisać im dotychczasowe oznaczenia i ulubione. **Zobacz** pokazuje,
+skąd i dokąd trafiły. Program zmienia tylko własne zapisy, a pliki zostają tam, gdzie są.
+
+- Zdjęcie rozpoznaje po nazwie pliku, rozmiarze i dacie zmiany. Plik zmieniony lub przemianowany się nie odnajdzie.
+- Nowe miejsce musi leżeć w folderze dodanym do biblioteki. Gdy przeniesiesz cały folder główny, dodaj go od nowa.
+- Kopii, która leżała gdzie indziej już wcześniej, nie traktuje jako przeniesionego zdjęcia. Gdy pasuje kilka
+  miejsc naraz, zdjęcie pomija.
+- **Nie teraz** odkłada pytanie do następnego uruchomienia, a **Nie przypisuj** kończy sprawę tych zdjęć.
+- Przeniesienia zrobione przed pierwszym uruchomieniem biblioteki pozostają nierozpoznane, z wyjątkiem „Do edycji”.
 
 ## Jak porównać zdjęcia
 

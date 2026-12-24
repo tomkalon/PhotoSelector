@@ -25,8 +25,8 @@ function fake({ kind }) {
   if (kind === 'many') for (let i = 0; i < 300; i++) fill(`${ROOT}\\Rok ${2016 + i % 10}\\Sesja ${i + 1}`, 0, `${2016 + i % 10}-${String(1 + i % 12).padStart(2, '0')}-10`, 100, i % 3 / 2, i % 40 === 0);
   else if (kind !== 'empty' && kind !== 'loading') plan.forEach(([n, ...x]) => fill(ROOT + '\\' + n, 0, ...x));
   if (kind === 'offline') fill(DISK + '\\Stare lata', 1, '2024-08-01', 60, .3, 0);
-  let rev = 1, job = null, scan = null, turn = 0, open = null;
-  Object.assign(window, { calls: [], T: { sessions, shots, places, bump: () => rev++, job: j => job = j, scan: s => scan = s } });
+  let rev = 1, moved = null, job = null, scan = null, turn = 0, open = null;
+  Object.assign(window, { calls: [], T: { sessions, shots, places, bump: () => rev++, job: j => job = j, scan: s => scan = s, moved: m => moved = m } });
   if (kind === 'loading') { places.length = 0; places.push({ path: ROOT, offline: false }); scan = [340, 1200]; }
   const rel = i => ({ rel: 'JPG\\' + shots[i][1] + '.JPG', size: 1e7 });
   window.__TAURI__ = { core: { invoke: async (method, args) => {
@@ -35,13 +35,15 @@ function fake({ kind }) {
     switch (method) {
       case 'initial': return null;
       case 'version': return '0.3.0';
-      case 'library': if (!(Number.isInteger(args.rev) && args.rev >= 0)) throw 'zły numer listy: ' + args.rev; return JSON.parse(JSON.stringify({ rev, stamp: 7, data: args.rev !== rev ? { places, sessions, cams, lenses, shots, errors: [] } : null, scan, refreshing: !!scan, job }));
+      case 'library': if (!(Number.isInteger(args.rev) && args.rev >= 0)) throw 'zły numer listy: ' + args.rev; return JSON.parse(JSON.stringify({ rev, stamp: 7, data: args.rev !== rev ? { places, sessions, cams, lenses, shots, errors: [] } : null, scan, refreshing: !!scan, job, moved }));
       case 'pick': return window.picked ?? null;
       case 'library_add': { if (places.some(p => p.path === args.path)) return false; places.push({ path: args.path, offline: false }); fill(args.path + '\\Nowa', places.length - 1, '2026-08-01', 12, 0, 0); rev++; return true; }
       case 'library_remove': { places.splice(places.findIndex(p => p.path === args.path), 1); if (!places.length) { sessions.length = shots.length = 0; } rev++; return; }
       case 'library_heart': shots[args.id - 1][8] = args.on; return;
       case 'library_star': sessions.find(s => s.id === args.id).star = args.on; return;
       case 'library_shot': { const x = shots[args.id - 1]; return { session: sessions[x[2]].root, shot: { id: 0, name: x[1], jpg: rel(args.id - 1), raw: { rel: 'RAW\\' + x[1] + '.RAF', size: 3e7 }, settings: { focal: 35, aperture: 1.4, exposure: .004, iso: 400 } } }; }
+      case 'library_adopt': { const n = moved.shots; moved = null; rev++; return n; }
+      case 'library_forget': moved = null; return;
       case 'transfer_check': { if (args.order.name === 'Portrety') throw 'Taki folder już tu jest. Wybierz go w zakładce „Istniejący folder”.'; const skip = args.order.target == null ? 0 : args.order.ids.filter(id => sessions[shots[id - 1][2]].id === args.order.target).length; return { go: args.order.ids.length - skip, skip, need: args.order.move ? 0 : 4e7 * args.order.ids.length, free: 5e11 }; }
       case 'transfer': {
         const o = args.order, total = o.ids.length; let to = o.target;
@@ -312,7 +314,54 @@ async function states(browser) {
   assert.ok(await t.page.locator('#library .stage .main').isDisabled());
   await t.key('Enter');
   assert.equal((await t.calls('open')).length, 0);
+  assert.ok((await t.text('#library .stage .main')).includes('Dysk odłączony'));
   await t.shot('odlaczony');
+  // dysk jest, ale folderu na nim nie ma
+  await t.at(async () => { T.places[1].gone = true; T.bump(); await again(); });
+  assert.ok((await t.text('#library .stage .main')).includes('Brak folderu') && await t.page.locator('#library .stage .main').isDisabled());
+  assert.ok(!(await t.text('#library')).includes('Dysk odłączony'));
+  await t.shot('brak');
+  await t.end();
+}
+/** Zdjęcia przeniesione w Eksploratorze: ostrzeżenie, lista i zgoda. */
+async function moved(browser) {
+  const t = await start(browser, 'normal'), { page, key, text, at, calls, shot } = t;
+  await page.waitForSelector('#library .stage h1');
+  assert.ok(await page.locator('#moved').isHidden());
+  const tell = async (shots, places = []) => { await at(a => T.moved({ shots: a.shots, rows: [['C:\\Zdjęcia\\Las', 'C:\\Zdjęcia\\Wyjazdy\\Las 2026', a.shots - 2], ['C:\\Zdjęcia\\Koncert w parku', 'C:\\Zdjęcia\\Koncerty\\W parku', 2]], unclear: 3, places: a.places }), { shots, places }); await page.click(go('tools')); await page.click('#libRefresh'); await page.waitForSelector('#moved:visible'); await key('Escape'); };
+  await tell(14);
+  assert.ok((await text('#movedText')).includes('14') && (await text('#movedText')).includes('Pliki zostaną tam, gdzie są'));
+  await shot('przeniesione');
+  await page.click('#movedShow');
+  assert.ok((await text('#movesList')).includes('Zdjęcia › Wyjazdy › Las 2026') && (await text('#movesMore')).includes('3'));
+  await shot('przeniesione2');
+  await key('2'); // skróty biblioteki nie działają pod oknem
+  await key('Escape');
+  assert.ok(await page.locator('#moves').isHidden() && await at(() => B.view) === 'sessions');
+  // „Nie teraz” chowa tylko to samo pytanie, a bez zgody nic się nie dzieje
+  await page.click('#movedLater');
+  assert.ok(await page.locator('#moved').isHidden());
+  assert.deepEqual([await calls('library_adopt'), await calls('library_forget')], [[], []]);
+  await tell(20, ['D:\\Stare']);
+  await at(() => { window.failNext = 'library_adopt'; });
+  await page.click('#movedYes');
+  await page.waitForFunction(() => $('message').textContent.includes('test błędu library_adopt'));
+  assert.ok(await page.locator('#moved').isVisible());
+  await page.click('#movedShow');
+  assert.ok((await text('#movesMore')).includes('D:\\Stare'));
+  await page.click('#movesYes');
+  await page.waitForFunction(() => $('message').textContent.includes('Zaktualizowano'));
+  assert.ok(await page.locator('#moved').isHidden() && await page.locator('#moves').isHidden());
+  await tell(5);
+  await page.click('#movedShow'); await page.click('#movesForget');
+  await page.waitForSelector('#moved', { state: 'hidden' });
+  assert.equal((await calls('library_forget')).length, 1);
+  await page.setViewportSize({ width: 900, height: 600 });
+  await tell(15); await shot('male-przeniesione');
+  const apart = () => at(() => document.querySelector('#library .stage h1').getBoundingClientRect().top >= document.querySelector('#library nav.bar').getBoundingClientRect().bottom);
+  assert.ok(await apart());
+  await page.click('#dismiss'); await shot('male-przeniesione2'); assert.ok(await apart());
+  assert.ok(await at(() => document.body.scrollWidth <= 900 && $('moved').getBoundingClientRect().bottom <= document.querySelector('#library').getBoundingClientRect().top + 1));
   await t.end();
 }
 async function small(browser) {
@@ -367,7 +416,7 @@ async function many(browser) {
 
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
-  const all = { browse, photos, states, small, many }, wanted = process.argv.slice(2);
+  const all = { browse, photos, states, moved, small, many }, wanted = process.argv.slice(2);
   try {
     const done = await Promise.allSettled(Object.entries(all).filter(([n]) => !wanted.length || wanted.includes(n)).map(async ([n, f]) => { try { await f(browser); } catch (e) { e.message = n + ': ' + e.message; throw e; } }));
     const bad = done.filter(d => d.status === 'rejected');

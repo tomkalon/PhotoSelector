@@ -13,7 +13,7 @@ Object.assign(ICONS, {
 
 const B = { rev: 0, stamp: 0, ready: false, places: [], sessions: [], photos: [], cams: [], lenses: [], errors: [], scan: null, job: null,
   layout: 'scene', rail: 'months', sort: 'date', down: true, shut: {},
-  view: 'sessions', sel: null, menu: null, f: {}, at: null, touched: new Set(), picked: new Set(), last: null, focus: null, into: null, look: null };
+  view: 'sessions', sel: null, menu: null, f: {}, at: null, touched: new Set(), picked: new Set(), last: null, focus: null, into: null, look: null, moved: null, later: '' };
 const KEPT = { layout: ['scene', 'wall'], rail: ['months', 'names', 'dirs'], sort: ['date', 'name', 'left', 'shots'], down: [true, false] };
 try {
   const old = JSON.parse(localStorage.getItem('library')) ?? {};
@@ -53,7 +53,7 @@ function digest(d) {
   Object.assign(B, { places: d.places, cams: d.cams, lenses: d.lenses, errors: d.errors });
   B.sessions = d.sessions.map(s => {
     const place = d.places[s.place], up = s.root === place.path ? [] : chain(place.path, s.root).slice(0, -1);
-    return { ...s, name: nameOf(s.root), offline: place.offline, up, dir: up.at(-1) ?? '', photos: [], keep: 0, edit: 0, drop: 0, kinds: 0, camSet: new Set(), first: Infinity, end: -Infinity };
+    return { ...s, name: nameOf(s.root), offline: place.offline, gone: place.gone, up, dir: up.at(-1) ?? '', photos: [], keep: 0, edit: 0, drop: 0, kinds: 0, camSet: new Set(), first: Infinity, end: -Infinity };
   });
   B.photos = d.shots.map(([id, name, s, time, ratio, cam, lens, mark, fav, score, size, kinds]) => {
     const home = B.sessions[s], p = { id, name, s: home, time, ym: monthOf(time), ratio, cam: d.cams[cam], lens: d.lenses[lens], mark: mark ?? 'none', fav, score, size };
@@ -122,8 +122,9 @@ function compute() {
   B.hero = opened.find(s => s.left && !s.offline) ?? opened[0] ?? [...B.sessions].sort((a, b) => b.end - a.end)[0] ?? null;
 }
 const eyebrow = s => s === B.hero && s.opened ? 'Ostatnia selekcja' : !s.left ? 'Zakończona' : s.done ? 'Niedokończona' : 'Nowa sesja';
-const action = s => s.offline ? 'Dysk odłączony' : !s.left ? 'Otwórz selekcję' : s.done ? 'Kontynuuj' : 'Zacznij selekcję';
-const status = s => s.offline ? 'Dysk odłączony' : !s.left ? 'Gotowe' : s.done ? `Zostało ${s.left}` : 'Nowa';
+const away = s => s.gone ? 'Brak folderu' : 'Dysk odłączony';
+const action = s => s.offline ? away(s) : !s.left ? 'Otwórz selekcję' : s.done ? 'Kontynuuj' : 'Zacznij selekcję';
+const status = s => s.offline ? away(s) : !s.left ? 'Gotowe' : s.done ? `Zostało ${s.left}` : 'Nowa';
 const segs = s => `<span class="segs" role="img" aria-label="Przejrzane ${s.done} z ${s.photos.length}">${['keep', 'edit', 'drop'].map(m => `<i class="${m}" style="width:${(s[m] / s.photos.length * 100).toFixed(1)}%"></i>`).join('')}</span>`;
 
 /* Wspólne części */
@@ -164,6 +165,7 @@ function empty() {
   if (!B.ready) return '';
   if (!B.places.length) return ['Dodaj folder ze zdjęciami', 'Wskaż folder, w którym trzymasz sesje, także na dysku zewnętrznym. Zdjęcia zostaną na swoim miejscu.', `<button class="main" data-a="add">${icon('add')}Dodaj folder</button>`];
   if (!B.photos.length) return B.scan || B.busy ? ['Wczytuję zdjęcia', B.scan?.[1] ? `${B.scan[0]} z ${B.scan[1]}` : 'Szukam plików w folderach.', `<span class="well"><i style="width:${B.scan?.[1] ? B.scan[0] / B.scan[1] * 100 : 0}%"></i></span>`]
+    : B.places.every(p => p.gone) ? ['Nie ma folderu ze zdjęciami', 'Jeśli ma nową nazwę albo inne miejsce, dodaj go od nowa.', `<button class="main" data-a="add">${icon('add')}Dodaj folder</button>`]
     : B.places.every(p => p.offline) ? ['Dysk ze zdjęciami jest odłączony', 'Podłącz go i odśwież bibliotekę.', '<button class="main" data-a="refresh">Odśwież</button>']
       : ['Nie ma tu zdjęć', 'W dodanych folderach nie ma plików JPG, RAF, NEF ani ARW.', '<button class="main" data-a="add">Dodaj inny folder</button>'];
   if (B.groups.length || B.stars.length) return '';
@@ -182,8 +184,8 @@ function tree() {
   const s = B.sessions.filter(s => s.photos.some(p => passes(p, 'dir'))).sort(order), all = folders().filter(d => s.some(x => within(x.dir, d) && x.dir)), out = [];
   const leaf = (x, depth) => out.push(`<button class="leaf" data-a="reach:${x.id}" data-s="${x.id}" style="padding-left:${20 + depth * 12}px" title="${esc(x.root)}"><img loading="lazy" alt="" src="${pic(x.cover)}"><span>${esc(x.name)}</span>${smallStar(x)}</button>`);
   const grow = (d, depth) => {
-    const mine = s.filter(x => x.dir && within(x.dir, d)), open = !B.shut[d], name = esc(nameOf(d)), away = B.places.some(p => p.path === d && p.offline);
-    out.push(`<div class="d${B.f.dir === d ? ' now' : ''}" style="padding-left:${6 + depth * 12}px"><button class="fold" data-a="fold:${esc(d)}" aria-expanded="${open}" aria-label="${open ? 'Zwiń' : 'Rozwiń'} ${name}">${icon('go')}</button><button class="dir" data-a="filter:dir:${esc(d)}" aria-pressed="${B.f.dir === d}" title="Pokaż tylko: ${esc(d)}"><span>${name}</span><em>${away ? 'odłączony' : mine.length}</em></button></div>`);
+    const mine = s.filter(x => x.dir && within(x.dir, d)), open = !B.shut[d], name = esc(nameOf(d)), off = B.places.find(p => p.path === d && p.offline);
+    out.push(`<div class="d${B.f.dir === d ? ' now' : ''}" style="padding-left:${6 + depth * 12}px"><button class="fold" data-a="fold:${esc(d)}" aria-expanded="${open}" aria-label="${open ? 'Zwiń' : 'Rozwiń'} ${name}">${icon('go')}</button><button class="dir" data-a="filter:dir:${esc(d)}" aria-pressed="${B.f.dir === d}" title="Pokaż tylko: ${esc(d)}"><span>${name}</span><em>${off ? off.gone ? 'brak' : 'odłączony' : mine.length}</em></button></div>`);
     if (!open) return;
     const kids = all.filter(x => x !== d && within(x, d) && !all.some(y => y !== d && y !== x && within(y, d) && within(x, y)));
     if (B.sort === 'date' && B.down) kids.reverse();
@@ -360,13 +362,44 @@ function renderLib() {
   if (sessions) { F.sig = ''; F.items = []; F.nodes.clear(); flowBox.replaceChildren(); flowBox.style.height = ''; } else arrange();
   markNow();
   renderPlaces();
+  renderMoved();
   if (focus && !document.activeElement?.dataset?.a && !document.querySelector('dialog[open]')) lib.querySelector(`[data-a="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
 function renderPlaces() {
-  put($('places'), `<h3>Foldery w bibliotece</h3>${B.places.map(p => `<div class="row"><span>${esc(p.path)}${p.offline ? ' <em>dysk odłączony</em>' : ''}</span><button class="soft" data-place="${esc(p.path)}">Usuń z listy</button></div>`).join('') || '<p class="dim">Nie dodano jeszcze żadnego.</p>'}
+  put($('places'), `<h3>Foldery w bibliotece</h3>${B.places.map(p => `<div class="row"><span>${esc(p.path)}${p.offline ? ` <em>${away(p).toLowerCase()}</em>` : ''}</span><button class="soft" data-place="${esc(p.path)}">Usuń z listy</button></div>`).join('') || '<p class="dim">Nie dodano jeszcze żadnego.</p>'}
     <p class="dim">Usunięcie z listy nie rusza zdjęć ani oznaczeń.</p><button id="libRefresh" class="soft">Odśwież bibliotekę</button>
     <p class="dim">Klawisze: 1, 2, 3 zmienia widok. Strzałki chodzą po zdjęciach i sesjach, Enter otwiera, spacja zaznacza, H dodaje do ulubionych, Ctrl+A zaznacza wszystko, Esc cofa.</p>`);
 }
+
+/* Zdjęcia przeniesione poza programem. Bez zgody niczego nie zmieniamy, a plików nie ruszamy nigdy. */
+function renderMoved() {
+  const m = B.moved;
+  $('moved').hidden = !m || B.later === JSON.stringify(m);
+  if (!m) { if ($('moves').open) $('moves').close(); return; }
+  $('movedText').textContent = `Poza programem zmieniły folder zdjęcia oznaczone lub ulubione: ${m.shots}. Zaktualizować to w bibliotece? Pliki zostaną tam, gdzie są.`;
+  $('movesText').textContent = 'Program odnalazł je po nazwie, rozmiarze i dacie. Może przypisać im dotychczasowe oznaczenia i ulubione. Pliki zostaną tam, gdzie są.';
+  put($('movesList'), m.rows.map(([a, b, n]) => `<li><span><b title="${esc(a)}">${esc(crumbs(a))}</b>${icon('next')}<b title="${esc(b)}">${esc(crumbs(b))}</b></span><em>${photosWord(n)}</em></li>`).join(''));
+  $('movesMore').textContent = [m.unclear && `Pominięte, bo mają kilka takich samych kopii w różnych miejscach: ${m.unclear}.`, m.places.length && `Z listy folderów biblioteki zniknie nieistniejący: ${m.places.join(', ')}.`].filter(Boolean).join(' ');
+}
+async function adopt() {
+  if ($('moves').open) $('moves').close();
+  try {
+    const n = await busy('Aktualizuję bibliotekę', () => invoke('library_adopt'));
+    B.moved = null;
+    S.note = `Zaktualizowano. Oznaczenia i ulubione są teraz przy zdjęciach w nowych folderach: ${n}.`;
+  } catch (e) { report(e); S.note = String(e?.message ?? e); }
+  note(); renderMoved();
+  await again();
+}
+$('movedShow').onclick = () => $('moves').showModal();
+$('movedYes').onclick = $('movesYes').onclick = () => adopt().catch(showError);
+$('movedLater').onclick = () => { B.later = JSON.stringify(B.moved); renderMoved(); };
+$('movesClose').onclick = () => $('moves').close();
+$('movesForget').onclick = async () => {
+  $('moves').close();
+  try { await invoke('library_forget'); B.moved = null; } catch (e) { showError(e); }
+  renderMoved();
+};
 
 /* Dane */
 let pulling = null;
@@ -378,7 +411,7 @@ function pull() {
         const a = await invoke('library', { rev: B.rev });
         if (!a) return;
         const ended = a.job?.ended && B.job && !B.job.ended;
-        Object.assign(B, { stamp: a.stamp, scan: a.scan, busy: a.refreshing, job: a.job });
+        Object.assign(B, { stamp: a.stamp, scan: a.scan, busy: a.refreshing, job: a.job, moved: a.moved ?? null });
         if (a.data) { digest(a.data); B.rev = a.rev; if (B.errors.length && S.note !== B.errors[0]) { S.note = B.errors[0]; note(); } }
         if (ended) afterJob().catch(showError);
         renderLib();
@@ -414,7 +447,7 @@ function showLib(on) {
 /** Otwiera sesję do selekcji, opcjonalnie od wskazanego zdjęcia. */
 async function enter(s, p) {
   if (!s) return;
-  if (s.offline) { S.note = 'Dysk z tą sesją jest odłączony. Podłącz go i spróbuj jeszcze raz.'; return note(); }
+  if (s.offline) { S.note = s.gone ? 'Nie ma już folderu z tą sesją. Jeśli ma nową nazwę albo inne miejsce, dodaj go od nowa.' : 'Dysk z tą sesją jest odłączony. Podłącz go i spróbuj jeszcze raz.'; return note(); }
   const d = p && await invoke('library_shot', { id: p.id }).catch(() => null), focus = d && (d.shot.jpg || d.shot.raw).rel;
   S.view = 'one';
   await select(s.root, '', { session: true, focus });
@@ -565,7 +598,7 @@ function focusPhoto(id) {
 }
 function libKey(e) {
   const k = e.key.toLowerCase(), arrow = k.startsWith('arrow');
-  if ($('into').open || e.altKey || e.metaKey) return;
+  if ($('into').open || $('moves').open || e.altKey || e.metaKey) return;
   if ($('look').open) return lookKey(e, k);
   if (e.ctrlKey) {
     if (k === 'a' && B.view !== 'sessions' && B.shown.length) { e.preventDefault(); ACTS.all(); renderLib(); }
@@ -623,7 +656,7 @@ function renderLook() {
     L.shown = p.id; L.zoom = null; L.info = '';
     const box = look.querySelector('.view');
     box.classList.remove('zoom', 'broken');
-    box.innerHTML = `<img class="low" alt="" src="${pic(p)}"><img class="fine" alt="${esc(p.name)}" src="${pic(p, 'lview')}"><span class="unseen">${p.s.offline ? 'Dysk ze zdjęciem jest odłączony' : 'Nie udało się wczytać zdjęcia'}</span>`;
+    box.innerHTML = `<img class="low" alt="" src="${pic(p)}"><img class="fine" alt="${esc(p.name)}" src="${pic(p, 'lview')}"><span class="unseen">${p.s.offline ? p.s.gone ? 'Nie ma folderu z tym zdjęciem' : 'Dysk ze zdjęciem jest odłączony' : 'Nie udało się wczytać zdjęcia'}</span>`;
     box.querySelector('.fine').onerror = () => box.classList.add('broken');
     invoke('library_shot', { id: p.id }).then(d => { if (d && B.look?.id === p.id) { L.info = [settings(d.shot.settings), files2(d.shot)].filter(Boolean).join(', '); renderLook(); } }).catch(e => report('podgląd: ' + e));
     L.pre = [L.list[i + 1], L.list[i - 1]].filter(x => x != null && B.byId.has(x)).map(x => { const img = new Image(); img.src = pic(B.byId.get(x), 'lview'); return img; });

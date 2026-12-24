@@ -3,6 +3,7 @@ pub mod analyze;
 pub mod crop;
 pub mod faces;
 pub mod library;
+pub mod moves;
 pub mod light;
 pub mod meta;
 pub mod scan;

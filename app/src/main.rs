@@ -688,7 +688,7 @@ fn main() {
             });
         })
         .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, save_crop, light_plan, light_view, save_light, fullscreen, version, check_update, install_update, release_page, report, show_log,
-            library::library, library::library_refresh, library::library_add, library::library_remove, library::library_heart, library::library_star, library::library_shot, library::library_reveal,
+            library::library, library::library_refresh, library::library_add, library::library_remove, library::library_heart, library::library_star, library::library_shot, library::library_reveal, library::library_adopt, library::library_forget,
             library::transfer_check, library::transfer, library::transfer_undo, library::transfer_close])
         .build(tauri::generate_context!());
     match window {

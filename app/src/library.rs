@@ -1,6 +1,6 @@
 //! Biblioteka w oknie: lista sesji i zdjęć, odświeżanie w tle oraz przenoszenie do innych folderów.
 use crate::{App, Shared, log, shell};
-use photoselector_core::{library::{self, Index, Progress, Saved}, lock, scan::{self, FileRef, Shot}, store::{self, Mark, Placed}, transfer::{self, Put}, trashing};
+use photoselector_core::{library::{self, Index, Progress, Saved}, lock, moves::{self, Lost, Shots}, scan::{self, FileRef, Shot}, store::{self, Mark, Placed}, transfer::{self, Put}, trashing};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -10,6 +10,9 @@ use std::sync::{Arc, Mutex};
 const SAVED: &str = "library.json";
 const INDEX: &str = "index.json";
 const SCORES: &str = "scores.json";
+const LOST: &str = "moves.json";
+/// Tyle zaginionych ujęć pamiętamy. Większość to zdjęcia po prostu usunięte.
+const LOST_LIMIT: usize = 20_000;
 /// Co tyle ujęć zapisujemy oznaczenia przeniesionych zdjęć.
 const FLUSH: usize = 20;
 
@@ -20,6 +23,11 @@ pub struct Library {
     /// Oceny zdjęć ocenionych już w selekcji, według nazwy w pamięci podręcznej.
     scores: Mutex<BTreeMap<String, f32>>,
     offline: Mutex<HashSet<PathBuf>>,
+    /// Te z niedostępnych folderów, których nie ma, choć ich dysk jest podłączony.
+    gone: Mutex<HashSet<PathBuf>>,
+    /// Oznaczone i ulubione zdjęcia, których nie ma na dawnym miejscu.
+    lost: Mutex<Vec<Lost>>,
+    offer: Mutex<Option<Offer>>,
     view: Mutex<Arc<View>>,
     rev: AtomicU64,
     building: Mutex<()>,
@@ -49,6 +57,7 @@ struct Shown {
 struct PlaceRow {
     path: PathBuf,
     offline: bool,
+    gone: bool,
 }
 
 #[derive(Serialize)]
@@ -107,6 +116,18 @@ struct Job {
     steps: Vec<Step>,
 }
 
+/// Zdjęcia przeniesione poza programem, które się odnalazły. Bez zgody użytkownika nic z nimi nie robimy.
+#[derive(Clone, Default, PartialEq, Serialize)]
+struct Offer {
+    shots: usize,
+    /// Z sesji, do sesji, ile ujęć.
+    rows: Vec<(PathBuf, PathBuf, usize)>,
+    /// Ujęcia, które mają kilka takich samych plików w różnych miejscach.
+    unclear: usize,
+    /// Foldery biblioteki, których już nie ma, a ich zdjęcia są gdzie indziej.
+    places: Vec<PathBuf>,
+}
+
 #[derive(Serialize)]
 pub struct Answer {
     rev: u64,
@@ -116,6 +137,7 @@ pub struct Answer {
     scan: Option<(usize, usize)>,
     refreshing: bool,
     job: Option<JobRow>,
+    moved: Option<Offer>,
 }
 
 fn now() -> u64 {
@@ -139,7 +161,7 @@ impl Library {
         let scores = app.read_file::<(u32, BTreeMap<String, f32>)>(SCORES).ok().flatten().filter(|s| s.0 == store::VERSION).map(|s| s.1).unwrap_or_default();
         Self {
             saved: Mutex::new(saved), index: Mutex::new(app.read_file(INDEX).ok().flatten().unwrap_or_default()), scores: Mutex::new(scores),
-            offline: Mutex::default(), view: Mutex::default(), rev: AtomicU64::new(0), building: Mutex::new(()), refreshing: AtomicBool::new(false), again: AtomicBool::new(false),
+            offline: Mutex::default(), gone: Mutex::default(), lost: Mutex::new(app.read_file(LOST).unwrap_or_else(|e| { log::write("BŁĄD", &e); None }).unwrap_or_default()), offer: Mutex::default(), view: Mutex::default(), rev: AtomicU64::new(0), building: Mutex::new(()), refreshing: AtomicBool::new(false), again: AtomicBool::new(false),
             progress: Mutex::default(), ids: Mutex::default(), job: Mutex::new(None), stop: AtomicBool::new(false),
         }
     }
@@ -198,7 +220,7 @@ impl Library {
             let index = lock(&self.index);
             saved.places.iter().map(|p| library::sessions(p, index.get(p).map_or(&[], Vec::as_slice))).collect()
         };
-        let (offline, scores) = (lock(&self.offline).clone(), lock(&self.scores).clone());
+        let (offline, gone, scores) = (lock(&self.offline).clone(), lock(&self.gone).clone(), lock(&self.scores).clone());
         let opened: HashMap<String, u64> = saved.recent.iter().map(|(p, t)| (library::low(p), *t)).collect();
         let mut names: [HashMap<String, usize>; 2] = Default::default();
         let mut number = |kind: usize, name: &str| {
@@ -208,7 +230,7 @@ impl Library {
         let mut marks = app.store.mark_files();
         let mut v = View::default();
         for (place, sessions) in parts.into_iter().enumerate() {
-            v.data.places.push(PlaceRow { path: saved.places[place].clone(), offline: offline.contains(&saved.places[place]) });
+            v.data.places.push(PlaceRow { path: saved.places[place].clone(), offline: offline.contains(&saved.places[place]), gone: gone.contains(&saved.places[place]) });
             for s in sessions {
                 let mut known = app.store.marks_in(&s.root, &s.shots, &mut marks).unwrap_or_else(|e| {
                     if !errors.contains(&e) {
@@ -260,6 +282,9 @@ impl Library {
     fn scan(&self, app: &App) {
         let places = lock(&self.saved).as_ref().map(|s| s.places.clone()).unwrap_or_default();
         let wanted = |p: &PathBuf| lock(&self.saved).as_ref().is_ok_and(|s| s.places.contains(p));
+        // zdjęcia przenoszone właśnie przez program nie są zaginione
+        let busy = self.working();
+        let before = lock(&self.index).clone();
         let mut changed = {
             let mut index = lock(&self.index);
             let n = index.len();
@@ -281,12 +306,16 @@ impl Library {
             });
             let away = new.is_none() && wanted(p);
             changed |= if away { lock(&self.offline).insert(p.clone()) } else { lock(&self.offline).remove(p) };
+            changed |= if away && moves::vanished(p) { lock(&self.gone).insert(p.clone()) } else { lock(&self.gone).remove(p) };
             if let Some(new) = new && new != old && wanted(p) {
                 changed = true;
                 lock(&self.index).insert(p.clone(), new);
             }
         }
         *lock(&self.progress) = None;
+        if changed && !busy && !self.working() {
+            self.miss(app, &before);
+        }
         if changed || self.rev.load(Ordering::SeqCst) == 0 {
             if let Err(e) = app.store.save_file(INDEX, &*lock(&self.index), false) {
                 log::write("BŁĄD", &e);
@@ -296,7 +325,196 @@ impl Library {
         if self.rate(app) {
             self.build(app);
         }
+        self.propose();
     }
+
+    /// Porównuje listę plików sprzed odświeżenia z nową i zapamiętuje, co zniknęło ze swojego miejsca.
+    fn miss(&self, app: &App, before: &Index) {
+        let after = lock(&self.index).clone();
+        let offline = lock(&self.offline).clone();
+        let gone_place = |p: &PathBuf| offline.contains(p) && moves::vanished(p);
+        let split = |index: &Index, keep: &dyn Fn(&PathBuf) -> bool| -> Vec<library::Session> { index.iter().filter(|(p, _)| keep(p)).flat_map(|(p, f)| library::sessions(p, f)).collect() };
+        // folder usunięty z biblioteki albo na odłączonym dysku niczego nie zgubił
+        let old = split(before, &|p| after.contains_key(p) && (!offline.contains(p) || gone_place(p)));
+        let new = split(&after, &|p| !offline.contains(p));
+        let (old, new) = (Shots::new(old.iter().map(|s| (s.root.as_path(), &s.shots[..]))), Shots::new(new.iter().map(|s| (s.root.as_path(), &s.shots[..]))));
+        let gone = old.missing_in(&new);
+        let (saved, history) = (lock(&self.saved).as_ref().cloned().unwrap_or_default(), app.store.history().unwrap_or_default());
+        let mut marks = app.store.mark_files();
+        let mut known: HashMap<&Path, BTreeMap<String, Mark>> = HashMap::new();
+        let still: HashSet<&Path> = new.roots().collect();
+        let mut lost = lock(&self.lost);
+        // zdjęcie wróciło na miejsce, na przykład po cofnięciu w Eksploratorze
+        lost.retain(|l| !l.files.iter().any(|f| new.has(&f.0)));
+        let mut have: HashSet<String> = lost.iter().map(|l| library::low(&l.files[0].0)).collect();
+        let mut led: HashMap<PathBuf, PathBuf> = HashMap::new();
+        for at in gone {
+            let (root, shot) = old.at(at);
+            let marks = known.entry(root).or_insert_with(|| {
+                let shots = old.session(at);
+                let mut m = app.store.marks_in(root, shots, &mut marks).unwrap_or_default();
+                store::resolve(shots, &mut m, &history).marks
+            });
+            let heart = library::heart(root, shot);
+            let l = Lost {
+                session: root.to_path_buf(), files: moves::files(root, shot), mark: marks.get(&shot.source().rel).copied(), heart: heart.starts_with('|') && saved.photos.contains(&heart),
+                star: saved.sessions.contains(&library::low(root)) && !still.contains(root), copies: old.copies(at),
+            };
+            // miniatury i oceny to tylko pamięć podręczna, więc idą za zdjęciem bez pytania
+            if let [to] = new.find(&l)[..] {
+                let (root, shot) = new.at(to);
+                led.insert(old.source(at), new.source(to));
+                for ((from, size, mtime), f) in l.files.iter().zip(shot.files()) {
+                    app.store.carry((from, *mtime), (&root.join(&f.rel), f.mtime), *size, false);
+                }
+            }
+            if (l.mark.is_some() || l.heart || l.star) && have.insert(library::low(&l.files[0].0)) {
+                lost.push(l);
+            }
+        }
+        // kopia, która sama zmieniła folder, nadal jest tylko kopią
+        for l in lost.iter_mut() {
+            let more: Vec<_> = l.copies.iter().filter_map(|c| led.get(c)).filter(|c| !l.copies.contains(c)).cloned().collect();
+            l.copies.extend(more);
+        }
+        let extra = lost.len().saturating_sub(LOST_LIMIT);
+        lost.drain(..extra);
+        if let Err(e) = app.store.save_file(LOST, &*lost, true) {
+            log::write("BŁĄD", &e);
+        }
+    }
+
+    /// Dopasowuje zaginione zdjęcia do tych, które są teraz na dysku.
+    fn matched(&self, v: &View) -> (Vec<(Lost, PathBuf, Shot)>, usize) {
+        let lost = lock(&self.lost);
+        if lost.is_empty() {
+            return (vec![], 0);
+        }
+        let online: Vec<&Shown> = v.sessions.iter().zip(&v.data.sessions).filter(|(_, r)| !v.data.places[r.place].offline).map(|x| x.0).collect();
+        let now = Shots::new(online.iter().map(|s| (s.root.as_path(), &s.shots[..])));
+        let (mut found, mut unclear) = (vec![], 0);
+        for l in lost.iter().filter(|l| !l.files.iter().any(|f| now.has(&f.0))) {
+            let all = now.find(l);
+            // zdjęcie z nową decyzją jest już załatwione, chyba że chodzi o serduszko
+            let open: Vec<_> = all.iter().filter(|at| l.heart || l.star || !online[at.0].marks.contains_key(&now.at(**at).1.source().rel)).collect();
+            match (all.len(), &open[..]) {
+                (1, [at]) => {
+                    let (root, shot) = now.at(**at);
+                    found.push((l.clone(), root.to_path_buf(), shot.clone()));
+                }
+                (0 | 1, _) => {}
+                _ => unclear += 1,
+            }
+        }
+        (found, unclear)
+    }
+
+    fn propose(&self) {
+        let v = lock(&self.view).clone();
+        let (found, unclear) = self.matched(&v);
+        let mut rows: BTreeMap<(PathBuf, PathBuf), usize> = BTreeMap::new();
+        for (l, to, _) in &found {
+            *rows.entry((l.session.clone(), to.clone())).or_default() += 1;
+        }
+        let places = if found.is_empty() { vec![] } else {
+            v.data.places.iter().filter(|p| p.offline && moves::vanished(&p.path) && found.iter().any(|(l, ..)| l.session.starts_with(&p.path))).map(|p| p.path.clone()).collect()
+        };
+        let offer = (!found.is_empty()).then(|| Offer { shots: found.len(), rows: rows.into_iter().map(|((a, b), n)| (a, b, n)).collect(), unclear, places });
+        let mut old = lock(&self.offer);
+        if *old != offer {
+            if let Some(o) = &offer {
+                log::write("BIBLIOTEKA", &format!("poza programem przeniesiono ujęć: {}, niejasnych: {}", o.shots, o.unclear));
+                for (from, to, n) in o.rows.iter().take(50) {
+                    log::write("BIBLIOTEKA", &format!("  {} -> {}, ujęć {n}", from.display(), to.display()));
+                }
+            }
+            *old = offer;
+        }
+    }
+
+    /// Przypisuje zapisane oznaczenia i ulubione zdjęciom w nowych miejscach. Samych zdjęć nie dotyka.
+    fn adopt(&self, app: &App) -> Result<usize, String> {
+        let v = lock(&self.view).clone();
+        let (found, _) = self.matched(&v);
+        let places = lock(&self.offer).as_ref().map(|o| o.places.clone()).unwrap_or_default();
+        // od pokazania pytania coś mogło się znowu zmienić
+        let found: Vec<_> = found.into_iter().filter(|(l, root, shot)| l.files.iter().all(|f| !f.0.exists()) && shot.files().all(|f| scan::stat(&root.join(&f.rel)).is_ok_and(|s| s == (f.size, f.mtime)))).collect();
+        if found.is_empty() {
+            return Err("Tych zdjęć nie ma już w tym miejscu. Odśwież bibliotekę i spróbuj jeszcze raz.".into());
+        }
+        app.store.backup("przed-zmiana-folderow")?;
+        let mut by: BTreeMap<&PathBuf, Changes> = BTreeMap::new();
+        for (l, root, shot) in &found {
+            let taken = v.sessions.iter().find(|s| s.root == *root).is_some_and(|s| s.marks.contains_key(&shot.source().rel));
+            if let Some(mark) = l.mark.filter(|_| !taken) {
+                let c = by.entry(root).or_default();
+                c.push((l.files[0].0.clone(), None));
+                c.push((root.join(&shot.source().rel), Some(Placed::new(root, shot, mark))));
+            }
+        }
+        for (root, changes) in &by {
+            app.store.place_marks(root, changes)?;
+        }
+        // sesja jest teraz tam, dokąd trafiła większość jej zdjęć
+        let mut votes: BTreeMap<&PathBuf, BTreeMap<&PathBuf, usize>> = BTreeMap::new();
+        for (l, to, _) in &found {
+            *votes.entry(&l.session).or_default().entry(to).or_default() += 1;
+        }
+        let still: HashSet<String> = v.sessions.iter().zip(&v.data.sessions).filter(|(_, r)| !v.data.places[r.place].offline).map(|(s, _)| library::low(&s.root)).collect();
+        self.change(app, |s| {
+            for (l, root, shot) in found.iter().filter(|f| f.0.heart) {
+                s.photos.remove(&format!("|{}", library::low(&l.files[0].0)));
+                s.photos.insert(library::heart(root, shot));
+            }
+            for (from, to) in votes.iter().filter(|(f, _)| !still.contains(&library::low(f))).filter_map(|(f, t)| Some((*f, *t.iter().max_by_key(|x| x.1)?.0))) {
+                if s.sessions.remove(&library::low(from)) {
+                    s.sessions.insert(library::low(to));
+                }
+                if let Some(i) = s.recent.iter().position(|r| library::low(&r.0) == library::low(from)) {
+                    let time = s.recent.remove(i).1;
+                    if !s.recent.iter().any(|r| library::low(&r.0) == library::low(to)) {
+                        s.recent.insert(i, (to.clone(), time));
+                    }
+                }
+            }
+            s.places.retain(|p| !places.contains(p));
+        })?;
+        let done: HashSet<&PathBuf> = found.iter().map(|(l, ..)| &l.files[0].0).collect();
+        let mut lost = lock(&self.lost);
+        lost.retain(|l| !done.contains(&l.files[0].0));
+        app.store.save_file(LOST, &*lost, true)?;
+        Ok(found.len())
+    }
+}
+
+/// Zgoda na przypisanie oznaczeń zdjęciom przeniesionym poza programem.
+#[tauri::command(async)]
+pub fn library_adopt(app: Shared) -> Result<usize, String> {
+    if app.library.working() {
+        return Err("Poczekaj, aż skończy się przenoszenie zdjęć".into());
+    }
+    let n = {
+        let _operation = lock(&app.operation);
+        app.library.adopt(&app)
+    };
+    *lock(&app.library.offer) = None;
+    app.library.build(&app);
+    refresh(app.inner());
+    let n = n?;
+    log::write("BIBLIOTEKA", &format!("przypisano oznaczenia zdjęciom przeniesionym poza programem: {n}"));
+    Ok(n)
+}
+
+/// Użytkownik nie chce przypisywać oznaczeń pokazanym zdjęciom i nie chce o to pytań.
+#[tauri::command(async)]
+pub fn library_forget(app: Shared) -> Result<(), String> {
+    let v = lock(&app.library.view).clone();
+    let skip: HashSet<PathBuf> = app.library.matched(&v).0.into_iter().map(|(l, ..)| l.files[0].0.clone()).collect();
+    let mut lost = lock(&app.library.lost);
+    lost.retain(|l| !skip.contains(&l.files[0].0));
+    log::write("BIBLIOTEKA", &format!("użytkownik nie chce przypisywać oznaczeń zdjęciom przeniesionym poza programem: {}", skip.len()));
+    *lock(&app.library.offer) = None;
+    app.store.save_file(LOST, &*lost, true)
 }
 
 /// Odświeża w tle. Prośba w trakcie odświeżania powtórzy je na końcu.
@@ -327,7 +545,7 @@ pub fn library(rev: u64, app: Shared) -> Answer {
     Answer {
         rev: new, stamp: app.session, data: (new != rev).then(|| serde_json::to_value(&v.data).ok()).flatten(),
         scan: lock(&l.progress).as_ref().map(|p| (p.done.load(Ordering::Relaxed), p.total.load(Ordering::Relaxed))),
-        refreshing: l.refreshing.load(Ordering::SeqCst), job: lock(&l.job).as_ref().map(|j| j.row.clone()),
+        refreshing: l.refreshing.load(Ordering::SeqCst), job: lock(&l.job).as_ref().map(|j| j.row.clone()), moved: lock(&l.offer).clone(),
     }
 }
 
@@ -424,6 +642,7 @@ pub struct Order {
 fn plan(app: &App, o: &Order) -> Result<Plan, String> {
     let v = lock(&app.library.view).clone();
     let away = lock(&app.library.offline).clone();
+    let gone = lock(&app.library.gone).clone();
     let (target, disk, name, there) = match o.target {
         Some(id) => {
             let s = v.sessions.iter().find(|s| s.id == id).ok_or("Nie ma już tego folderu")?;
@@ -445,6 +664,9 @@ fn plan(app: &App, o: &Order) -> Result<Plan, String> {
             (place.join(&o.name), place, o.name.clone(), None)
         }
     };
+    if gone.iter().any(|p| target.starts_with(p)) || moves::vanished(&disk) {
+        return Err("Nie ma już tego folderu".into());
+    }
     if away.iter().any(|p| target.starts_with(p)) || !disk.is_dir() {
         return Err("Dysk z tym folderem jest odłączony".into());
     }
@@ -457,6 +679,9 @@ fn plan(app: &App, o: &Order) -> Result<Plan, String> {
     for id in &o.ids {
         let (s, i) = *v.spots.get(id).ok_or("Lista zdjęć zmieniła się w międzyczasie. Zaznacz je jeszcze raz.")?;
         let (s, shot) = (&v.sessions[s], &v.sessions[s].shots[i]);
+        if gone.iter().any(|p| s.root.starts_with(p)) {
+            return Err("Folderu z częścią tych zdjęć już nie ma".into());
+        }
         if away.iter().any(|p| s.root.starts_with(p)) {
             return Err("Część zdjęć jest na odłączonym dysku".into());
         }
@@ -528,6 +753,7 @@ fn background(app: &Arc<App>, f: impl FnOnce(&App) + Send + 'static) {
         if let Some(j) = &mut *lock(&app.library.job) {
             j.row.can_undo = !j.row.undo && !j.steps.is_empty();
             j.row.ended = true;
+            log::write("PRZENOSZENIE", &format!("koniec{}: ujęć {} z {}, błędów {}{}", if j.row.undo { " cofania" } else { "" }, j.row.done, j.row.total, j.row.failed, if j.row.stopped { ", przerwane przez użytkownika" } else { "" }));
         }
         refresh(&app);
     });
@@ -577,6 +803,23 @@ fn flush(app: &App, root: &Path, changes: &mut Changes) {
     changes.clear();
 }
 
+/// Ulubione zdjęcie bez daty z EXIF pamiętamy po ścieżce, więc musi pójść za plikiem.
+fn keep_heart(app: &App, from: &Path, to: &Path, copy: bool) {
+    let key = |p: &Path| format!("|{}", library::low(p));
+    if !lock(&app.library.saved).as_ref().is_ok_and(|s| s.photos.contains(&key(from))) {
+        return;
+    }
+    let r = app.library.change(app, |s| {
+        if !copy {
+            s.photos.remove(&key(from));
+        }
+        s.photos.insert(key(to));
+    });
+    if let Err(e) = r {
+        problem(app, format!("Zdjęcie jest na miejscu, ale nie zapisano, że jest ulubione: {e}"));
+    }
+}
+
 fn run(app: &App, p: Plan, copy: bool) {
     let mut changes = Changes::new();
     for (root, shot, mark, heart) in &p.go {
@@ -601,14 +844,8 @@ fn run(app: &App, p: Plan, copy: bool) {
                     }
                     changes.push((new[0].clone(), Some(placed(*m, &new))));
                 }
-                // ulubione zdjęcie bez daty z EXIF pamiętamy po ścieżce
                 if heart.starts_with('|') {
-                    let _ = app.library.change(app, |s| if s.photos.contains(heart) {
-                        if !copy {
-                            s.photos.remove(heart);
-                        }
-                        s.photos.insert(format!("|{}", library::low(&new[0])));
-                    });
+                    keep_heart(app, &old[0], &new[0], copy);
                 }
                 if let Some(j) = &mut *lock(&app.library.job) {
                     j.steps.push(Step { root: root.clone(), puts, mark: *mark, old });
@@ -658,8 +895,11 @@ fn undo_move(app: &App, steps: Vec<Step>) {
             Ok(()) => {
                 let back: Vec<Put> = s.puts.iter().map(|p| Put { from: p.to.clone(), to: p.from.clone() }).collect();
                 follow(app, &back, false);
-                if let (Some(mark), Some(new)) = (s.mark, s.puts.iter().find(|p| p.from == s.old[0])) {
-                    flush(app, &s.root, &mut vec![(new.to.clone(), None), (s.old[0].clone(), Some(placed(mark, &s.old)))]);
+                if let Some(new) = s.puts.iter().find(|p| p.from == s.old[0]) {
+                    if let Some(mark) = s.mark {
+                        flush(app, &s.root, &mut vec![(new.to.clone(), None), (s.old[0].clone(), Some(placed(mark, &s.old)))]);
+                    }
+                    keep_heart(app, &new.to, &s.old[0], false);
                 }
             }
         }

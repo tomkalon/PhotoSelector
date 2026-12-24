@@ -306,4 +306,25 @@ body:not(.lib) #places{display:none}
   #library.wall .mosaic{grid-auto-rows:196px}
   #library .hero .lcap{padding:60px 24px 20px}
 }
-body.lib #notice,body.lib #update{margin-top:14px}
+body:not(.lib) #moved{display:none}
+#moved{flex:none;display:flex;align-items:center;gap:8px;padding:6px 6px 6px 20px;border-radius:28px;background:#4a3d22;color:#ffe3b0;box-shadow:var(--line)}
+#movedText{flex:1;font-weight:600}
+#moves{width:min(720px,calc(100vw - 48px));max-width:none}
+#movesList{display:grid;gap:8px;max-height:min(320px,40vh);margin:20px 0;padding:0;overflow-y:auto;scrollbar-width:thin;list-style:none}
+#movesList li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 16px;border-radius:16px;background:rgba(255,255,255,.07)}
+#movesList span{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;overflow-wrap:anywhere}
+#movesList svg{width:16px;height:16px}
+#movesList em{flex:none;font-style:normal;color:#d3d5da}
+/* paski z komunikatami nad biblioteką zabierają jej wysokość */
+#library{container:library/size}
+body.lib :is(#notice,#update,#moved){margin:14px 20px 0}
+body.lib :is(#notice,#update,#moved):not([hidden])~#library{margin-top:14px}
+@container library (max-height:540px){
+  #library .stage .eye{display:none}
+  #library .stage h1{margin:0 0 6px;font-size:36px;-webkit-line-clamp:1}
+  #library .how{margin:12px 0 14px}
+}
+@container library (max-height:470px){
+  #library .stage :is(.sub,.how){display:none}
+  #library .stage h1{margin-bottom:12px}
+}
