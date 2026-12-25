@@ -1,5 +1,6 @@
 //! Import zdjęć z aparatu Fujifilm: Bluetooth budzi Wi-Fi aparatu, a zdjęcia idą przez Wi-Fi.
 //! Tylko odczyt: nic tu nie kasuje ani nie zmienia plików na karcie. Protokół opisuje `camera/PROTOKOL.md`.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo, clippy::unimplemented, clippy::dbg_macro))]
 #[cfg(windows)]
 pub mod ble;
 pub mod fetch;

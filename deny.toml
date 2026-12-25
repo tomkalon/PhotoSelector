@@ -1,0 +1,25 @@
+# Biblioteki: znane podatności, licencje zgodne z GPL-3.0 i pochodzenie. Uruchamia to `check.ps1`.
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+all-features = true
+
+[advisories]
+version = 2
+db-path = "target/advisory-db"
+yanked = "deny"
+# porzucone biblioteki głęboko w Tauri nie są naszą decyzją, a w naszych własnych to błąd
+unmaintained = "workspace"
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+allow = ["MIT", "Apache-2.0", "GPL-3.0-only", "Unicode-3.0", "BSD-3-Clause", "Zlib", "MPL-2.0", "IJG", "CDLA-Permissive-2.0"]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

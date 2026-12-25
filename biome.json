@@ -1,0 +1,25 @@
+{
+  "root": true,
+  "files": { "includes": ["ui/**/*.js", "ui/**/*.css", "tests/**/*.cjs", "!!target"] },
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "style": { "useTemplate": "off", "noDescendingSpecificity": "off" },
+      "complexity": { "noImportantStyles": "off", "noCommaOperator": "off" },
+      "suspicious": {
+        "noAssignInExpressions": "off",
+        "useIterableCallbackReturn": "off",
+        "noRedundantUseStrict": "off"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["ui/**/*.js"],
+      "linter": { "rules": { "correctness": { "noUnusedVariables": "off", "noUnusedFunctionParameters": "off" } } }
+    }
+  ]
+}

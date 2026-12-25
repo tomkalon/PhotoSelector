@@ -23,7 +23,7 @@ fn main() {
         let t = std::time::Instant::now();
         light::apply(&mut out, &l);
         let ms = t.elapsed().as_millis();
-        let blown = |i: &RgbImage| i.pixels().filter(|p| p.0.iter().any(|v| *v == 255)).count() as f32 * 100.0 / (i.width() * i.height()) as f32;
+        let blown = |i: &RgbImage| i.pixels().filter(|p| p.0.contains(&255)).count() as f32 * 100.0 / (i.width() * i.height()) as f32;
         let rated = analyze::analyze(p, false).ok()?.info;
         // po własnej poprawce program nie powinien już niczego chcieć
         println!("ocena {:>3.0} (brakuje {:+.2}), po korekcie brakuje {:+.2} | {:<16} {:.2}/{:.2}/{:.2} twarze {} | {ev:+.2} → eksp {:+.2} światła {:+.2} cienie {:+.2} | biel {:.2}% → {:.2}% | {ms} ms",

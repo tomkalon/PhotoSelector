@@ -124,7 +124,7 @@ async function propose() {
     C.ideas = r.list.map(i => ({ ...i, r: placed(i.crop) }));
     C.best = r.best; C.faces = r.faces;
     // dobry kadr: „Bez zmian” na początek, reszta to tylko inne pomysły
-    if (r.best === 'keep') C.ideas.sort((a, b) => (b.kind === 'keep') - (a.kind === 'keep'));
+    if (r.best === 'keep') C.ideas.sort((a, b) => +(b.kind === 'keep') - +(a.kind === 'keep'));
     // ręczna zmiana w trakcie szukania jest ważniejsza niż propozycja
     if (seq === C.seq) return choose(r.best);
   } catch (e) {

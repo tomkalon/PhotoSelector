@@ -43,6 +43,7 @@ function place(p) {
   // zostało po selekcji, a RAW jest tylko na karcie
   p.miss = p.raw && p.have && !p.at.some(x => x.kinds > 1) ? p.at.find(x => x.kinds & 1 && x.mark !== 'drop' && !x.offline)?.id ?? null : null;
 }
+/** @type {Record<string, [string, (p: any) => boolean]>} */
 const SEE = { new: ['Nowe', p => !p.have && !p.gone], all: ['Wszystkie', () => true], raw: ['Brakuje RAW', p => p.miss != null] };
 
 /* Dane */
@@ -84,12 +85,12 @@ async function camPull() {
   if (IM.polling) return;
   IM.polling = true;
   try {
-    do {
+    while (true) {
       await camAsk();
       camRender(); camBadge();
       if (IM.phase === 'off' && !going()) break;
       await new Promise(r => setTimeout(r, IM.open ? 250 : 1000));
-    } while (true);
+    }
   } catch (e) { showError(e); } finally { IM.polling = false; }
 }
 /** Polecenie, a zaraz po nim świeży stan. Dalsze pytania idą już w tle. */
@@ -265,7 +266,7 @@ function camOrder() {
   for (const p of IM.chosen) {
     const here = p.at.filter(x => x.id === target), jpg = fmt !== 'raw' && !here.some(x => x.kinds & 1), raw = fmt !== 'jpg' && !!p.raw && !here.some(x => x.kinds > 1);
     if (fmt !== 'jpg' && !p.raw) lack++;
-    if (jpg || raw) { items.push({ handle: p.handle, jpg, raw, session: home ? p.miss : null }); n[0] += jpg; n[1] += raw; }
+    if (jpg || raw) { items.push({ handle: p.handle, jpg, raw, session: home ? p.miss : null }); n[0] += +jpg; n[1] += +raw; }
   }
   return { items, lack, files: n[0] + n[1], need: Math.round(n[0] * IM.sizes[0] + n[1] * IM.sizes[1]) };
 }

@@ -81,6 +81,10 @@ fn lines(g: &Gray) -> [Vec<Line>; 2] {
             let p = |dx: usize, dy: usize| g.px[(y + dy - 1) * w + x + dx - 1];
             let gx = p(2, 0) + 2.0 * p(2, 1) + p(2, 2) - p(0, 0) - 2.0 * p(0, 1) - p(0, 2);
             let gy = p(0, 2) + 2.0 * p(1, 2) + p(2, 2) - p(0, 0) - 2.0 * p(1, 0) - p(2, 0);
+            // większość kadru to nie krawędzie, a pierwiastek i kąt są drogie; próg z zapasem na zaokrąglenia
+            if gx * gx + gy * gy < 0.0063 {
+                continue;
+            }
             let m = gx.hypot(gy);
             if m > 0.08 {
                 edge[y * w + x] = ((gy.atan2(gx).to_degrees() + 90.0).rem_euclid(180.0), m);

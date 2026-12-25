@@ -1,4 +1,5 @@
 //! Odbieranie zdjęć z telefonu przez domowe Wi-Fi: kod QR i mały serwer, bez aplikacji w telefonie.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo, clippy::unimplemented, clippy::dbg_macro))]
 pub mod inbox;
 pub mod net;
 pub mod peek;

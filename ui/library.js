@@ -11,6 +11,7 @@ Object.assign(ICONS, {
   set: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.800v4.400M9 14.800v4.400',
 });
 
+/** @type {LibraryState} */
 const B = { rev: 0, stamp: 0, ready: false, places: [], sessions: [], photos: [], cams: [], lenses: [], errors: [], scan: null, job: null,
   layout: 'scene', rail: 'months', sort: 'date', down: true, shut: {},
   view: 'sessions', sel: null, menu: null, f: {}, at: null, touched: new Set(), picked: new Set(), last: null, focus: null, into: null, look: null, moved: null, later: '', homes: [], drops: [], restorable: false, main: null, sent: null };
@@ -77,7 +78,7 @@ function digest(d) {
   B.sessions = B.sessions.filter(s => s.photos.length);
   for (const s of new Set([...B.sessions, ...B.homes])) {
     Object.assign(s, { date: span(s.first, s.end), short: s.first === s.end || day(s.first) === day(s.end) ? dayMonth(s.end) : span(s.first, s.end).replace(/ \d{4}$/, ''), month: monthOf(s.end), cam: [...s.camSet].join(' i '),
-      types: [[1, 'JPG'], [2, 'RAF'], [4, 'NEF'], [8, 'ARW']].filter(k => s.kinds & k[0]).map(k => k[1]).join(' + ') });
+      types: [[1, 'JPG'], [2, 'RAF'], [4, 'NEF'], [8, 'ARW']].filter(k => s.kinds & +k[0]).map(k => k[1]).join(' + ') });
     tally(s);
     if (!s.photos.length) continue;
     // najpierw wybrana ręcznie, a potem ta sama co przed odświeżeniem, dopóki zdjęcie jest w sesji
@@ -152,7 +153,7 @@ function compute() {
 const eyebrow = s => s === B.hero && s.opened ? 'Ostatnia selekcja' : !s.left ? 'Zakończona' : s.done ? 'Niedokończona' : 'Nowa sesja';
 const away = s => s.gone ? 'Brak folderu' : 'Dysk odłączony';
 const action = s => s.offline ? away(s) : !s.left ? 'Otwórz selekcję' : s.done ? 'Kontynuuj' : 'Zacznij selekcję';
-const status = s => s.offline ? away(s) : !s.left ? 'Gotowe' : s.done ? `Zostało ${s.left}` : 'Nowa';
+const stateOf = s => s.offline ? away(s) : !s.left ? 'Gotowe' : s.done ? `Zostało ${s.left}` : 'Nowa';
 const segs = s => `<span class="segs" role="img" aria-label="Przejrzane ${s.done} z ${s.photos.length}">${['keep', 'edit', 'drop'].map(m => `<i class="${m}" style="width:${(s[m] / s.photos.length * 100).toFixed(1)}%"></i>`).join('')}</span>`;
 
 /* Wspólne części */
@@ -246,7 +247,7 @@ function rail() {
   const tabs = [['months', 'Miesiące'], ['names', 'Nazwy'], ['dirs', 'Foldery']];
   return `<div class="brand">${brand()}</div><div class="lseg" role="group" aria-label="Lista">${tabs.map(([k, t]) => `<button data-a="rail:${k}" aria-pressed="${B.rail === k}">${t}</button>`).join('')}</div>
     <nav class="years" aria-label="Skocz do">${B.rail === 'months' ? months().map(x => `${x.year ? `<b>${x.year}</b>` : ''}<button class="m" data-a="month:${x.m}" data-m="${x.m}"${x.off ? ' disabled' : ''}><span class="two"><span>${x.name}</span><span>${x.n}</span></span><i style="width:${x.bar}%"></i></button>`).join('')
-      : B.rail === 'names' ? B.list.map(s => `<button class="n" data-a="reach:${s.id}" data-s="${s.id}"><img loading="lazy" alt="" src="${pic(s.cover)}"><span><b>${esc(s.name)}</b><span class="two"><span>${status(s)}</span>${smallStar(s)}</span></span></button>`).join('') : tree()}</nav>`;
+      : B.rail === 'names' ? B.list.map(s => `<button class="n" data-a="reach:${s.id}" data-s="${s.id}"><img loading="lazy" alt="" src="${pic(s.cover)}"><span><b>${esc(s.name)}</b><span class="two"><span>${stateOf(s)}</span>${smallStar(s)}</span></span></button>`).join('') : tree()}</nav>`;
 }
 /** Podświetla miejsce, w którym jest teraz lista. Bez podmiany kolumny, żeby miniatury nie mrugały. */
 function markNow() {
@@ -260,7 +261,7 @@ function markNow() {
 
 /* Karty sesji */
 const card2 = (s, { hero = false, wide = false } = {}) => ({ id: s.id, cls: `k${hero ? ' hero' : wide ? ' wide' : ''}${s.offline ? ' away' : ''}${B.view === 'favs' && !s.star ? ' out' : ''}`,
-  html: `<img loading="lazy" decoding="async" alt="" src="${pic(s.cover, hero ? 'lview' : 'lthumb')}"><button class="hit" data-a="enter:${s.id}" aria-label="${action(s)}: ${esc(s.name)}"></button>${starButton(s, 'fv')}${cardTools(s)}<div class="lcap">${hero ? `<span class="eye">${eyebrow(s)}</span>` : ''}<h2>${esc(s.name)}</h2><span class="two"><span>${s.date}${s.cam ? ', ' + esc(s.cam) : ''}</span><span>${status(s)}</span></span>${s.left ? segs(s) : ''}${hero ? `<span class="go"><button class="main" data-a="enter:${s.id}"${s.offline ? ' disabled' : ''}>${action(s)}${icon('next')}</button><span>Przejrzane ${s.done} z ${s.photos.length}</span></span>` : ''}</div>` });
+  html: `<img loading="lazy" decoding="async" alt="" src="${pic(s.cover, hero ? 'lview' : 'lthumb')}"><button class="hit" data-a="enter:${s.id}" aria-label="${action(s)}: ${esc(s.name)}"></button>${starButton(s, 'fv')}${cardTools(s)}<div class="lcap">${hero ? `<span class="eye">${eyebrow(s)}</span>` : ''}<h2>${esc(s.name)}</h2><span class="two"><span>${s.date}${s.cam ? ', ' + esc(s.cam) : ''}</span><span>${stateOf(s)}</span></span>${s.left ? segs(s) : ''}${hero ? `<span class="go"><button class="main" data-a="enter:${s.id}"${s.offline ? ' disabled' : ''}>${action(s)}${icon('next')}</button><span>Przejrzane ${s.done} z ${s.photos.length}</span></span>` : ''}</div>` });
 /** Usuwanie na karcie sesji. Widać je po najechaniu, tak jak serduszko. */
 const cardTools = s => B.view !== 'sessions' || s.offline ? '' : `<span class="wipe"><button ${act('whole:' + s.id, 'Usuń sesję ' + s.name)}>${icon('bin')}</button>${rawsOf(s) ? `<button ${act('raws:' + s.id, 'Usuń RAW-y, JPG-i zostaną: ' + s.name)}>${icon('raw')}</button>` : ''}<button ${act('title:' + s.id, 'Zmień okładkę: ' + s.name)}>${icon('title')}</button></span>`;
 function wall() {
@@ -422,7 +423,7 @@ function renderLib() {
   region('shade').hidden = !B.menu;
   put(region('stage'), scene && sessions && cur ? stage(cur) : '');
   scenery(scene && sessions ? cur?.cover : null);
-  put(region('tape'), scene && sessions ? B.list.map(s => `<button class="t" data-a="sel:${s.id}" data-s="${s.id}"><img loading="lazy" alt="" src="${pic(s.cover)}"><span class="mini">${smallStar(s)}</span><span class="lund"><b>${esc(s.name)}</b><span class="two"><span>${s.short}</span><span>${status(s)}</span></span>${s.left ? segs(s) : ''}</span></button>`).join('') : '');
+  put(region('tape'), scene && sessions ? B.list.map(s => `<button class="t" data-a="sel:${s.id}" data-s="${s.id}"><img loading="lazy" alt="" src="${pic(s.cover)}"><span class="mini">${smallStar(s)}</span><span class="lund"><b>${esc(s.name)}</b><span class="two"><span>${s.short}</span><span>${stateOf(s)}</span></span>${s.left ? segs(s) : ''}</span></button>`).join('') : '');
   for (const t of region('tape').children) { const on = +t.dataset.s === cur?.id; t.classList.toggle('sel', on); t.setAttribute('aria-pressed', on); }
   sync(region('mosaic'), !scene && sessions ? wall() : []);
   put(region('title'), drops && !e ? dropsHead() : favs && !e ? `<h1>Ulubione</h1><p>${sessionsWord(B.stars.filter(s => s.star).length)} i ${photosWord(B.shown.filter(p => p.fav).length)}</p>` : '');
@@ -824,9 +825,9 @@ function libKey(e) {
   if (!B.photos.length && B.view !== 'drops') return;
   if (B.view === 'sessions') {
     if (B.layout === 'scene') {
-      const i = B.list.findIndex(s => s.id === (B.sel ?? B.hero?.id)), next = B.list[(i < 0 ? 0 : i) + ({ arrowright: 1, arrowleft: -1 }[k] ?? 0)];
-      if (k === 'enter' && !e.target.closest('button')) return enter(B.list[i < 0 ? 0 : i]).catch(showError);
-      if (k === 'h' && !e.repeat) { star(B.list[i < 0 ? 0 : i]); return renderLib(); }
+      const i = Math.max(0, B.list.findIndex(s => s.id === (B.sel ?? B.hero?.id))), next = B.list[i + ({ arrowright: 1, arrowleft: -1 }[k] ?? 0)];
+      if (k === 'enter' && !e.target.closest('button')) return enter(B.list[i]).catch(showError);
+      if (k === 'h' && !e.repeat) { star(B.list[i]); return renderLib(); }
       if (!['arrowright', 'arrowleft'].includes(k) || !next) return;
       e.preventDefault(); B.sel = next.id; renderLib();
       const t = region('tape').querySelector('.sel'); t.scrollIntoView({ block: 'nearest', inline: 'nearest' }); t.focus({ preventScroll: true });

@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
 
-const FLATS = { light: { exposure: 0, highlights: 0, shadows: 0 }, color: { style: '', power: 1, warm: 0, tint: 0, contrast: 0, saturation: 0, clarity: 0, vignette: 0 } };
 
 async function start(browser) {
   const page = await browser.newPage({ viewport: { width: 1500, height: 940 } });
@@ -273,14 +272,14 @@ async function signs(browser) {
   const box = () => page.evaluate(() => { const p = document.querySelector('#signPhoto').getBoundingClientRect(), b = document.querySelector('#signBox').getBoundingClientRect(); return { x: (b.left - p.left) / p.width, y: (b.top - p.top) / p.height, w: b.width / p.width, h: b.height / p.height, cx: b.left + b.width / 2, cy: b.top + b.height / 2, r: b.right, b: b.bottom, pw: p.width }; });
   const near = (a, b, d = .01) => assert.ok(Math.abs(a - b) < d, `${a} zamiast ${b}`);
   // to samo miejsce liczy silnik: szerokość to 0,22 boku kwadratu o polu zdjęcia
-  let b = await box();
+  const b = await box();
   near(b.w, .22 * Math.sqrt(1.5) / 1.5, .003); near(b.x, .97 * (1 - b.w), .003); near(b.y, .97 * (1 - b.h), .003);
   await shot('znak');
   // przesuwanie, brzeg zdjęcia i zmiana wielkości za róg
   await page.mouse.move(b.cx, b.cy); await page.mouse.down(); await page.mouse.move(b.cx - 300, b.cy - 200, { steps: 4 }); await page.mouse.up(); await page.waitForTimeout(60);
-  let c = await box(); near(c.cx, b.cx - 300, 2); near(c.cy, b.cy - 200, 2);
+  const c = await box(); near(c.cx, b.cx - 300, 2); near(c.cy, b.cy - 200, 2);
   await page.mouse.move(c.r, c.b); await page.mouse.down(); await page.mouse.move(c.r + 120, c.b + 20, { steps: 4 }); await page.mouse.up(); await page.waitForTimeout(60);
-  let d = await box(); near(d.w * d.pw, c.w * c.pw + 120, 3); near(d.x, c.x, .004); near(d.y, c.y, .004);
+  const d = await box(); near(d.w * d.pw, c.w * c.pw + 120, 3); near(d.x, c.x, .004); near(d.y, c.y, .004);
   await page.mouse.move(d.cx, d.cy); await page.mouse.down(); await page.mouse.move(5000, 5000, { steps: 3 }); await page.mouse.up(); await page.waitForTimeout(60);
   assert.deepEqual(await at(() => [M.sign.x, M.sign.y]), [1, 1]);
   await page.keyboard.press('ArrowLeft'); near(await at(() => M.sign.x), .995, .0001);

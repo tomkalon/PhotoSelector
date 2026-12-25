@@ -1,0 +1,23 @@
+name: Sprawdzenie
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # ta sama wersja co na komputerze, żeby nowe reguły Clippy nie psuły starego kodu
+      - run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt
+      - run: rustup default 1.100.1
+      # ten sam skrypt, którego używa się na komputerze
+      - run: powershell -ExecutionPolicy Bypass -File check.ps1 -Window

@@ -39,7 +39,7 @@ function bundle(list, from = origins(list)) {
   for (const x of list) {
     const o = from.get(x) ?? x, all = kin.get(o);
     if (here.has(o) ? x !== o : x !== all[0]) continue;
-    out.push(all.length < 2 ? all : all.sort((a, b) => (b === o) - (a === o) || a.name.localeCompare(b.name, 'pl', { numeric: true })));
+    out.push(all.length < 2 ? all : all.sort((a, b) => +(b === o) - +(a === o) || a.name.localeCompare(b.name, 'pl', { numeric: true })));
   }
   return out;
 }

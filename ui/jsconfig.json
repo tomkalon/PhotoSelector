@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "target": "es2024",
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "types": [],
+    "skipLibCheck": true,
+    "moduleDetection": "legacy",
+    "strict": false
+  },
+  "files": ["globals.d.ts", "versions.js", "app.js", "panel.js", "crop.js", "light.js", "edits.js", "many.js", "import.js", "phone.js", "library.js"]
+}

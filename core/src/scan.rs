@@ -51,6 +51,7 @@ impl Shot {
         Some(format!("{}|{time}|{}|{}", self.name.to_lowercase(), self.subsec, self.camera))
     }
     /// Plik, z którego pokazujemy i oceniamy zdjęcie.
+    #[allow(clippy::expect_used, reason = "`pair` nie tworzy ujęć bez pliku")]
     pub fn source(&self) -> &FileRef {
         self.jpg.as_ref().or(self.raw.as_ref()).expect("ujęcie ma co najmniej jeden plik")
     }

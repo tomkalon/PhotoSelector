@@ -374,12 +374,27 @@ Wymaga Rusta i Visual Studio C++ Build Tools.
 
     cargo build --release        # wynik: target\release\photoselector.exe
     cargo test                   # test Kosza działa na własnych plikach tymczasowych
-    cargo run --release -p photoselector-core --example bench -- <katalog>   # szybkość, tylko czyta zdjęcia
-    node tests/ui.cjs            # opcjonalny test selekcji z atrapą Tauri, wymaga Playwright i Chrome
-    node tests/library.cjs       # to samo dla biblioteki
+    cargo run --release -p photoselector-core --example bench   # szybkość, na sztucznych zdjęciach albo na podanym katalogu
     node tests/phone.cjs         # strona w telefonie z prawdziwym odbieraniem: cargo build --release -p photoselector-phone --example odbior --bins
 
 `photoselector.exe "D:\Zdjęcia\Wyjazd"` otwiera ten katalog od razu do selekcji, z pominięciem biblioteki.
+
+### Sprawdzanie kodu
+
+    .\check.ps1            # wszystko oprócz testów okna
+    .\check.ps1 -Quick     # bez testów
+    .\check.ps1 -Fix       # najpierw poprawia format i to, co da się poprawić samo
+    .\check.ps1 -Window    # dodatkowo testy interfejsu z atrapą Tauri, wymagają Chrome
+
+| Narzędzie | Co robi | Ustawienia |
+|---|---|---|
+| Clippy | błędy i ryzykowne miejsca w Ruście, ostrzeżenie też zatrzymuje | `check.ps1` i początek `lib.rs`/`main.rs` |
+| rustfmt | jednakowy format Rusta | `rustfmt.toml` |
+| TypeScript | typy i literówki w interfejsie, bez zmiany kodu na TypeScript | `ui/jsconfig.json`, `ui/globals.d.ts` |
+| Biome | błędy w JS i CSS | `biome.json` |
+| cargo-deny | znane podatności, licencje i pochodzenie bibliotek | `deny.toml` |
+
+Skrypt sam pobiera brakujące narzędzia do `target\tools`, w ustalonych wersjach i ze sprawdzeniem sumy kontrolnej.
 
 ## Aktualizacje
 

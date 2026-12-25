@@ -19,6 +19,7 @@ const HELP = `<details id="help"><summary>Jak czytać oceny?</summary>
   <p>Analizujemy JPG lub podgląd z RAW-a. Kompresja, odszumianie, faktura i ziarno wpływają na wynik.</p>
 </details>`;
 /** Pomiary, których nie ma wśród pasków oceny. */
+/** @returns {any[][]} */
 function readings(ids) {
   const seen = scales(ids).map(x => x[1]), faces = ids.some(i => S.info[i]?.face != null);
   return [...[['Ostrość', 'sharp'], ['Twarze', 'face'], ['Ekspozycja', 'expo'], ['Czystość', 'clarity'], ['Kadr', 'frame'], ['Kompozycja', 'comp']].filter(([, by]) => !seen.includes(by) && (by !== 'face' || faces)).map(([t, by]) => [t, id => metric(id, by)]),

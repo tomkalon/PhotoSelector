@@ -13,7 +13,6 @@ function fake({ kind }) {
   const sessions = [], shots = [], cams = ['X-S20', 'NIKON Z5_2', ''], lenses = ['XF35mmF1.4 R', 'NIKKOR Z 40mm f/2', ''];
   const places = kind === 'empty' ? [] : [{ path: ROOT, offline: false }];
   if (kind === 'offline') places.push({ path: DISK, offline: true });
-  const marks = {};
   const fill = (root, place, date, n, done, star) => {
     const s = sessions.length, t = Date.parse(date + 'T14:00:00Z') / 1000;
     sessions.push({ id: 100000 + s, root, place, star: !!star, opened: s === 0 ? 50 : s === 3 ? 40 : 0 });
@@ -59,7 +58,7 @@ function fake({ kind }) {
       case 'library_shot': { const x = shots[args.id - 1]; return { session: sessions[x[2]].root, shot: { id: 0, name: x[1], jpg: rel(args.id - 1), raw: { rel: 'RAW\\' + x[1] + '.RAF', size: 3e7 }, settings: { focal: 35, aperture: 1.4, exposure: .004, iso: 400 } } }; }
       case 'library_adopt': { const n = moved.shots; moved = null; rev++; return n; }
       case 'library_forget': moved = null; return;
-      case 'library_purge': { const own = args.ids.map(id => shots[id - 1]); if (own.some(x => x[7] !== 'drop')) throw 'Lista zmieniła się w międzyczasie. Niczego nie zmieniono.'; window.bin = own.map(x => [x, [...x]]); own.forEach(x => { x[7] = null; x[2] = 0; x[11] = 0; }); window.gone = own; for (const x of own) shots[x[0] - 1] = null; rev++; return { moved: own.flatMap(x => args.raw ? ['a.jpg', 'a.raf'] : ['a.jpg']), failed: [], warnings: [] }; }
+      case 'library_purge': { const own = args.ids.map(id => shots[id - 1]); if (own.some(x => x[7] !== 'drop')) throw 'Lista zmieniła się w międzyczasie. Niczego nie zmieniono.'; window.bin = own.map(x => [x, [...x]]); own.forEach(x => { x[7] = null; x[2] = 0; x[11] = 0; }); window.gone = own; for (const x of own) shots[x[0] - 1] = null; rev++; return { moved: own.flatMap(() => args.raw ? ['a.jpg', 'a.raf'] : ['a.jpg']), failed: [], warnings: [] }; }
       case 'library_session': case 'library_purge_session': {
         const at = sessions.findIndex(s => s.id === args.id), own = shots.filter(x => x && x[2] === at); if (at < 0) throw 'Nie ma już tej sesji';
         const count = m => own.filter(x => x[7] === m).length, w = { shots: own.length, files: own.length * 2, size: own.reduce((n, x) => n + x[10], 0), keep: count('keep'), edit: count('edit'), fav: own.filter(x => x[8]).length, others: 0, inner: 0, folder: true, crowded: false, ...window.whole };
@@ -682,7 +681,7 @@ async function camera(browser) {
   await at(() => { IM.fresh = true; camRender(); });
   await page.click(c('see:new')); await at(() => { IM.shown.forEach(p => picks().add(p.handle)); camRender(); });
   await page.click(c('fetch'));
-  await page.waitForSelector('#camera.load .rw').catch(async e => { throw new Error(JSON.stringify(await at(() => [IM.screen, IM.wrong, IM.sending, S.note, K.queue?.run, IM.queue?.run, calls.slice(-6).map(c => c.method), calls.filter(c => c.method === 'report').map(c => c.args.text)]))); });
+  await page.waitForSelector('#camera.load .rw').catch(async () => { throw new Error(JSON.stringify(await at(() => [IM.screen, IM.wrong, IM.sending, S.note, K.queue?.run, IM.queue?.run, calls.slice(-6).map(c => c.method), calls.filter(c => c.method === 'report').map(c => c.args.text)]))); });
   const sent = (await calls('camera_fetch')).at(-1).order;
   assert.deepEqual([sent.items.length, sent.target, sent.place, sent.name, sent.items.every(i => i.jpg && i.session === null)], [119, null, ROOT + '\\Wesele', 'Wigilia 2026', true]);
   assert.ok(sent.need > 119 * 1e7);
@@ -721,7 +720,7 @@ async function camera(browser) {
   await page.click(go('camera'));
   await page.click(c('connect')); await phase('on', { link: 2, seen: 216 });
   await page.click(c('pick')); await page.click(c('see:raw')); await tick(); await shot('aparat-7');
-  const kept = await at(() => T.shots.filter((x, i) => x[2] === 1 && x[7] !== 'drop' && K.card.find(p => p.name === x[1] + '.JPG').raw).length);
+  const kept = await at(() => T.shots.filter(x => x[2] === 1 && x[7] !== 'drop' && K.card.find(p => p.name === x[1] + '.JPG').raw).length);
   assert.deepEqual([await at(() => IM.chosen.length), await text(c('fetch'))], [kept, `Pobierz ${kept} ${await at(n => filesWord(n).split(' ')[1], kept)}`]);
   await page.click(c('fetch')); await page.waitForSelector('#camera.load .rw');
   const raws = (await calls('camera_fetch')).at(-1).order;
@@ -1047,7 +1046,7 @@ async function settings(browser) {
   try {
     const done = await Promise.allSettled(Object.entries(all).filter(([n]) => !wanted.length || wanted.includes(n)).map(async ([n, f]) => { try { await f(browser); } catch (e) { e.message = n + ': ' + e.message; throw e; } }));
     const bad = done.filter(d => d.status === 'rejected');
-    for (const b of bad) console.error(b.reason.stack.split('\n').filter(l => !/^\s+[\[-]|waiting|retrying/.test(l)).slice(0, 14).join('\n') + '\n');
+    for (const b of bad) console.error(b.reason.stack.split('\n').filter(l => !/^\s+[[-]|waiting|retrying/.test(l)).slice(0, 14).join('\n') + '\n');
     if (bad.length) process.exitCode = 1; else console.log('OK: biblioteka (atrapa)');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

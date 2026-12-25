@@ -1,5 +1,6 @@
 'use strict';
 const { invoke } = window.__TAURI__.core;
+/** @type {(id: string) => any} */
 const $ = id => document.getElementById(id);
 const esc = v => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const decimal = n => n.toFixed(1).replace('.', ',');
@@ -8,6 +9,7 @@ const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && 
 
 /** Zapamiętywane między uruchomieniami. Pojedyncza wartość spoza listy nie psuje pozostałych. */
 const DEFAULTS = { sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+/** @type {SelectionState} */
 const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
 const key = id => (S.shots[id].jpg || S.shots[id].raw).rel;
@@ -72,7 +74,7 @@ const ICONS = {
   one: 'M4 5h10v14H4zM17 5h3v6h-3zM17 14h3v5h-3z', two: 'M4 5h7v14H4zM13 5h7v14h-7z', all: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   drop: 'M6.500 6.500l11 11M17.500 6.500l-11 11', keep: 'M5 12.500l4.500 4.500L19 7.500', edit: 'M4.500 19.500l.900-4L16 4.900a1.900 1.900 0 0 1 2.700 0l.400.400a1.900 1.900 0 0 1 0 2.700L8.500 18.600zM14 7l3 3',
   bin: 'M5 7h14M10 4h4M7 7l.700 11.200A2 2 0 0 0 9.700 20h4.600a2 2 0 0 0 2-1.800L17 7', raw: 'M6 3.500h8l4.500 4.500v12.500H6zM14 3.500V8h4.500M9.500 12.500l5 5M14.500 12.500l-5 5',
-  undo: 'M8.500 14 4 9.500 8.500 5M4 9.500h10a5.250 5.250 0 0 1 0 10.500h-3', next: 'M5 12h14M13 6l6 6-6 6', all: 'M8 4h12v12M4 8h12v12H4zM7.500 11.500l5 5M12.500 11.500l-5 5', weaker: 'M4 6h16M4 12h10M4 18h5M16 15.500l4.500 4.500M20.500 15.500 16 20',
+  undo: 'M8.500 14 4 9.500 8.500 5M4 9.500h10a5.250 5.250 0 0 1 0 10.500h-3', next: 'M5 12h14M13 6l6 6-6 6', dropAll: 'M8 4h12v12M4 8h12v12H4zM7.500 11.500l5 5M12.500 11.500l-5 5', weaker: 'M4 6h16M4 12h10M4 18h5M16 15.500l4.500 4.500M20.500 15.500 16 20',
   full: 'M4 9V6.500A2.500 2.500 0 0 1 6.500 4H9M15 4h2.500A2.500 2.500 0 0 1 20 6.500V9M20 15v2.500a2.500 2.500 0 0 1-2.500 2.500H15M9 20H6.500A2.500 2.500 0 0 1 4 17.500V15', small: 'M9 4v2.500A2.500 2.500 0 0 1 6.500 9H4M20 9h-2.500A2.500 2.500 0 0 1 15 6.500V4M15 20v-2.500a2.500 2.500 0 0 1 2.500-2.500H20M4 15h2.500A2.500 2.500 0 0 1 9 17.500V20',
   sharp: 'M12 4.500 20.500 19h-17z', face: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM9 10v.010M15 10v.010M8.500 14.200a4.300 4.300 0 0 0 7 0', expo: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400',
   clarity: 'M6 6v.010M12 5v.010M18 7v.010M8.500 10.500v.010M14.500 10v.010M5 14v.010M11.500 14.500v.010M18.500 13.500v.010M7.500 18.500v.010M14 19v.010M19 18.500v.010', frame: 'M3.500 5h17v14h-17zM8 9.500h8v5H8z', comp: 'M9 4v16M15 4v16M4 9h16M4 15h16',
@@ -240,6 +242,7 @@ const photo = id => `<figure><div class="photo" data-zoom="${id}" title="Kliknij
   <span class="unavailable">Brak pełnego podglądu</span><span class="state"></span>
   <div class="over"></div><div class="cap"></div><div class="badges"></div></div></figure>`;
 
+/** @type {(s?: any) => string} */
 const settings = ({ focal, aperture, exposure, iso } = {}) => [focal && Math.round(focal) + ' mm', aperture && 'f/' + String(+aperture.toFixed(1)).replace('.', ','),
   exposure && (exposure >= .3 ? String(+exposure.toFixed(1)).replace('.', ',') : '1/' + Math.round(1 / exposure)) + ' s', iso && 'ISO ' + iso].filter(Boolean).join(', ');
 
@@ -249,6 +252,7 @@ function guides(id) {
   return `<div class="thirds" style="grid-template:${cols}/${cols}">${'<i></i>'.repeat((at.length + 1) ** 2)}</div>${spot ? `<div class="spot" style="left:${spot[0] * 100}%;top:${spot[1] * 100}%"></div>` : ''}`;
 }
 
+/** @type {(tool: any[], id?: any) => string} */
 const toolButton = ([k, label, on], id) => `<button class="h" data-tool="${k}"${id == null ? '' : ` data-id="${id}"`}${on == null ? '' : ` aria-pressed="${on}"`} aria-label="${label}" title="${label}">${icon(k)}</button>`;
 const viewTools = two => [['solo', `${S.solo ? 'Wróć do okna' : two ? 'Same zdjęcia na całym ekranie' : 'Samo zdjęcie na całym ekranie'} (${hint('solo')})`, !!S.solo], ['zoom', `Powiększ 100% (${hint('zoom')})`, !!S.zoom], ['map', `Mapa ostrości: im większa kropka, tym ostrzej (${hint('map')})`, S.over === 'map'], ['grid', `Linie kompozycji (${hint('grid')})`, S.over === 'grid'], ['info', `${two ? 'Nazwy zdjęć' : 'Napisy na zdjęciach'} (${hint('info')})`, S.caps]];
 /** `l`: litera zdjęcia w porównaniu. Klawisze działają na A, więc przy B ich nie podajemy. */
@@ -462,7 +466,7 @@ function renderWork(s) {
   const other = S.other ?? (isCrop(S.cur, s) ? kinOf(S.cur)[0] : null) ?? rest.find(i => markOf(i) !== 'drop') ?? rest[0];
   const two = S.view === 'two' && other != null, stage = two ? [S.cur, other] : [S.cur], n = list.length;
   if (!$('stage')) put($('main'), `<div id="board"><div id="stage"></div><div id="strip"></div><section id="score" class="glass" aria-label="Ocena i informacje"><div id="sheet" class="sheet"></div></section></div>
-    <div id="dock">${undoButton()}<div id="acts" class="bar" role="group" aria-label="Decyzja o zdjęciu"></div><div id="view2" class="bar" role="group" aria-label="Podgląd obu zdjęć"></div><div class="ends"><button id="weaker" class="bar round" aria-label="Odrzuć tylko słabsze">${icon('weaker')}</button><button id="all" aria-label="Odrzuć wszystkie zdjęcia z serii">${icon('all')}<span>Odrzuć wszystkie</span></button><button id="best" class="main"></button></div></div>`);
+    <div id="dock">${undoButton()}<div id="acts" class="bar" role="group" aria-label="Decyzja o zdjęciu"></div><div id="view2" class="bar" role="group" aria-label="Podgląd obu zdjęć"></div><div class="ends"><button id="weaker" class="bar round" aria-label="Odrzuć tylko słabsze">${icon('weaker')}</button><button id="all" aria-label="Odrzuć wszystkie zdjęcia z serii">${icon('dropAll')}<span>Odrzuć wszystkie</span></button><button id="best" class="main"></button></div></div>`);
   const tall = aspect(S.cur) < 1;
   // panel wyjęty do okna oddaje swoje miejsce zdjęciom
   const free = S.win.open;
@@ -858,7 +862,7 @@ async function busy(text, f) {
 }
 /** Pytanie przed zmianą, której nie da się łatwo cofnąć. `{ hot }` w tekście to ostrzeżenie. Zwraca zgodę; Esc i „Anuluj” to odmowa. */
 let answer = null;
-function ask({ title, text, yes, warn }) {
+function ask({ title, text, yes, warn = false }) {
   $('askTitle').textContent = title;
   $('askText').innerHTML = text.map((t, i) => t.hot ? `<p class="hot">${icon('alert')}<span>${esc(t.hot)}</span></p>` : `<p${i ? ' class="dim"' : ''}>${esc(t)}</p>`).join('');
   $('askYes').textContent = yes; $('askYes').className = warn ? 'warn' : 'main';

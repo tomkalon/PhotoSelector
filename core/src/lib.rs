@@ -1,4 +1,5 @@
 //! Silnik PhotoSelector: odczyt metadanych, parowanie JPG+RAW, ocena zdjęć, serie, kosz.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo, clippy::unimplemented, clippy::dbg_macro))]
 pub mod alike;
 pub mod analyze;
 pub mod backup;

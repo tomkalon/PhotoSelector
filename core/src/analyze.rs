@@ -114,6 +114,7 @@ pub fn shrink_gray(rgb: &RgbImage, w: usize, h: usize) -> Gray {
 }
 
 /// Zmniejszenie w kolorze przez uśrednianie.
+#[allow(clippy::expect_used, reason = "bufor ma dokładnie tyle bajtów, ile wynika z w × h")]
 pub fn shrink_rgb(rgb: &RgbImage, w: u32, h: u32) -> RgbImage {
     let cols = spans(rgb.width() as usize, w as usize);
     let out = spans(rgb.height() as usize, h as usize).into_iter().flat_map(|y| shrink_row(rgb, &cols, y)).collect();
@@ -121,6 +122,7 @@ pub fn shrink_rgb(rgb: &RgbImage, w: u32, h: u32) -> RgbImage {
 }
 
 /// To samo na wszystkich rdzeniach. Nie dla oceny katalogu, która i tak zajmuje je wszystkie innymi zdjęciami.
+#[allow(clippy::expect_used, reason = "bufor ma dokładnie tyle bajtów, ile wynika z w × h")]
 pub(crate) fn shrink_rgb_fast(rgb: &RgbImage, w: u32, h: u32) -> RgbImage {
     let cols = spans(rgb.width() as usize, w as usize);
     let out: Vec<Vec<u8>> = spans(rgb.height() as usize, h as usize).into_par_iter().map(|y| shrink_row(rgb, &cols, y)).collect();
@@ -369,7 +371,7 @@ fn noise_in(w: usize, h: usize, read: impl Fn(usize, usize, &mut [f32])) -> Opti
     for row in 0..ny {
         for col in 0..nx {
             let (left, top) = ((col * w / nx) / TILE * TILE, (row * h / ny) / TILE * TILE);
-            px.chunks_exact_mut(TILE).enumerate().for_each(|(i, r)| read(left, top + i, r));
+            px.as_chunks_mut::<TILE>().0.iter_mut().enumerate().for_each(|(i, r)| read(left, top + i, r));
             let (x, y) = (0, 0);
             // Rozstęp średnich 8 × 8 pozwala odrzucić krawędzie, głębokie cienie
             // i przepalenia niezależnie od szumu pojedynczych pikseli.

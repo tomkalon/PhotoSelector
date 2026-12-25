@@ -1,9 +1,40 @@
 //! Benchmark silnika. Tylko czyta zdjęcia; wyniki zapisuje w katalogu tymczasowym i sprząta po sobie.
+//! Bez podanego katalogu sam robi sztuczne zdjęcia w `target/bench-zdjecia`, zawsze takie same.
 //!
-//!     cargo run --release -p photoselector-core --example bench -- <katalog> [liczba zdjęć]
+//!     cargo run --release -p photoselector-core --example bench -- [katalog] [liczba zdjęć]
+use image::RgbImage;
 use photoselector_core::{analyze::*, crop, faces, meta, scan, store::Store};
 use rayon::prelude::*;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+/// Sztuczne zdjęcia 26 i 40 Mpx: gradient, plamy w kilku skalach, ostre krawędzie i ziarno, żeby JPG ważył tyle co z aparatu.
+fn photos() -> PathBuf {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/bench-zdjecia");
+    std::fs::create_dir_all(&dir).unwrap();
+    (0..16u32).into_par_iter().for_each(|n| {
+        let path = dir.join(format!("BENCH{n:02}.JPG"));
+        if path.exists() { return }
+        let (w, h) = if n % 4 == 3 { (7728, 5152) } else { (6240, 4160) };
+        let mix = |v: u32| { let v = (v ^ (v >> 15)).wrapping_mul(0x2C1B_3C6D); let v = (v ^ (v >> 12)).wrapping_mul(0x297A_2D39); v ^ (v >> 15) };
+        let cell = |x: u32, y: u32, k: u32| (mix((x / k).wrapping_mul(73_856_093) ^ (y / k).wrapping_mul(19_349_663) ^ (n * 7919 + k)) & 255) as f32 / 255.0 - 0.5;
+        let img = RgbImage::from_fn(w, h, |x, y| {
+            // połowa kadru ma szczegóły, reszta to gładkie tło z ziarnem
+            let busy = if (x / 1200 + y / 900 + n) % 2 == 0 { 1.0 } else { 0.08 };
+            let base = 0.25 + 0.5 * y as f32 / h as f32 + busy * (0.30 * cell(x, y, 97) + 0.18 * cell(x, y, 23) + 0.12 * cell(x, y, 6)) + 0.02 * cell(x, y, 1);
+            let tint = 0.12 * cell(x, y, 211);
+            image::Rgb([base + tint, base, base - tint].map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8))
+        });
+        std::fs::write(path, encode_copy_at(&img, 93)).unwrap();
+    });
+    dir
+}
+
+fn encode_copy_at(img: &RgbImage, q: u8) -> Vec<u8> {
+    let mut b = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut b, q).encode_image(img).unwrap();
+    b
+}
 
 /// Mediana i 95. percentyl w milisekundach.
 fn ms(v: &mut [Duration]) -> String {
@@ -14,7 +45,7 @@ fn ms(v: &mut [Duration]) -> String {
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let root = std::path::absolute(a.get(1).expect("podaj katalog ze zdjęciami")).unwrap();
+    let root = std::path::absolute(a.get(1).map_or_else(photos, PathBuf::from)).unwrap();
     let limit: usize = a.get(2).and_then(|v| v.parse().ok()).unwrap_or(24);
     let mut t: Vec<_> = (0..5).map(|_| { let t = Instant::now(); let r = scan::scan(&root); (t.elapsed(), r) }).collect();
     let (shots, errors) = t.pop().unwrap().1;
