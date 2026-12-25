@@ -88,8 +88,8 @@ function draw() {
   $('cropNote').textContent = whole() ? old ? 'Zdjęcie wróci do całego kadru.' : 'Zdjęcie się nie zmieni.' : C.note;
   $('cropSave').disabled = C.wait;
   $('cropCopy').disabled = C.wait || whole();
-  $('cropSave').textContent = whole() ? old ? 'Usuń kadr' : 'Zostaw, jak jest' : 'Zastosuj';
-  $('cropSave').title = whole() ? 'Zamknij (Enter)' : 'Zostaw kadr do zatwierdzenia (Enter)';
+  $('cropSave').textContent = whole() ? old ? 'Usuń kadr' : 'Zostaw, jak jest' : 'Zapisz ustawienia';
+  $('cropSave').title = whole() ? 'Zamknij (Enter)' : 'Zapamiętaj kadr przy zdjęciu, bez zmiany pliku (Enter)';
   put($('cropIdeas'), strip());
   for (const b of $('cropIdeas').children) { b.setAttribute('aria-pressed', !!C.pick && b.dataset.idea === C.pick); b.disabled = !C.ideas; }
 }
@@ -166,7 +166,7 @@ function openCrop(id) {
   $('cropPhoto').src = $('cropResult').firstElementChild.src = url('tview', id);
   $('cropName').textContent = x.name;
   const copies = S.shots.filter(s => !s.raw && s.time === x.time && s.name.startsWith(x.name + '_kadr') && /^\d*$/.test(s.name.slice(x.name.length + 5))).length;
-  C.note = '„Zastosuj” zostawia plik bez zmian. Kadr poczeka na zatwierdzenie w „Poprawki”.' + (copies ? ` Zapisane wcześniej: ${pl(copies, 'kadr', 'kadry', 'kadrów')}.` : '');
+  C.note = '„Zapisz ustawienia” zapamiętuje kadr przy zdjęciu i nie zmienia pliku.' + (copies ? ` Zapisane wcześniej: ${pl(copies, 'kadr', 'kadry', 'kadrów')}.` : '');
   $('crop').hidden = false;
   $('crop').focus();
   $('cropIdeas').scrollLeft = 0;
@@ -177,7 +177,7 @@ function openCrop(id) {
     const w = old.w * C.W, h = old.h * C.H, q = Math.max(w / h, h / w), near = v => Math.abs(q / v - 1) < .01;
     C.tall = w < h;
     C.ratio = near(Math.max(C.W / C.H, C.H / C.W)) ? '' : RATIOS.find(([v]) => +v && near(+v))?.[0] ?? 'free';
-    C.said = 'To kadr, który czeka na zatwierdzenie.';
+    C.said = 'To kadr zapisany w ustawieniach zdjęcia.';
     set(placed(old));
   }
 }
@@ -191,7 +191,7 @@ async function saveCrop(copy = false) {
   const edit = { ...old, crop: full ? null : { angle: r.a, x: r.x / W, y: r.y / H, w: r.w / W, h: r.h / H }, auto_crop: false };
   try {
     if (copy) await saveOne(id, edit, false);
-    else await applyEdits([[id, edit]], full ? `Zdjęcie ${S.shots[id].name} jest znów w całości.` : `Kadr zdjęcia ${S.shots[id].name} czeka w „Poprawki”. Plik na dysku jest bez zmian.`);
+    else await applyEdits([[id, edit]], full ? `Zdjęcie ${S.shots[id].name} jest znów w całości.` : `Kadr jest zapisany w ustawieniach zdjęcia ${S.shots[id].name}. Plik na dysku jest bez zmian.`);
     closeCrop();
   } catch (e) {
     report('zapis kadru: ' + e);

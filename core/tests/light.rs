@@ -66,6 +66,27 @@ fn copy_and_overwrite_are_safe() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Po zapisie wiadomo, że zdjęcie ma już znak wodny, także po następnej poprawce i bez danych EXIF.
+#[test]
+fn saved_file_remembers_its_sign() {
+    let dir = std::env::temp_dir().join(format!("photoselector-signed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let kit = Kit { sign: Some(std::sync::Arc::new(image::RgbaImage::from_pixel(40, 20, image::Rgba([255, 255, 255, 255])))), ..Kit::default() };
+    let sign = Edit { sign: Some(photoselector_core::sign::Sign { name: "Logo".into(), x: 1.0, y: 1.0, size: 0.2, power: 1.0, back: Default::default() }), ..Edit::default() };
+    for (name, exif) in [("A.JPG", Some(exif(1))), ("B.JPG", None)] {
+        let path = dir.join(name);
+        std::fs::write(&path, analyze::encode_copy(&RgbImage::from_pixel(400, 300, image::Rgb([30, 60, 90])), None, exif.as_deref()).unwrap()).unwrap();
+        let (plain, old) = (lit(Light { exposure: 0.5, ..Light::default() }).save(&path, &kit).unwrap(), meta::read(&path).unwrap());
+        let marked = sign.save(&path, &kit).unwrap();
+        let again = lit(Light { exposure: 0.5, ..Light::default() }).save(&marked, &kit).unwrap();
+        assert_eq!([&path, &plain, &marked, &again].map(|p| scan::one(&dir, p).unwrap().signed), [false, false, true, true], "{name}");
+        // komentarz niczego nie psuje: dane zdjęcia i obraz dalej się czytają
+        assert_eq!(meta::read(&marked).unwrap(), meta::Meta { signed: true, dims: old.dims, ..old });
+        assert_eq!(analyze::upright(&std::fs::read(&marked).unwrap()).unwrap().0.dimensions(), (400, 300));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Aparat zapisuje pionowe zdjęcie na boku, z obrotem w EXIF. Poprawiony plik jest już prosty, a ma zostać w swojej serii.
 #[test]
 fn turned_photo_stays_alike_after_a_correction() {

@@ -11,7 +11,9 @@ const MANY = {
 const PARTS = { light: ['Jasność', 'Ekspozycja, światła i cienie'], warm: ['Barwa światła', 'Cieplejsze i chłodniejsze zdjęcia będą podobne'], contrast: ['Kontrast', 'Różnica między jasnymi i ciemnymi miejscami'], style: ['Styl', 'Styl, nasycenie, klarowność i winieta wzoru'] };
 /** Kadry do wyboru dla wszystkich; „best” to ten, który program poleca dla danego zdjęcia. */
 const FRAMES = { best: 'Polecany', level: 'Wyprostowane', thirds: 'Trójpodział', golden: 'Złoty podział', center: 'Centralna', close: 'Bliżej', tall: 'Pion 4:5', wide: 'Szeroki 16:9' };
-const SIGN0 = { x: .97, y: .97, size: .22, power: .8 };
+const SIGN0 = { x: .97, y: .97, size: .22, power: .8, back: 'none' };
+/** Co jest pod znakiem. Rysuje to silnik, więc podgląd jest taki jak zapisany plik. */
+const BACKS = { none: ['Nic', 'Sam znak'], shadow: ['Cień', 'Miękki cień wokół znaku'], outline: ['Obrys', 'Wyraźna obwódka w przeciwnym kolorze'], plate: ['Tło', 'Półprzezroczyste pole pod znakiem'] };
 /** Granica jasności tła, od której używamy znaku na jasne zdjęcia. */
 const BRIGHT = .56;
 let M = null;
@@ -40,14 +42,17 @@ function pickUnits(ids) {
   const end = new RegExp(MANY[M.mode].skip + '\\d*$', 'i'), want = new Set(ids), out = [];
   for (const u of S.series.flatMap(units)) {
     if (!u.some(i => want.has(i))) continue;
-    const free = u.filter(i => S.shots[i].jpg && markOf(i) !== 'drop'), id = free.findLast(i => !end.test(S.shots[i].name));
+    const free = u.filter(i => S.shots[i].jpg && markOf(i) !== 'drop'), plain = i => !end.test(S.shots[i].name),
+      // znak na zdjęciu, które ma go już na stałe, byłby drugim
+      id = (M.mode === 'sign' ? free.findLast(i => !inFile(i)) : null) ?? free.findLast(plain);
     if (id == null || M.mode === 'match' && u.includes(M.pattern?.id)) continue;
-    out.push({ id, had: free.some(i => end.test(S.shots[i].name)) });
+    out.push({ id, had: free.some(i => M.mode === 'sign' ? inFile(i) : !plain(i)) });
   }
   return out;
 }
 const mine = e => M.mode === 'crop' ? hasCrop(e) : M.mode === 'sign' ? !!e?.sign : hasLook(e);
-const own = e => mine(e) && (M.mode === 'crop' ? !e.auto_crop : M.mode === 'match' ? !e.auto_look : false);
+/** To już zrobione i nie zmieniamy tego bez zaznaczenia: ręczny kadr, ręczna korekta albo znak dodany wcześniej. */
+const own = e => mine(e) && (M.mode === 'crop' ? !e.auto_crop : M.mode === 'match' ? !e.auto_look : true);
 const scopes = () => {
   const s = M.from != null && S.series.find(g => g.includes(M.from)), picked = S.shots.map(x => x.id).filter(i => ['keep', 'edit'].includes(markOf(i)));
   return [M.from != null && M.mode === 'sign' && ['one', 'To zdjęcie', [M.from]], s && s.length > 1 && ['series', 'Ta seria', s], picked.length && ['picked', 'Wybrane', picked, 'Zdjęcia oznaczone „Zostaje” i „Do edycji”'], ['all', 'Cała sesja', S.series.flat()]].filter(Boolean);
@@ -57,7 +62,10 @@ function openMany(mode, from = null) {
   if (from != null && !S.shots[from]?.jpg) return;
   const k = readKept('signs', {});
   M = { mode, from, pattern: mode === 'match' ? patternOf() : null, parts: { light: true, warm: true, contrast: true, style: true }, power: 1, kind: 'best', kinds: new Map(), ideas: new Map(), looks: new Map(), grounds: new Map(), tones: new Map(), old: false, seq: 0, on: new Set(), touched: new Map(), list: [], tiles: new Map(), seen: new Set(), going: 0, said: '',
-    sign: { ...SIGN0, ...k.at }, day: k.day ?? null, night: k.night ?? null, slot: 'day', signs: null, pics: new Map(), text: null };
+    sign: { ...SIGN0, ...k.at }, day: k.day ?? null, night: k.night ?? null, slot: 'day', tone: '', held: false, signs: null, pics: new Map(), loading: new Set(), tried: new Set(), text: null };
+  // zdjęcie, które ma już znak, zaczyna od niego
+  const has = mode === 'sign' && from != null && S.edits[from]?.sign;
+  if (has) { const { name, ...at } = has; M.sign = { ...SIGN0, ...at }; M.tone = name === M.night ? 'night' : name === M.day ? 'day' : ''; }
   S.zoom = null;
   M.scope = (from != null && mode === 'sign' ? 'one' : scopes().some(s => s[0] === 'picked') ? 'picked' : 'all');
   $('many').hidden = false;
@@ -86,10 +94,10 @@ function manyFrame() {
     <div id="manyLeft"></div>
     ${M.mode === 'match' ? `<div id="manyParts"><h3>Co ma być podobne</h3>${Object.entries(PARTS).map(([k, [t, tip]]) => `<label title="${tip}"><span>${t}</span><input type="checkbox" data-part2="${k}"></label>`).join('')}</div>${slide('manyPower', 'Siła dopasowania', 0, 1, 'W lewo zdjęcia zmieniają się mniej')}<p class="dim">Każde zdjęcie dostaje własną poprawkę, tak aby razem wyglądały podobnie.</p>` : ''}
     ${M.mode === 'crop' ? '<h3>Jaki kadr</h3><div id="manyKinds"></div><p class="dim">Zdjęcie, które nie ma takiego kadru, zostaje bez zmian.</p>' : ''}
-    ${sign ? `${slide('signSize', 'Wielkość', .04, 1, 'Możesz też przeciągnąć róg znaku na zdjęciu')}${slide('signPower', 'Krycie', .1, 1, 'W lewo znak jest bardziej przezroczysty')}<div id="signSpots" role="group" aria-label="Miejsce znaku">${['góra', 'środek', 'dół'].flatMap((v, y) => ['lewa', 'środek', 'prawa'].map((h, x) => `<button data-spot="${x} ${y}" aria-label="${v}, ${h}"></button>`)).join('')}</div>` : ''}
+    ${sign ? `${slide('signSize', 'Wielkość', .04, 1, 'Możesz też przeciągnąć róg znaku na zdjęciu')}${slide('signPower', 'Krycie', .1, 1, 'W lewo znak jest bardziej przezroczysty')}<h3>Pod znakiem</h3><div id="signBack" class="seg" role="group" aria-label="Pod znakiem">${Object.entries(BACKS).map(([k, [t, tip]]) => `<button data-back="${k}" title="${tip}">${t}</button>`).join('')}</div><h3>Miejsce</h3><div id="signSpots" role="group" aria-label="Miejsce znaku">${['góra', 'środek', 'dół'].flatMap((v, y) => ['lewa', 'środek', 'prawa'].map((h, x) => `<button data-spot="${x} ${y}" aria-label="${v}, ${h}"></button>`)).join('')}</div>` : ''}
     <div class="last"><p id="manySaid" role="status"></p><button id="manyClear" class="soft"></button>
       <div class="twin"><button id="manyCancel" class="soft" title="Zamknij bez zmian (Esc)">Anuluj</button><button id="manyGo" class="main"></button></div></div></aside>
-    <section><div id="manyTop"><p id="manyHint" class="dim"></p>${sign ? '<div id="signTone" class="seg" role="group" aria-label="Znak na tym zdjęciu"></div>' : '<div id="manySee" class="seg" role="group" aria-label="Podgląd"><button data-old="1">Przed</button><button data-old="">Po</button></div>'}<div class="twin"><button class="soft" id="manyAll">Zaznacz wszystkie</button><button class="soft" id="manyNone">Odznacz</button></div><button id="manyReset" class="soft" title="Wróć do ustawień, z którymi otwiera się to okno">Wyzeruj</button></div>
+    <section><div id="manyTop"><p id="manyHint" class="dim"></p>${sign ? '' : '<div id="manySee" class="seg" role="group" aria-label="Podgląd"><button data-old="1">Przed</button><button data-old="">Po</button></div>'}<div class="twin"><button class="soft" id="manyAll">Zaznacz wszystkie</button><button class="soft" id="manyNone">Odznacz</button></div><button id="manyReset" class="soft" title="Wróć do ustawień, z którymi otwiera się to okno">Wyzeruj</button></div>
     ${sign ? '<div id="signStage"><div id="signPhoto"><img id="signImg" alt="Zdjęcie ze znakiem wodnym" draggable="false"><div id="signBox" title="Przeciągnij, żeby przesunąć znak"><img alt="" draggable="false"><b></b></div></div></div>' : ''}
     <div id="manyGrid" class="${sign ? 'tape2' : ''}" tabindex="-1"></div></section>`;
 }
@@ -97,9 +105,11 @@ function manyFrame() {
 function gather() {
   const s = scopes().find(s => s[0] === M.scope) ?? scopes().at(-1);
   M.scope = s[0];
-  M.list = pickUnits(s[2]);
+  // „To zdjęcie” to dokładnie ta wersja, którą widać, chyba że ma już znak na stałe
+  M.list = M.scope === 'one' && !inFile(M.from) ? [{ id: M.from, had: false }] : pickUnits(s[2]);
   M.on = new Set(M.list.filter(({ id, had }) => M.touched.get(id) ?? (M.scope === 'one' || !had && !own(S.edits[id]))).map(x => x.id));
-  if (M.mode === 'sign' && !M.list.some(x => x.id === M.cur)) M.cur = M.list.find(x => x.id === M.from)?.id ?? M.list[0]?.id ?? null;
+  // duże zdjęcie to jedno z tych, które dostaną znak
+  if (M.mode === 'sign' && !M.on.has(M.cur)) M.cur = M.on.has(M.from) ? M.from : [...M.on][0] ?? M.list[0]?.id ?? null;
   const grid = $('manyGrid');
   M.watch.disconnect(); M.seen.clear();
   grid.replaceChildren(...M.list.map(({ id, had }) => {
@@ -107,7 +117,7 @@ function gather() {
     if (!t) {
       const el = document.createElement('div');
       el.className = 'mt'; el.dataset.id = id;
-      el.innerHTML = `<button class="pic" data-tile="${id}"><span class="shot"><img alt="" draggable="false" decoding="async"></span></button><button class="tick" data-tile="${id}" role="checkbox" aria-label="Zmień ${esc(S.shots[id].name)}">${icon('keep')}</button>${M.mode === 'crop' ? `<button class="other soft" data-next="${id}" title="Pokaż inny kadr tego zdjęcia">Inny kadr</button>` : ''}<p><b>${esc(S.shots[id].name)}</b><span class="dim"></span></p>`;
+      el.innerHTML = `<button class="pic" data-tile="${id}"><span class="shot"><img alt="" draggable="false" decoding="async"></span></button><button class="tick" data-tile="${id}" role="checkbox" aria-label="Zmień ${esc(S.shots[id].name)}">${icon('keep')}</button>${M.mode === 'crop' ? `<button class="other soft" data-next="${id}" title="Pokaż inny kadr tego zdjęcia">Inny kadr</button>` : ''}${M.mode === 'sign' ? `<button class="other soft" data-swap="${id}" title="Na tym zdjęciu użyj drugiego znaku">Drugi znak</button><span class="tag letter" role="img" aria-label="Ma już znak wodny" title="Ma już znak wodny">${icon('sign')}</span>` : ''}<p><b>${esc(S.shots[id].name)}</b><span class="dim"></span></p>`;
       t = { el, had, key: '', src: null };
       M.tiles.set(id, t);
     }
@@ -142,12 +152,13 @@ function editFor(id) {
 const words = id => {
   const w = wanted(id), e = S.edits[id], t = M.tiles.get(id);
   if (w === null) return 'dobieram…';
+  if (M.mode === 'sign' && !M.on.has(id) && hasSign(id)) return 'ma już znak';
   if (t.had && !M.on.has(id)) return { match: 'ma już korektę', crop: 'ma już kadr', sign: 'ma już kopię ze znakiem' }[M.mode];
   if (own(e) && !M.on.has(id)) return M.mode === 'crop' ? 'ma już Twój kadr' : 'ma już Twoją korektę';
   if (!w) return M.mode === 'sign' ? '' : 'bez zmian';
   if (M.mode === 'match') return lookWords(w) || (w.color.style ? 'tylko styl' : 'drobna zmiana');
   if (M.mode === 'crop') return [IDEAS[w.kind][0], turned2(w.crop.angle)].filter(Boolean).join(', ');
-  return M.day && M.night ? w.name === M.day ? 'znak dzienny' : 'znak nocny' : '';
+  return M.day && M.night ? toneFor(id) === 'day' ? 'znak dzienny' : 'znak nocny' : '';
 };
 const turned2 = a => Math.abs(a) >= .05 ? `obrót ${signed(a)}` : '';
 
@@ -165,8 +176,8 @@ function drawMany() {
   $('manyClear').hidden = !back.length;
   $('manyClear').textContent = `${{ match: 'Cofnij korektę', crop: 'Usuń kadr', sign: 'Zdejmij znak' }[M.mode]} z zaznaczonych (${back.length})`;
   $('manyClear').disabled = M.wait;
-  $('manySaid').textContent = M.said || (choose ? '' : 'Pliki na dysku się nie zmienią. Poprawki zatwierdzisz potem w „Poprawki”.');
-  $('manyHint').textContent = choose ? 'Kliknij zdjęcie, do którego mają pasować pozostałe.' : M.mode === 'sign' ? M.scope === 'one' ? 'Przeciągnij znak w dowolne miejsce. Róg zmienia wielkość.' : `Zaznaczone zdjęcia: ${on.length} z ${list.length}. Kliknij zdjęcie, żeby zobaczyć na nim znak.` : `Zaznaczone zdjęcia: ${on.length} z ${list.length}. Odznacz te, których nie chcesz zmieniać.`;
+  $('manySaid').textContent = M.said || (choose ? '' : 'Zapisze się w ustawieniach zdjęć. Pliki na dysku się nie zmienią.');
+  $('manyHint').textContent = choose ? 'Kliknij zdjęcie, do którego mają pasować pozostałe.' : M.mode === 'sign' ? M.scope === 'one' ? M.cur != null && inFile(M.cur) ? 'Ten plik ma już znak na stałe. Nowy będzie drugim.' : 'Przeciągnij znak w dowolne miejsce. Róg zmienia wielkość.' : `Zaznaczone zdjęcia: ${on.length} z ${list.length}. ${list.some(i => !M.on.has(i) && (M.tiles.get(i).had || hasSign(i))) ? 'Te, które mają już znak, są odznaczone.' : 'Kliknij zdjęcie, żeby zobaczyć na nim znak.'}` : `Zaznaczone zdjęcia: ${on.length} z ${list.length}. Odznacz te, których nie chcesz zmieniać.`;
   if (M.mode === 'match') {
     for (const c of document.querySelectorAll('[data-part2]')) c.checked = M.parts[c.dataset.part2];
     $('manyPower').value = M.power; $('manyPowerText').textContent = Math.round(M.power * 100) + '%';
@@ -191,6 +202,7 @@ function drawTile(id) {
   const t = M.tiles.get(id), on = M.on.has(id), img = t.el.querySelector('img');
   t.el.classList.toggle('off', !on && !(M.mode === 'match' && !M.pattern));
   t.el.classList.toggle('sel', M.mode === 'sign' && id === M.cur);
+  t.el.classList.toggle('signed', M.mode === 'sign' && hasSign(id));
   t.el.querySelector('.tick').setAttribute('aria-checked', on);
   const said = t.el.querySelector('p span'), text = M.mode === 'match' && !M.pattern ? '' : words(id);
   if (said.textContent !== text) said.textContent = text;
@@ -200,7 +212,8 @@ function drawTile(id) {
   }
   if (M.mode === 'sign') {
     let m = t.el.querySelector('.mark');
-    const w = on && wanted(id), pic = w && M.pics.get(w.name);
+    const w = on && wanted(id), pic = w && face(w.name);
+    t.el.querySelector('.other').hidden = !(M.day && M.night);
     if (!pic) return m?.remove();
     if (!m) { m = new Image(); m.className = 'mark'; m.alt = ''; t.el.querySelector('.shot').append(m); }
     if (m.src !== pic.src) m.src = pic.src;
@@ -219,9 +232,10 @@ function boxStyle(el, id, pic) {
 
 /** Obrazy kafelków: tylko te na ekranie i najwyżej cztery naraz. */
 function pump() {
-  const kind = M.mode === 'crop' ? 'tthumb' : M.mode === 'sign' ? 'mthumb' : 'thumb';
   for (const { id } of M.list) {
     if (!M.seen.has(id)) continue;
+    // odznaczone zdjęcie pokazuje znak, który już ma
+    const kind = M.mode === 'crop' ? 'tthumb' : M.mode === 'sign' && M.on.has(id) ? 'mthumb' : 'thumb';
     const t = M.tiles.get(id), img = t.el.querySelector('img'), look = M.mode === 'match' && M.pattern && !M.old && M.on.has(id) && editFor(id);
     if (M.mode !== 'crop') img.parentNode.style.setProperty('--q', aspect(id).toFixed(4));
     if (!look) {
@@ -279,7 +293,7 @@ async function applyMany() {
   M.wait = true; drawMany();
   try {
     if (mode === 'sign') keepSigns();
-    await applyEdits(changes, `${{ match: 'Dopasowano do wzoru', crop: 'Skadrowano', sign: 'Dodano znak wodny' }[mode]}: ${pl(n, 'zdjęcie', 'zdjęcia', 'zdjęć')}. Pliki na dysku są bez zmian, dopóki nie zatwierdzisz poprawek.`);
+    await applyEdits(changes, `${{ match: 'Dopasowano do wzoru', crop: 'Skadrowano', sign: 'Dodano znak wodny' }[mode]}: ${pl(n, 'zdjęcie', 'zdjęcia', 'zdjęć')}. To ustawienia zdjęć, pliki na dysku są bez zmian.`);
     if (scope !== 'one') S.view = 'fix';
     closeMany();
   } catch (e) { report('poprawki wielu zdjęć: ' + e); if (M) { M.wait = false; M.said = String(e); drawMany(); } }
@@ -301,7 +315,7 @@ function resetMany() {
   M.touched.clear(); M.said = '';
   if (M.mode === 'match') Object.assign(M, { parts: { light: true, warm: true, contrast: true, style: true }, power: 1, old: false });
   if (M.mode === 'crop') { M.kind = 'best'; M.kinds.clear(); M.old = false; }
-  if (M.mode === 'sign') { M.sign = { ...SIGN0 }; M.tones.clear(); }
+  if (M.mode === 'sign') { M.sign = { ...SIGN0 }; M.tones.clear(); M.tone = ''; M.held = false; }
   if (M.mode === 'match') M.looks.clear();
   gather();
 }
@@ -327,43 +341,67 @@ function choosePattern(id) {
 }
 
 /* Znak wodny */
+/** Obraz znaku razem z cieniem, obrysem albo tłem. Zanim się wczyta, sam znak. */
+const face = name => name ? M.pics.get(M.sign.back === 'none' ? name : name + '|' + M.sign.back) ?? M.pics.get(name) : undefined;
+async function readSign(at, name, back) {
+  const key = back === 'none' ? name : name + '|' + back;
+  if (at.pics.has(key) || at.loading.has(key)) return;
+  at.loading.add(key);
+  try {
+    const src = URL.createObjectURL(new Blob([await invoke('sign_file', { name, back })], { type: 'image/png' })), i = new Image();
+    i.src = src; await i.decode();
+    if (M === at) at.pics.set(key, { src, w: i.naturalWidth, h: i.naturalHeight }); else URL.revokeObjectURL(src);
+  } catch (e) { report('znak: ' + e); } finally { at.loading.delete(key); }
+}
+/** Znak zostaje tej samej wielkości, a cień albo tło wystaje poza niego. */
+async function setBack(back) {
+  const at = M, names = [M.day, M.night].filter(Boolean), was = face(names[0])?.w;
+  M.wait = true;
+  await Promise.all(names.map(n => readSign(at, n, back)));
+  if (M !== at) return;
+  M.wait = false; M.sign.back = back;
+  const now = face(names[0])?.w;
+  if (was && now) M.sign.size = Math.max(.04, Math.min(1, M.sign.size * now / was));
+  drawMany(); work();
+}
+/** Ten sam wybór dla wszystkich zaznaczonych. Pojedyncze zdjęcia można potem zmienić na kafelku. */
+function setTone(tone) { M.tones.clear(); M.tone = tone; M.held = false; if (tone) M.slot = tone; drawMany(); work(); }
 function keepSigns() { writeKept('signs', { day: M.day, night: M.night, at: M.sign }); }
 /** Znak dla zdjęcia: nazwa, '' gdy żaden nie jest wybrany, albo null, gdy nie znamy jeszcze jasności tła. */
-function signFor(id) {
+function signFor(id) { const t = toneFor(id); return t && M[t]; }
+/** Które z dwóch miejsc: „day”, „night”, '' albo null, jak wyżej. */
+function toneFor(id) {
   const { day, night } = M;
-  if (!day || !night) return day || night || '';
-  const tone = M.tones.get(id); if (tone) return M[tone];
+  if (!day || !night) return day ? 'day' : night ? 'night' : '';
+  const tone = M.tones.get(id) || M.tone; if (tone) return tone;
   const g = M.grounds.get(id); if (g === undefined) return null;
-  if (!g) return night;
-  const pic = M.pics.get(day) ?? M.pics.get(night); if (!pic) return null;
+  if (!g) return 'night';
+  const pic = face(day) ?? face(night); if (!pic) return null;
   const n = Math.sqrt(g.length), b = signPlace(id, pic), cells = (from, size) => [Math.min(n - 1, Math.floor(from * n)), Math.max(Math.floor(from * n) + 1, Math.min(n, Math.ceil((from + size) * n)))];
   const [x0, x1] = cells(b.x, b.w), [y0, y1] = cells(b.y, b.h);
   let sum = 0;
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) sum += g[y * n + x];
-  return sum / ((x1 - x0) * (y1 - y0)) / 255 > BRIGHT ? day : night;
+  return sum / ((x1 - x0) * (y1 - y0)) / 255 > BRIGHT ? 'day' : 'night';
 }
 async function loadSigns() {
   const at = M;
   try {
     const names = await invoke('sign_list');
-    await Promise.all(names.filter(n => !at.pics.has(n)).map(async n => {
-      try {
-        const src = URL.createObjectURL(new Blob([await invoke('sign_file', { name: n })], { type: 'image/png' })), i = new Image();
-        i.src = src; await i.decode();
-        at.pics.set(n, { src, w: i.naturalWidth, h: i.naturalHeight });
-      } catch (e) { report('znak: ' + e); }
-    }));
-    if (M !== at) { for (const p of at.pics.values()) URL.revokeObjectURL(p.src); return; }
+    await Promise.all([...names.map(n => readSign(at, n, 'none')), ...(at.sign.back === 'none' ? [] : names.filter(n => n === at.day || n === at.night).map(n => readSign(at, n, at.sign.back)))]);
+    if (M !== at) return;
     M.signs = names;
     for (const k of ['day', 'night']) if (M[k] && !M.pics.has(M[k])) M[k] = null;
   } catch (e) { if (M !== at) return; M.signs = []; M.said = String(e); }
   drawMany(); work();
 }
 function drawSign() {
-  const id = M.cur, pic = n => n && M.pics.get(n);
+  const id = M.cur, pic = n => n && M.pics.get(n), used = id != null && signFor(id);
+  // zaznaczone jest to miejsce, którego znak widać, więc wybór z listy od razu zmienia zdjęcie
+  if (M.day && M.night && !M.held && used) M.slot = toneFor(id);
   if (!M.signs) put($('manyLeft'), '<p class="dim">Wczytuję znaki…</p>');
-  else put($('manyLeft'), `<div id="signSlots">${[['day', 'Na jasne zdjęcia'], ['night', 'Na ciemne zdjęcia']].map(([k, t]) => `<div><button data-slot="${k}" class="${k}" aria-pressed="${M.slot === k}" title="${t}. Kliknij, a potem wybierz znak z listy.">${pic(M[k]) ? `<img alt="${esc(M[k])}" src="${pic(M[k]).src}">` : icon('plus')}</button><span>${t}</span>${M[k] ? `<button class="x" data-empty="${k}" aria-label="Usuń z tego miejsca" title="Usuń z tego miejsca">${icon('drop')}</button>` : ''}</div>`).join('')}</div>
-    <p class="dim">${M.day && M.night ? 'Program wybiera znak według jasności miejsca pod nim.' : M.day || M.night ? 'Ten znak trafi na wszystkie zdjęcia. Drugi możesz dodać na zdjęcia o innym tle.' : 'Wybierz znak z listy, wczytaj logo albo wpisz podpis.'}</p>
+  else put($('manyLeft'), `<div id="signSlots">${[['day', 'Dzienny, na jasne tło'], ['night', 'Nocny, na ciemne tło']].map(([k, t]) => `<div><button data-slot="${k}" class="${k}" aria-pressed="${M.slot === k}" title="${M[k] ? 'Użyj tego znaku. Inny wybierzesz potem z listy.' : 'Kliknij, a potem wybierz znak z listy albo wczytaj logo.'}">${pic(M[k]) ? `<img alt="${esc(M[k])}" src="${pic(M[k]).src}">` : icon('plus')}</button><span>${t}</span>${M[k] ? `<button class="x" data-empty="${k}" aria-label="Usuń z tego miejsca" title="Usuń z tego miejsca">${icon('drop')}</button>` : ''}</div>`).join('')}</div>
+    ${M.day && M.night ? `<div id="signTone" class="seg" role="group" aria-label="Który znak">${[['', 'Auto', 'Program wybiera według jasności tła'], ['day', 'Dzienny', 'Ten znak na wszystkich zaznaczonych zdjęciach'], ['night', 'Nocny', 'Ten znak na wszystkich zaznaczonych zdjęciach']].map(([k, t, tip]) => `<button data-tone2="${k}" title="${tip}">${t}</button>`).join('')}</div>` : ''}
+    <p class="dim">${M.day && M.night ? M.tone ? `${M.tone === 'day' ? 'Dzienny' : 'Nocny'} znak trafi na ${M.scope === 'one' ? 'to zdjęcie' : 'wszystkie zaznaczone zdjęcia'}.` : 'Program wybiera znak według jasności miejsca pod nim.' : M.day || M.night ? 'Ten znak trafi na wszystkie zdjęcia. Drugi możesz dodać na zdjęcia o innym tle.' : 'Wybierz znak z listy, wczytaj logo albo wpisz podpis.'}</p>
     ${M.signs.length ? `<div id="signList">${M.signs.filter(n => M.pics.has(n)).map(n => `<span><button data-sign="${esc(n)}" title="${esc(n)}"><img alt="${esc(n)}" src="${M.pics.get(n).src}"></button><button class="x" data-unsign="${esc(n)}" aria-label="Usuń znak ${esc(n)}" title="Usuń ten znak z programu">${icon('drop')}</button></span>`).join('')}</div>` : ''}
     <div class="twin"><button id="signLoad" class="soft" title="Najlepiej PNG albo SVG z przezroczystym tłem">Wczytaj logo</button><button id="signText" class="soft" aria-expanded="${!!M.text}">Wpisz podpis</button></div>
     ${M.gone ? `<div class="twin"><span class="dim">Znak jest w Koszu</span><button id="signUndo" class="soft">Cofnij</button></div>` : ''}
@@ -373,10 +411,14 @@ function drawSign() {
   $('signSize').value = M.sign.size; $('signSizeText').textContent = Math.round(M.sign.size * 100) + '%';
   $('signPower').value = M.sign.power; $('signPowerText').textContent = Math.round(M.sign.power * 100) + '%';
   for (const b of $('signSpots').children) { const [x, y] = b.dataset.spot.split(' ').map(v => [.03, .5, .97][v]); b.setAttribute('aria-pressed', Math.abs(M.sign.x - x) < .015 && Math.abs(M.sign.y - y) < .015); }
-  const both = M.day && M.night;
-  put($('signTone'), [['', 'Auto', 'Według jasności tła'], ['day', 'Dzienny', 'Znak na jasne zdjęcia'], ['night', 'Nocny', 'Znak na ciemne zdjęcia']].map(([k, t, tip]) => `<button data-tone2="${k}" title="${tip}">${t}</button>`).join(''));
-  $('signTone').hidden = !both || id == null;
-  for (const b of $('signTone').children) b.setAttribute('aria-pressed', (M.tones.get(id) ?? '') === b.dataset.tone2);
+  for (const b of document.querySelectorAll('[data-tone2]')) b.setAttribute('aria-pressed', M.tone === b.dataset.tone2);
+  for (const b of $('signBack').children) b.setAttribute('aria-pressed', M.sign.back === b.dataset.back);
+  // nowo wybrany znak dostaje ten sam cień albo tło; raz nieudane nie jest powtarzane
+  for (const n of M.sign.back === 'none' || !M.signs ? [] : [M.day, M.night]) {
+    const at = M, k = n + '|' + M.sign.back; if (!n || M.pics.has(k) || M.tried.has(k)) continue;
+    M.tried.add(k);
+    readSign(at, n, M.sign.back).then(() => { if (M === at && at.pics.has(k)) drawMany(); });
+  }
   $('manyAll').parentNode.hidden = M.scope === 'one';
   $('manyGrid').hidden = M.scope === 'one';
   $('signStage').hidden = id == null;
@@ -385,7 +427,7 @@ function drawSign() {
   if ($('signImg').getAttribute('src') !== src) $('signImg').src = src;
   if (!M.stageWatch) { M.stageWatch = new ResizeObserver(() => M && fitSign()); M.stageWatch.observe($('signStage')); }
   fitSign();
-  const p = pic(signFor(id) || M.day || M.night), box = $('signBox');
+  const p = face(used || M.day || M.night), box = $('signBox');
   box.hidden = !p;
   if (p) { const i = box.firstElementChild; if (i.src !== p.src) i.src = p.src; boxStyle(box, id, p); box.style.opacity = ''; i.style.opacity = M.sign.power; }
 }
@@ -424,7 +466,7 @@ async function addLogo(file) {
     if (M !== at) return;
     M[M.slot] = name; M.said = '';
     // następny znak trafi w drugie, puste miejsce
-    const other = M.slot === 'day' ? 'night' : 'day'; if (!M[other]) M.slot = other;
+    const other = M.slot === 'day' ? 'night' : 'day'; if (!M[other]) { M.slot = other; M.held = true; }
     keepSigns();
   } catch (e) { report('logo: ' + e); if (M === at) M.said = String(e.message ?? e); } finally { URL.revokeObjectURL(src); }
   if (M === at) loadSigns();
@@ -463,7 +505,7 @@ async function dropSign(name) {
     if (M !== at) return;
     M.gone = { name, slots: ['day', 'night'].filter(k => M[k] === name) };
     for (const k of M.gone.slots) M[k] = null;
-    const p = M.pics.get(name); M.pics.delete(name); if (p) URL.revokeObjectURL(p.src);
+    for (const [k, p] of [...M.pics]) if (k === name || k.startsWith(name + '|')) { M.pics.delete(k); M.tried.delete(k); URL.revokeObjectURL(p.src); }
     keepSigns();
   } catch (e) { if (M === at) M.said = String(e); }
   if (M === at) { M.wait = false; loadSigns(); }
@@ -486,7 +528,7 @@ async function undoSign() {
 function dragSign(e) {
   if (e.button || !M || M.wait || !e.target.closest('#signBox')) return;
   e.preventDefault();
-  const box = $('signBox'), room = $('signPhoto').getBoundingClientRect(), pic = M.pics.get(signFor(M.cur) || M.day || M.night), at = M;
+  const box = $('signBox'), room = $('signPhoto').getBoundingClientRect(), pic = face(signFor(M.cur) || M.day || M.night), at = M;
   if (!pic) return;
   const grip = e.target.tagName === 'B', p0 = signPlace(M.cur, pic), s0 = { ...M.sign }, x0 = e.clientX, y0 = e.clientY, hold = v => Math.max(0, Math.min(1, v)), part = (from, size) => size > .999 ? .5 : hold(from / (1 - size));
   box.setPointerCapture(e.pointerId);
@@ -542,10 +584,17 @@ $('many').addEventListener('click', e => {
   else if ('old' in d) { M.old = !!d.old; drawMany(); }
   else if (d.kind) { M.kind = d.kind; M.kinds.clear(); drawMany(); }
   else if (d.spot) { const [x, y] = d.spot.split(' ').map(v => [.03, .5, .97][v]); Object.assign(M.sign, { x, y }); drawMany(); }
-  else if ('tone2' in d) { M.tones.set(M.cur, d.tone2); drawMany(); }
-  else if (d.slot) { M.slot = d.slot; drawMany(); }
-  else if (d.sign) { M[M.slot] = d.sign; keepSigns(); drawMany(); work(); }
-  else if (d.empty) { M[d.empty] = null; M.slot = d.empty; keepSigns(); drawMany(); }
+  else if ('tone2' in d) setTone(d.tone2);
+  else if (d.back) setBack(d.back);
+  else if (d.swap) {
+    const id = +d.swap, now = toneFor(id); if (now === null) return;
+    M.tones.set(id, now === 'day' ? 'night' : 'day');
+    M.on.add(id); M.touched.set(id, true); M.cur = id; M.held = false;
+    drawMany();
+  }
+  else if (d.slot) { if (M.day && M.night) setTone(d.slot); else { M.slot = d.slot; M.held = true; drawMany(); } }
+  else if (d.sign) { M[M.slot] = d.sign; M.held = false; keepSigns(); drawMany(); work(); }
+  else if (d.empty) { M[d.empty] = null; M.slot = d.empty; M.held = true; M.tone = ''; keepSigns(); drawMany(); }
   else if (d.unsign) dropSign(d.unsign);
   else if (d.face) { M.text.face = d.face; drawMany(); }
   else if (b.id === 'signUndo') undoSign();

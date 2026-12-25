@@ -597,7 +597,7 @@ fn show_log() -> Result<usize, String> {
 
 /// `/<rodzaj>/<tura>/<numer>`, rodzaj to `thumb`, `view` (rozmiar ekranu) lub `full`, z poprawką, która czeka na zatwierdzenie.
 /// Przedrostki `o`, `c`, `t` i `m` opisuje `edits::part`.
-/// Z literą `l` na początku to zdjęcia z biblioteki, a zamiast tury jest numer uruchomienia.
+/// Z literą `l` na początku to zdjęcia z biblioteki, a zamiast tury jest numer uruchomienia. Czwarta część adresu mówi, że zdjęcie ma zapisane ustawienia.
 /// Z literą `d` to pliki pobrane z aparatu, a zamiast tury jest numer kolejki.
 fn locate<'a>(app: &App, path: &'a str) -> Option<(&'a str, PathBuf, FileRef)> {
     let mut it = path.trim_start_matches('/').split('/');
@@ -620,7 +620,7 @@ fn image(app: &App, path: &str) -> Option<Vec<u8>> {
     }
     let (kind, root, file) = locate(app, path)?;
     let mut at = path.trim_start_matches('/').split('/').skip(1);
-    let edit = if kind.starts_with(['l', 'd']) { None } else { edits::of(app, at.next()?.parse().ok()?, at.next()?.parse().ok()?) };
+    let edit = if kind.starts_with('l') { at.nth(2).and_then(|_| app.store.edit(&root, &file)).filter(photoselector_core::edit::Edit::valid) } else if kind.starts_with('d') { None } else { edits::of(app, at.next()?.parse().ok()?, at.next()?.parse().ok()?) };
     let (kind, edit) = edits::part(kind, edit);
     let path = root.join(&file.rel);
     let _task = log::task(format!("obraz {kind} {}", path.display()));

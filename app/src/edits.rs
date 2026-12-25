@@ -54,7 +54,7 @@ pub fn of(app: &App, turn: u64, id: usize) -> Option<Edit> {
 
 /// Styl i znak wodny z poprawki.
 fn kit(app: &App, e: &Edit) -> Result<Kit, String> {
-    Ok(Kit { lut: app.luts.of(&e.color)?, sign: e.sign.as_ref().map(|s| app.signs.get(&s.name)).transpose()? })
+    Ok(Kit { lut: app.luts.of(&e.color)?, sign: e.sign.as_ref().map(|s| app.signs.get(&s.name, s.back)).transpose()? })
 }
 
 /// Gotowy obraz z poprawką. `full`: w jakości zapisu, do oglądania w skali 100%.
@@ -65,7 +65,7 @@ pub fn show(app: &App, bytes: &[u8], mut e: Edit, full: bool) -> Result<Vec<u8>,
             e.color.style.clear();
             None
         }),
-        sign: e.sign.as_ref().and_then(|s| app.signs.get(&s.name).ok()),
+        sign: e.sign.as_ref().and_then(|s| app.signs.get(&s.name, s.back).ok()),
     };
     let (img, icc) = analyze::upright(bytes)?;
     let img = e.apply(img, &kit)?;
@@ -189,7 +189,8 @@ fn overwrite(app: &App, root: &Path, file: &FileRef, id: usize, edit: &Edit, kit
     let mut p = lock(&app.project);
     let p = p.as_mut().ok_or("Nie otwarto katalogu")?;
     let old = p.shots[id].clone();
-    let shot = Shot { jpg: Some(new.clone()), ..old.clone() };
+    let signed = photoselector_core::meta::read(&path).is_ok_and(|m| m.signed);
+    let shot = Shot { jpg: Some(new.clone()), signed, ..old.clone() };
     Arc::make_mut(&mut p.shots)[id] = shot.clone();
     p.pairs.forget(id);
     match rated {

@@ -7,7 +7,7 @@ const mb = n => n >= 1e9 ? decimal(n / 1e9) + ' GB' : n >= 1e6 ? decimal(n / 1e6
 const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c);
 
 /** Zapamiętywane między uruchomieniami. Pojedyncza wartość spoza listy nie psuje pozostałych. */
-const DEFAULTS = { sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', zoom: ' ', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w' }, over: '', details: false, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+const DEFAULTS = { sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', solo: 'f' }, over: '', details: false, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
 const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
 const key = id => (S.shots[id].jpg || S.shots[id].raw).rel;
@@ -79,6 +79,7 @@ const ICONS = {
   light: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400',
   color: 'M12 3.500a4.800 4.800 0 1 0 0 9.600 4.800 4.800 0 0 0 0-9.600zM8.300 10.200a4.800 4.800 0 1 0 0 9.600 4.800 4.800 0 0 0 0-9.600zM15.700 10.200a4.800 4.800 0 1 0 0 9.600 4.800 4.800 0 0 0 0-9.600z',
   crop: 'M7 3v11.500a2.500 2.500 0 0 0 2.500 2.500H21M3 7h11.500A2.500 2.500 0 0 1 17 9.500V21', swap: 'M4 9h14M14 5l4 4-4 4M20 16H6M10 12l-4 4 4 4',
+  solo: 'M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6',
   zoom: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16.500 16.500 21 21M11 8v6M8 11h6', map: 'M4 8.500V6.500A2.500 2.500 0 0 1 6.500 4h2M15.500 4h2A2.500 2.500 0 0 1 20 6.500v2M20 15.500v2a2.500 2.500 0 0 1-2.500 2.500h-2M8.500 20h-2A2.500 2.500 0 0 1 4 17.500v-2M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   grid: 'M9 4v16M15 4v16M4 9h16M4 15h16', info: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 11.500V16M12 8v.010',
 };
@@ -157,13 +158,15 @@ function flag(id) {
 const tag = m => m ? `<span class="tag ${m}">${icon(m)}${MARKS[m]}</span>` : '';
 /** Krzyżyk i ptaszek na zdjęciu. */
 const quickButtons = id => [['drop', 'Odrzuć'], ['keep', 'Zostaw']].map(([k, label]) => `<button class="bar round k-${k}" data-${k}="${id}" aria-pressed="${markOf(id) === k}" aria-label="${label} ${esc(S.shots[id].name)}" title="${label}">${icon(k)}</button>`).join('');
+/** Nazwa kopii, przy której napis wersji to już „Ze znakiem”. */
+const SAYS_SIGN = /_znak\d*$/i;
 const versionTag = (id, u) => `<span class="tag">${versionName(u.map(i => S.shots[i]), S.shots[id])}</span>`;
 /** Małe zdjęcie. `quick`: przyciski do decyzji bez otwierania. `kin`: wersje, jeśli jest ich kilka, `folded`: czy są zwinięte. */
 function card(id, { tied = false, kin = null, folded = false, quick = false, tall = false, link = true } = {}) {
   const m = markOf(id), name = S.shots[id].name;
   return { id, cls: `card${m === 'drop' ? ' drop' : ''}${id === S.cur ? ' sel' : ''}${aspect(id) < 1 !== tall ? ' whole' : ''}${kin && link ? folded ? ' pile' : ' kin' : ''}`,
     html: `<button class="open" data-pick="${id}" title="${esc(key(id))}" aria-label="${esc(name)}, ocena ${metric(id, S.sort)}${m ? ', ' + MARKS[m] : ''}">${thumb(id)}</button>
-    <div class="badges">${tag(m)}${fixTag(id)}${kin && (!folded || quick) ? versionTag(id, kin) : ''}${tied && !m ? '<span class="tag tied">Równorzędne</span>' : ''}</div>
+    <div class="badges">${tag(m)}${fixTag(id)}${kin && (!folded || quick) ? versionTag(id, kin) : ''}${signTag(id, kin && (!folded || quick) && SAYS_SIGN.test(name), true)}${tied && !m ? '<span class="tag tied">Równorzędne</span>' : ''}</div>
     <div class="foot${quick ? '' : ' free'}"><b class="num">${metric(id, S.sort)}</b>${kin ? gained(id, kin) : ''}<span class="flag">${flag(id)}</span></div>
     ${kin && link ? folded ? pileButton(kin.length, `data-fold="${id}"`) + (quick ? '' : switchOf(kin, id)) : quick ? knot(`data-fold="${id}"`) : '' : ''}
     ${quick ? `<div class="quick">${quickButtons(id)}</div>` : ''}` };
@@ -250,7 +253,7 @@ function dress(stage, list) {
   stage.forEach((id, i) => {
     const el = box[i], x = S.shots[id], m = markOf(id), tools = el.querySelector('.tools'), kin = kinOf(id);
     put(el.querySelector('.cap'), `<b class="num">${metric(id, S.sort)}</b><span><b>${esc(x.name)}${flag(id) ? ` <span class="note">${flag(id)}</span>` : ''}</b>${S.sort === 'total' || S.sort === 'time' ? '' : `<span class="note">${labels[S.sort]}</span> `}${settings(x.settings) || esc(x.camera)}</span>`);
-    put(el.querySelector('.badges'), (stage.length > 1 ? `<span class="tag letter">${'AB'[i]}</span>` : '') + tag(m) + fixTag(id) + (kin && (stage.length > 1 || id !== kin[0]) ? versionTag(id, kin) : '')
+    put(el.querySelector('.badges'), (stage.length > 1 ? `<span class="tag letter">${'AB'[i]}</span>` : '') + tag(m) + fixTag(id) + (kin && (stage.length > 1 || id !== kin[0]) ? versionTag(id, kin) : '') + signTag(id, kin && (stage.length > 1 || id !== kin[0]) && SAYS_SIGN.test(x.name))
       + (list.length > 1 && top.includes(id) ? `<span class="tag">${top.length > 1 ? 'Równorzędne najlepsze' : 'Najlepsze w serii'}</span>` : '')
       + (x.warning ? `<span class="tag note" title="${esc(x.warning)}">Sprawdź pliki</span>` : ''));
     // dolny pasek dotyczy tylko zdjęcia A, więc w porównaniu każde ma własne przyciski
@@ -271,7 +274,7 @@ function dress(stage, list) {
       ? `<div class="map" style="grid-template:repeat(${c.map.length / c.cols},1fr)/repeat(${c.cols},1fr)">${c.map.map(v => `<i style="width:${Math.round(Math.max(0, (v - 30) / 70) ** 1.6 * 62)}%"></i>`).join('')}</div>` : '');
     if (i === stage.length - 1) {
       if (!tools) el.insertAdjacentHTML('beforeend', '<div class="bar tools" role="group" aria-label="Narzędzia podglądu"></div>');
-      put(el.querySelector('.tools'), [['zoom', `Powiększ 100% (${hint('zoom')})`, !!S.zoom], ['map', `Mapa ostrości: im większa kropka, tym ostrzej (${hint('map')})`, S.over === 'map'], ['grid', `Linie kompozycji (${hint('grid')})`, S.over === 'grid'], ['info', `Szczegóły oceny i pliki (${hint('info')})`, S.details], ...(x.jpg ? [['crop', `Kadruj JPG (${hint('crop')})`, false], ['light', `Popraw światło JPG (${hint('light')})`, false], ['color', `Styl i kolor JPG (${hint('color')})`, false], ['sign', `Znak wodny (${hint('sign')})`, false]] : [])]
+      put(el.querySelector('.tools'), [['solo', `${S.solo ? 'Wróć do okna' : 'Samo zdjęcie na całym ekranie'} (${hint('solo')})`, !!S.solo], ['zoom', `Powiększ 100% (${hint('zoom')})`, !!S.zoom], ['map', `Mapa ostrości: im większa kropka, tym ostrzej (${hint('map')})`, S.over === 'map'], ['grid', `Linie kompozycji (${hint('grid')})`, S.over === 'grid'], ['info', `Informacje o pliku i dokładne pomiary (${hint('info')})`, S.details], ...(x.jpg ? [['crop', `Kadruj JPG (${hint('crop')})`, false], ['light', `Popraw światło JPG (${hint('light')})`, false], ['color', `Styl i kolor JPG (${hint('color')})`, false], ['sign', `Znak wodny (${hint('sign')})`, false]] : [])]
         .map(([k, label, on]) => `<button class="h" data-tool="${k}" aria-pressed="${on}" aria-label="${label}" title="${label}">${icon(k)}</button>`).join(''));
     } else tools?.remove();
   });
@@ -289,7 +292,7 @@ const scales = ids => {
   return [['Ostrość', 'sharp'], ['Twarze', 'face'], ['Ekspozycja', 'expo'], ['Czystość', 'clarity'], ['Kadr', 'frame'], ['Kompozycja', 'comp']].filter(x => used.has(x[1]));
 };
 
-/** Ocena w skrócie. Pełne wyniki i pliki są w szczegółach. */
+/** Ocena w skrócie. Pozostałe pomiary i pliki są w informacjach o zdjęciu. */
 function renderScore(ids, list) {
   if (ids.length > 1) {
     const [a, b] = ids;
@@ -326,16 +329,28 @@ function renderDetails(ids, list) {
   const percent = v => v == null ? '–' : (v > 0 && v < .0005 ? '<0,1' : decimal(v * 100)) + '%';
   const fallback = S.use.clarity && ids.some(i => S.info[i] && S.info[i].clarity == null);
   const faces = ids.some(i => S.info[i]?.face != null);
+  // punkty z panelu oceny powtarzamy tylko wtedy, gdy ich nie widać
+  const near = !S.solo && $('score').querySelector('.bars').getBoundingClientRect().right <= $('side').getBoundingClientRect().left, seen = near ? scales(ids).map(x => x[1]) : [];
+  const bars = [['Ostrość', 'sharp'], ['Twarze', 'face'], ['Ekspozycja', 'expo'], ['Czystość', 'clarity'], ['Kadr', 'frame'], ['Kompozycja', 'comp']].filter(([, by]) => !seen.includes(by) && (by !== 'face' || faces));
+  const facts = [['Data', x.time != null && `${day(x.time)}, ${hour(x.time)}`], ['Aparat', x.camera], ['Obiektyw', x.lens], ['Ustawienia', settings(x.settings)], ['Wymiary', a && `${a.width} × ${a.height}`]].filter(f => f[1]);
   const names = { sharp: 'ostrość', face: 'twarze', expo: 'ekspozycja', clarity: 'czystość', frame: 'kadr', comp: 'kompozycja' };
   const formula = ids.map((id, i) => {
     const p = S.info[id] ? parts(S.info[id]) : [];
     return p.length ? `${compare ? 'AB'[i] + ': ' : 'Liczy się: '}${p.map(x => `${names[x[0]]} ${Math.round(x[1] / weigh(p) * 100)}%`).join(', ')}.` : '';
   }).filter(Boolean).join('<br>');
   put($('side'), `<div class="title"><h2>${compare ? 'Porównanie' : esc(x.name)}</h2><button class="soft" data-tool="info">Zamknij</button></div>
+  <div class="facts">${compare ? '<h2>Zdjęcie A</h2>' : ''}
+  ${facts.map(([t, v]) => `<div class="row"><span>${t}</span><span>${esc(v)}</span></div>`).join('')}
+  ${placesOf(S.cur).map(([dir, list]) => `<p class="where">${esc(dir)}</p>${list.map(f => `<div class="row"><span>${esc(f.name)}</span><span>${mb(f.size)}</span></div>`).join('')}`).join('')}
+  <button class="soft" data-show="${S.cur}" title="Otwórz ten folder w Eksploratorze z zaznaczonym zdjęciem">Pokaż w folderze</button>
+  <p class="dim">${x.jpg && x.raw ? 'Oznaczenie obejmuje oba pliki.' : x.jpg ? 'Bez pliku RAW.' : 'Podgląd z RAW-a, bez JPG.'}</p>${x.warning ? `<p class="note">${esc(x.warning)}</p>` : ''}</div>
+  <div><h2>${compare ? 'Ocena zdjęcia A' : 'Dlaczego taka ocena'}</h2><p>${esc(why(S.cur, list))}</p>
+  ${compare ? `<h2 class="second">Ocena zdjęcia B</h2><p>${esc(why(ids[1], list))}</p>` : ''}</div>
   <div class="scores${compare ? ' pair' : ''}">
+    <h2>${near ? 'Pomiary poza oceną' : 'Ocena'}</h2>
     ${compare ? row('', (_, i) => `<b>${i ? 'B' : 'A'}</b>`) : ''}
-    <div class="measure total"><span>Ocena łączna</span>${cells(id => metric(id, 'total'))}</div>
-    ${bar('Ostrość', 'sharp')}${faces ? bar('Twarze', 'face') : ''}${bar('Ekspozycja', 'expo')}${bar('Czystość', 'clarity')}${bar('Kadr', 'frame')}${bar('Kompozycja', 'comp')}
+    ${near ? '' : `<div class="measure total"><span>Ocena łączna</span>${cells(id => metric(id, 'total'))}</div>`}
+    ${bars.map(([t, by]) => bar(t, by)).join('')}
     <div class="readings">
       ${row('Szum σ ↓', id => metric(id, 'noise'))}
       ${row('Prześwietlenia', id => percent(S.info[id]?.blown))}
@@ -351,13 +366,6 @@ function renderDetails(ids, list) {
       <p>Analizujemy JPG lub podgląd z RAW-a. Kompresja, odszumianie, faktura i ziarno wpływają na wynik.</p>
     </details>
   </div>
-  <div><h2>${compare ? 'Ocena zdjęcia A' : 'Dlaczego taka ocena'}</h2><p>${esc(why(S.cur, list))}</p>
-  ${compare ? `<h2 class="second">Ocena zdjęcia B</h2><p>${esc(why(ids[1], list))}</p>` : ''}</div>
-  <div><h2>${compare ? 'Pliki zdjęcia A' : 'Pliki tego ujęcia'}</h2>
-  <p class="dim">${[x.camera, a && `${a.width} × ${a.height}`].filter(Boolean).map(esc).join(', ')}</p>
-  ${placesOf(S.cur).map(([dir, list]) => `<p class="where">${esc(dir)}</p>${list.map(f => `<div class="row"><span>${esc(f.name)}</span><span>${mb(f.size)}</span></div>`).join('')}`).join('')}
-  <button class="soft" data-show="${S.cur}" title="Otwórz ten folder w Eksploratorze z zaznaczonym zdjęciem">Pokaż w folderze</button>
-  <p class="dim">${x.jpg && x.raw ? 'Oznaczenie obejmuje oba pliki.' : x.jpg ? 'Bez pliku RAW.' : 'Podgląd z RAW-a, bez JPG.'}</p>${x.warning ? `<p class="note">${esc(x.warning)}</p>` : ''}</div>
   ${x.copies.length ? `<div><h2>Inne wersje</h2>${x.copies.map(c => `<div class="row"><span>${esc(c)}</span></div>`).join('')}<p class="dim">Te pliki zostaną na dysku.</p></div>` : ''}`);
   $('help').open = !!S.help;
   $('help').ontoggle = e => { if (e.target.isConnected) S.help = e.target.open; };
@@ -367,6 +375,7 @@ const progress = () => S.info.filter(Boolean).length + Object.keys(S.failed).len
 
 /** Komunikat. `act` to przycisk obok niego: { note, label, run }, dopóki widać ten sam tekst. */
 function note() {
+  if (S.note) wake();
   $('notice').hidden = !S.note; $('message').textContent = S.note;
   const on = !!S.note && S.act?.note === S.note;
   $('noteAct').hidden = !on;
@@ -378,6 +387,7 @@ function render() {
   $('updates').checked = S.updates; $('only').checked = S.only; $('pairs').checked = S.pairs; $('show').value = S.show;
   $('showHelp').textContent = { jpg: 'Para JPG + RAW to jedno zdjęcie. RAW-y, które nie mają JPG, są ukryte. W selekcji znajdziesz je w „RAW bez JPG”.', raw: 'Widać tylko zdjęcia, które mają RAW.', all: 'Para JPG + RAW to jedno zdjęcie. Widać też RAW-y, które nie mają JPG.' }[S.show];
   renderKeys();
+  if (S.solo && (S.lib || S.cur == null || S.view !== 'one' && S.view !== 'two')) solo(false);
   if (S.lib) return;
   const drop = dropped(), edits = marked('edit'), lone = lonely();
   // w katalogu z samymi RAW-ami brak JPG jest zwyczajny
@@ -540,7 +550,7 @@ function fit() {
   }
   const want = (whole ? h : (h - 24) * 2 / 3 + 12) * aspect(S.cur);
   const most = lay === 'n1' ? w - Math.max(260, w * .26) : w * (lay[0] === 'p' ? .55 : .68);
-  requestAnimationFrame(() => b.querySelectorAll('.photo').forEach(p => p.classList.toggle('slim', p.clientWidth < 600)));
+  requestAnimationFrame(() => b.querySelectorAll('.photo').forEach(p => p.classList.toggle('slim', p.clientWidth < 660)));
   b.style.setProperty('--big', Math.round(Math.max(w * .4, Math.min(want, most))) + 'px');
 }
 
@@ -757,6 +767,7 @@ function toggle(tool) {
   if (tool === 'crop') return openCrop(S.view === 'two' ? shownLast() : S.cur);
   if (tool === 'light' || tool === 'color') return openLight(S.view === 'two' ? shownLast() : S.cur, tool);
   if (tool === 'sign') return openMany('sign', S.view === 'two' ? shownLast() : S.cur);
+  if (tool === 'solo') { solo(!S.solo); return render(); }
   if (tool === 'zoom') S.zoom = S.zoom ? null : { x: .5, y: .5 };
   else if (tool === 'info') S.details = !S.details;
   else { S.over = S.over === tool ? '' : tool; S.zoom = null; }
@@ -777,8 +788,9 @@ function recall() {
   for (const k in USES) if (typeof old.use?.[k] === 'boolean') S.use[k] = old.use[k];
   for (const k in S.tones) if (['plain', 'keep', 'auto', 'own'].includes(old.tones?.[k])) S.tones[k] = old.tones[k];
   if (!Object.values(S.use).some(Boolean)) S.use = { ...DEFAULTS.use };
-  const keys = { ...DEFAULTS.keys }, own = Object.keys(keys).filter(a => old.keys?.[a]);
+  const keys = { ...DEFAULTS.keys }, own = Object.keys(keys).filter(a => old.keys?.[a] && !(a === 'zoom' && old.keys[a] === ' ' && !old.keys.next));
   for (const a of own) keys[a] = old.keys[a];
+  // spacja powiększała do wersji 0.8.0, a teraz przechodzi do następnego zdjęcia bez decyzji
   // nowa czynność w programie nie może zabrać klawisza, który ktoś sam przypisał
   for (const a in keys) if (!own.includes(a) && own.some(o => keys[o] === keys[a])) keys[a] = [...'qwertyuiopasdfghjklzxcvbnm'].find(k => !Object.values(keys).includes(k));
   if (new Set(Object.values(keys)).size === Object.keys(keys).length && Object.values(keys).every(k => typeof k === 'string' && usable(k))) S.keys = keys;
@@ -792,8 +804,8 @@ function reset() {
   showOnly(S.show);
   refresh().catch(showError);
 }
-const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', zoom: 'powiększ', info: 'szczegóły', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło', color: 'styl i kolor', sign: 'znak wodny' };
-const FIXED = { '← →': 'zdjęcie', '↑ ↓': 'seria', F11: 'pełny ekran' };
+const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', next: 'następne bez decyzji', zoom: 'powiększ', info: 'szczegóły', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło', color: 'styl i kolor', sign: 'znak wodny', solo: 'samo zdjęcie' };
+const FIXED = { '← →': 'każde zdjęcie serii', '↑ ↓': 'seria', F11: 'całe okno' };
 const NAMES = { ' ': 'Spacja', delete: 'Del', enter: 'Enter', backspace: 'Backspace', insert: 'Ins', pageup: 'PgUp', pagedown: 'PgDn', home: 'Home', end: 'End' };
 const hint = action => NAMES[S.keys[action]] ?? S.keys[action].toUpperCase();
 /** Klawisz, który można przypisać. Pozostałe mają stałe znaczenie w programie, w oknie albo w systemie. */
@@ -830,10 +842,44 @@ function step(d, toFree = false) {
     if (id != null) { S.cur = id; return; }
   }
 }
+/** Zdjęcia serii dla strzałek ← →. Ze stosu najpierw wersja z wierzchu, a potem te schowane pod nią. */
+const route = series => units(series).flatMap(u => {
+  if (u.length < 2 || !isFolded(keyOf(u))) return u;
+  const top = front(u.map(id => S.shots[id]), keyOf(u), x => markOf(x.id) === 'drop').id;
+  return [top, ...u.filter(id => id !== top)];
+});
+/** Strzałki ← → krążą po serii, żeby dało się porównywać na przemian. Serię zmieniają ↑ ↓, a także ← →, gdy ma jedno zdjęcie. */
 function move(d) {
-  const l = (S.view === 'two' ? ranked : lineup)(current()), n = l[l.indexOf(S.cur) + d];
-  if (n != null) S.cur = n; else step(d);
+  const s = current(), l = S.view === 'two' ? ranked(s) : route(s), n = l[(l.indexOf(S.cur) + d + l.length) % l.length];
+  if (l.length < 2) step(d); else show(n);
   render();
+}
+/** W porównaniu zdjęcie z prawej zamienia się miejscem, zamiast stać po obu stronach. */
+function show(id) {
+  if (S.other === id) S.other = S.cur;
+  S.cur = id;
+}
+/** Następne zdjęcie bez decyzji, także w dalszych seriach. Po ostatnim szuka od początku. */
+function nextFree() {
+  const l = shown().flatMap(s => S.view === 'two' ? ranked(s) : route(s)), i = l.indexOf(S.cur);
+  const n = [...l.slice(i + 1), ...l.slice(0, i)].find(x => !markOf(x));
+  if (n != null) show(n);
+  else S.note = markOf(S.cur) ? 'Wszystkie zdjęcia mają już decyzję.' + (dropped().length ? ' Odrzucone przeniesiesz do Kosza w zakładce „Odrzucone”.' : '') : 'To ostatnie zdjęcie bez decyzji.';
+  render();
+}
+/** Samo zdjęcie na całym ekranie. Narzędzia i napisy pojawiają się po ruchu myszy albo naciśnięciu klawisza. */
+function solo(on) {
+  if (!!S.solo === on) return;
+  S.solo = on;
+  document.body.classList.toggle('solo', on);
+  if (on) wake(); else document.body.classList.remove('awake');
+  if (!S.full) invoke('fullscreen', { on }).catch(showError);
+}
+let nap = null;
+function wake() {
+  if (!S.solo) return;
+  document.body.classList.add('awake');
+  clearTimeout(nap); nap = setTimeout(() => document.body.classList.remove('awake'), 2200);
 }
 
 async function busy(text, f) {
@@ -1012,6 +1058,8 @@ document.addEventListener('error', e => {
   if (e.target.matches?.('img.full')) e.target.parentNode?.classList.add('broken');
 }, true);
 document.addEventListener('mousemove', e => {
+  // po zmianie zdjęcia przeglądarka sama zgłasza ruch myszy, która stoi w miejscu
+  if (e.movementX || e.movementY) wake();
   const b = S.zoom && e.target.closest('.photo'); if (!b) return;
   const r = b.getBoundingClientRect(); S.zoom = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; pan();
 });
@@ -1046,15 +1094,17 @@ document.addEventListener('keydown', e => {
   if (S.lib) { if ($('busy').hidden) (IM.open ? camKey : libKey)(e); return; }
   if (!$('crop').hidden || !$('light').hidden || !$('many').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open || $('ask').open) return;
   const k = e.key.toLowerCase();
+  wake();
   if (k === 'escape' && !$('tools').hidden) return options(false);
   if (k === 'escape' && S.details) return toggle('info');
   if (k === 'escape' && S.zoom) return toggle('zoom');
+  if (k === 'escape' && S.solo) return toggle('solo');
   if (k === 'escape' && S.full) return fullscreen(false);
   if (k === 'escape') return openLibrary();
   if (k === S.keys.undo) { e.preventDefault(); return undo(); }
   if ((S.view !== 'one' && S.view !== 'two') || S.cur == null) return;
   const own = Object.keys(S.keys).find(a => S.keys[a] === k);
-  const decide = { keep: () => keep(S.cur), edit: () => toEdit(S.cur), drop: () => drop(S.cur), best, weaker, all: dropAll };
+  const decide = { keep: () => keep(S.cur), edit: () => toEdit(S.cur), drop: () => drop(S.cur), best, weaker, all: dropAll, next: nextFree };
   const act = { arrowright: () => move(1), arrowleft: () => move(-1), arrowdown: () => { step(1); render(); }, arrowup: () => { step(-1); render(); } }[k]
     ?? (own && (() => e.repeat || (decide[own] ?? (() => toggle(own)))()));
   if (!act || ((k === ' ' || k === 'enter') && e.target.closest('button,input,summary'))) return;

@@ -8,7 +8,12 @@ const flatLight = l => !l || Object.values(l).every(v => !v);
 const hasCrop = e => !!e?.crop, hasLook = e => !!e && !(flatLight(e.light) && (!e.color || dull(e.color)));
 const emptyEdit = e => !hasCrop(e) && !hasLook(e) && !e?.sign;
 const fixed = () => Object.keys(S.edits).map(Number);
-const fixTag = id => S.edits[id] ? '<span class="tag fixed" title="Plik na dysku jest bez zmian. Ocena dotyczy zdjęcia sprzed poprawki. Zatwierdzisz ją u góry okna, w „Poprawki”.">Z poprawką</span>' : '';
+/** Znak wodny czeka w poprawkach albo jest już na stałe w pliku. Pliki z wersji 0.8.0 poznajemy po nazwie. */
+const hasSign = id => !!S.edits[id]?.sign || inFile(id);
+const inFile = id => !!S.shots[id].signed || SAYS_SIGN.test(S.shots[id].name);
+/** `said`: nazwa wersji już mówi o znaku. Na małym zdjęciu wystarcza ikona. */
+const signTag = (id, said, small) => hasSign(id) && !said ? `<span class="tag signed${small ? ' letter' : ''}" role="img" aria-label="Ma znak wodny" title="Ma znak wodny">${icon('sign')}${small ? '' : 'Ze znakiem'}</span>` : '';
+const fixTag = id => S.edits[id] ? '<span class="tag fixed" title="To zapisane ustawienia, plik na dysku jest bez zmian. Ocena dotyczy zdjęcia sprzed poprawki.">Z poprawką</span>' : '';
 
 /** Różnica w EV i barwie zwykłymi słowami, np. „−0,8 EV, chłodniej”. */
 function lookWords({ light: l, color: c }) {
@@ -124,6 +129,7 @@ async function fixClick(what, id) {
   if (what === 'copies') return approveAll(false);
   if (what === 'over') return approveAll(true);
   if (what === 'none') return dropFixes();
+  if (what === 'stay') { S.view = 'all'; say(`Ustawienia są zapisane przy zdjęciach: ${fixed().length}. Pliki na dysku są bez zmian.`); return render(); }
   if (what === 'tick') S.skip.has(id) ? S.skip.delete(id) : S.skip.add(id);
   else if (what === 'open') { S.cur = id; topVersion(id); S.view = 'one'; }
   else if (what === 'undo') { try { await applyEdits([[id, null]], `Cofnięto poprawkę zdjęcia ${S.shots[id].name}.`); } catch (e) { return showError(e); } }
@@ -132,8 +138,8 @@ async function fixClick(what, id) {
 
 function renderFix(ids) {
   const on = new Set(chosen()), n = on.size;
-  put($('page'), `${head(ids.length ? 'Poprawki do zatwierdzenia' : 'Nie ma poprawek do zatwierdzenia', ids.length ? `<button class="soft" data-fix="none">Usuń wszystkie</button><button class="soft" data-fix="over"${n ? '' : ' disabled'} title="Poprzednie wersje trafią do Kosza Windows">Nadpisz oryginały</button><button class="main" data-fix="copies"${n ? '' : ' disabled'}>Zapisz jako kopie (${n})</button>` : '')}
-  <p class="lead">${ids.length ? 'Zdjęcia na dysku są jeszcze bez zmian. Zapiszą się tylko zaznaczone. Najedź na zdjęcie, żeby zobaczyć oryginał.' : 'Popraw światło, kolor albo kadr zdjęcia i wybierz „Zastosuj”. Tu zatwierdzisz potem wszystkie naraz.'}</p>
+  put($('page'), `${head(ids.length ? 'Zdjęcia z poprawkami' : 'Nie ma zdjęć z poprawkami', ids.length ? `<button class="soft" data-fix="none">Usuń wszystkie</button><button class="soft" data-fix="over"${n ? '' : ' disabled'} title="Poprzednie wersje trafią do Kosza Windows">Nadpisz oryginały</button><button class="soft" data-fix="copies"${n ? '' : ' disabled'} title="Nowe pliki obok oryginałów">Zapisz jako kopie (${n})</button><button class="main" data-fix="stay" title="Pliki zostają bez zmian, a program pamięta poprawki">Zostaw jako ustawienia</button>` : '')}
+  <p class="lead">${ids.length ? 'Poprawki są już zapisane w ustawieniach zdjęć, a pliki na dysku są bez zmian. Możesz tak zostawić. Gotowe pliki powstaną, gdy zapiszesz zaznaczone jako kopie albo nadpiszesz oryginały.' : 'Popraw światło, kolor albo kadr zdjęcia i wybierz „Zapisz ustawienia”. Tu znajdziesz wszystkie takie zdjęcia.'}</p>
   <div class="review fixes">${ids.map(id => `<div class="card${on.has(id) ? '' : ' off'}">
     <div class="duo2"><img loading="lazy" decoding="async" alt="${esc(S.shots[id].name)} z poprawką" src="${url('thumb', id)}"><img class="was" loading="lazy" decoding="async" alt="" src="${url('othumb', id)}"><span class="tag">Oryginał</span>
       <button class="tick" data-fix="tick" data-id="${id}" role="checkbox" aria-checked="${on.has(id)}" aria-label="Zatwierdź ${esc(S.shots[id].name)}" title="${on.has(id) ? 'Nie zapisuj tego zdjęcia' : 'Zapisz to zdjęcie razem z innymi'}">${icon('keep')}</button></div>

@@ -68,8 +68,9 @@ struct SessionRow {
     opened: u64,
 }
 
-/// numer, nazwa, sesja, czas, proporcje, aparat, obiektyw, oznaczenie, ulubione, ocena, bajty, rodzaje plików, bajty RAW-a, który ma JPG
-type Row = (u32, String, usize, i64, f32, usize, usize, Option<Mark>, bool, Option<u8>, u64, u8, u64);
+/// numer, nazwa, sesja, czas, proporcje, aparat, obiektyw, oznaczenie, ulubione, ocena, bajty, rodzaje plików, bajty RAW-a, który ma JPG,
+/// znacznik zapisanych ustawień albo zero
+type Row = (u32, String, usize, i64, f32, usize, usize, Option<Mark>, bool, Option<u8>, u64, u8, u64, u32);
 
 #[derive(Default, Serialize)]
 struct Data {
@@ -279,6 +280,7 @@ impl Library {
             *names[kind].entry(name.to_string()).or_insert(n)
         };
         let mut marks = app.store.mark_files();
+        let edited = app.store.edits().is_ok_and(|e| !e.is_empty());
         let mut v = View::default();
         for (place, sessions) in parts.into_iter().enumerate() {
             v.data.places.push(PlaceRow { path: saved.places[place].clone(), offline: offline.contains(&saved.places[place]), gone: gone.contains(&saved.places[place]) });
@@ -296,8 +298,11 @@ impl Library {
                     let id = self.id(format!("{}|{}|{}", library::low(&s.root.join(&f.rel)), f.size, f.mtime));
                     v.spots.insert(id, (at, shot.id));
                     let kinds = shot.files().fold(0, |k, f| k | match photoselector_core::meta::ext(Path::new(&f.rel)).as_str() { "raf" => 2, "nef" => 4, "arw" => 8, _ => 1 });
-                    v.data.shots.push((id, shot.name.clone(), at, shot.time.unwrap_or(f.mtime as i64 / 1000), shot.ratio.unwrap_or(1.5).clamp(0.3, 4.0), number(0, &shot.camera), number(1, &shot.lens),
-                        known.get(&f.rel).copied(), saved.photos.contains(&library::heart(&s.root, shot)), scores.get(&app.store.stamp(&s.root, f)).map(|v| v.round() as u8), shot.files().map(|f| f.size).sum(), kinds, shot.raw.as_ref().filter(|_| shot.jpg.is_some()).map_or(0, |f| f.size)));
+                    // zdjęcie z zapisanymi ustawieniami wygląda tu tak samo jak w selekcji
+                    let edit = if edited { app.store.edit(&s.root, f).filter(|e| e.valid() && !e.is_none()) } else { None };
+                    let shape = edit.as_ref().and_then(|e| e.crop).map_or(1.0, |c| c.w / c.h);
+                    v.data.shots.push((id, shot.name.clone(), at, shot.time.unwrap_or(f.mtime as i64 / 1000), (shot.ratio.unwrap_or(1.5) * shape).clamp(0.3, 4.0), number(0, &shot.camera), number(1, &shot.lens),
+                        known.get(&f.rel).copied(), saved.photos.contains(&library::heart(&s.root, shot)), scores.get(&app.store.stamp(&s.root, f)).map(|v| v.round() as u8), shot.files().map(|f| f.size).sum(), kinds, shot.raw.as_ref().filter(|_| shot.jpg.is_some()).map_or(0, |f| f.size), edit.map_or(0, |e| e.stamp())));
                 }
                 let (id, low) = (self.session_id(&s.root), library::low(&s.root));
                 v.data.sessions.push(SessionRow { id, root: s.root.clone(), place, star: saved.sessions.contains(&low), opened: opened.get(&low).copied().unwrap_or(0) });
@@ -1396,6 +1401,33 @@ mod tests {
         raf.extend((jpg.len() as u32).to_be_bytes());
         raf.extend(jpg);
         raf
+    }
+
+    /// Zapisane ustawienia widać też w bibliotece, a adres bez znacznika to zawsze zdjęcie z dysku.
+    #[test]
+    fn saved_settings_show_in_the_library() {
+        use photoselector_core::{RgbImage, analyze, crop::Crop, edit::Edit};
+        let dir = std::env::temp_dir().join(format!("photoselector-lib-look-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let place = dir.join("zdjecia");
+        std::fs::create_dir_all(&place).unwrap();
+        let img = RgbImage::from_fn(300, 200, |x, y| [x as u8, y as u8, 90].into());
+        std::fs::write(place.join("a.jpg"), analyze::encode_copy(&img, None, None).unwrap()).unwrap();
+        let app = App::new(store::Store::new(dir.join("dane")).unwrap(), 1, false).unwrap();
+        app.library.change(&app, |s| { s.add(&place); }).unwrap();
+        app.library.scan(&app);
+        let row = || lock(&app.library.view).data.shots[0].clone();
+        let (id, plain) = (row().0, row().13);
+        let size = |look: &str| analyze::upright(&crate::image(&app, &format!("/lthumb/1/{id}{look}")).unwrap()).unwrap().0.dimensions();
+        assert_eq!((plain, size("")), (0, (300, 200)));
+        let file = lock(&app.library.view).sessions[0].shots[0].jpg.clone().unwrap();
+        let keep = |e: Option<Edit>| { app.store.keep_edits(&place, &[(file.clone(), e)]).unwrap(); app.library.build(&app); row() };
+        let half = keep(Some(Edit { crop: Some(Crop { w: 0.5, ..Crop::FULL }), ..Edit::default() }));
+        assert!(half.13 != 0 && (half.4 - 0.75).abs() < 0.01, "{} {}", half.4, half.13);
+        assert_eq!((size(&format!("/{}", half.13)), size("")), ((150, 200), (300, 200)));
+        assert_ne!(keep(Some(Edit { crop: Some(Crop { w: 0.6, ..Crop::FULL }), ..Edit::default() })).13, half.13);
+        assert_eq!(keep(None).13, 0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Prawdziwy Kosz, ale wyłącznie na plikach utworzonych przez test w katalogu tymczasowym.

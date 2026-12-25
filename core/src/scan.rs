@@ -32,6 +32,8 @@ pub struct Shot {
     /// Proporcje z EXIF, zanim zdjęcie zostanie otwarte.
     pub ratio: Option<f32>,
     pub settings: Settings,
+    /// Plik ma już na stałe znak wodny dodany w programie.
+    pub signed: bool,
 }
 
 impl Shot {
@@ -179,6 +181,7 @@ pub fn pair(found: Vec<Found>) -> Vec<Shot> {
             lens: f.meta.lens.clone(),
             ratio: f.meta.ratio(),
             settings: f.meta.settings,
+            signed: f.meta.signed,
         });
     };
     for files in by.values() {

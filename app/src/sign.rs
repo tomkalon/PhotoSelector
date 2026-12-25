@@ -1,6 +1,6 @@
 //! Znaki wodne: lista, dodawanie i to, co interfejs musi wiedzieć o zdjęciu, żeby wybrać znak dzienny albo nocny.
 use crate::{App, Shared, edits, jpg, log};
-use photoselector_core::{analyze, edit::Edit};
+use photoselector_core::{analyze, edit::Edit, sign::Back};
 use rayon::prelude::*;
 
 #[tauri::command(async)]
@@ -8,10 +8,10 @@ pub fn sign_list(app: Shared) -> Vec<String> {
     app.signs.list()
 }
 
-/// Obraz znaku.
+/// Obraz znaku, z cieniem, obrysem albo tłem, jeśli podano.
 #[tauri::command(async)]
-pub fn sign_file(name: String, app: Shared) -> Result<tauri::ipc::Response, String> {
-    app.signs.file(&name).map(tauri::ipc::Response::new)
+pub fn sign_file(name: String, back: Option<Back>, app: Shared) -> Result<tauri::ipc::Response, String> {
+    app.signs.file(&name, back.unwrap_or_default()).map(tauri::ipc::Response::new)
 }
 
 /// Zapisuje znak przygotowany w oknie programu: wczytane logo albo napis, zawsze jako PNG.

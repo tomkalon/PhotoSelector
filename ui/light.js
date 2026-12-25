@@ -1,5 +1,5 @@
 'use strict';
-/** Korekta JPG: światło i kolor w jednym oknie. „Zastosuj” zostawia poprawkę do zatwierdzenia, a plik bez zmian. Obraz liczy silnik, więc podgląd jest taki jak zapisany plik. */
+/** Korekta JPG: światło i kolor w jednym oknie. „Zapisz ustawienia” zapamiętuje poprawkę przy zdjęciu, a plik zostaje bez zmian. Obraz liczy silnik, więc podgląd jest taki jak zapisany plik. */
 /** Co zrobić ze światłami i cieniami przy zmianie ekspozycji: [nazwa, opis]. */
 const TONES = {
   highlights: { plain: ['Zwykłe', 'Zmieniają się razem z ekspozycją'], keep: ['Zostaw', 'Jasne miejsca zostają takie, jak były'], auto: ['Auto', 'Program chroni jasne miejsca przed przepaleniem'], own: ['Ręcznie', 'Pokaż suwak'] },
@@ -288,7 +288,7 @@ async function saveLight(over) {
   try {
     if (over === 'keep') {
       const { name } = S.shots[L.id], off = untouched();
-      await applyEdits([[L.id, lightEdit()]], off ? `Zdjęcie ${name} jest znów bez korekty.` : `Poprawka zdjęcia ${name} czeka w „Poprawki”. Plik na dysku jest bez zmian.`);
+      await applyEdits([[L.id, lightEdit()]], off ? `Zdjęcie ${name} jest znów bez korekty.` : `Korekta jest zapisana w ustawieniach zdjęcia ${name}. Plik na dysku jest bez zmian.`);
     } else await saveOne(L.id, lightEdit(), over);
     closeLight();
     return true;

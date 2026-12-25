@@ -89,13 +89,13 @@ async function check(browser) {
   await take('small');
   assert.equal(await page.evaluate(() => document.body.scrollWidth), 900);
   assert.ok((await page.locator('.photo').first().boundingBox()).height > 130);
-  await key('Space');
+  await key('p');
   assert.equal(await page.locator('.photo.zoom').count(), 2);
   // oryginał wczytuje się dopiero w powiększeniu i ma rozmiar 1:1
   await page.waitForFunction(() => [...document.querySelectorAll('.photo .exact')].filter(i => i.naturalWidth && i.style.width === i.naturalWidth / devicePixelRatio + 'px').length === 2);
   assert.equal(await page.locator('.photo .state:visible').count(), 0);
   assert.ok(await page.evaluate(() => [...document.querySelectorAll('.photo .full')].every(i => i.src.includes('/view/'))));
-  await key('Space');
+  await key('p');
   assert.equal(await page.locator('.photo .exact:visible').count(), 0);
   // w porównaniu oba zdjęcia mają krzyżyk i ptaszek, a po odrzuceniu B wchodzi następne
   assert.equal(await page.locator('#stage .quick button:visible').count(), 4);
@@ -259,9 +259,17 @@ async function late(browser) {
   // 80 i 78 to remis, 60 i 40 są wyraźnie słabsze; „Do edycji” chroni 40
   assert.deepEqual(await small(), ['Równorzędne', '', '']);
   assert.deepEqual(await page.locator('#strip .flag').allTextContents(), ['Oczy 2/3', '', '']);
-  assert.ok((await page.locator('#side').textContent()).includes('Twarze ostre.'));
+  assert.ok((await page.locator('#score').textContent()).includes('Twarze ostre.'));
+  // informacje o zdjęciu nie powtarzają punktów, które widać obok, a w samym zdjęciu na całym ekranie pokazują wszystkie
+  await page.setViewportSize({ width: 1900, height: 1300 }); await page.evaluate(() => render()); await page.waitForTimeout(80); await page.evaluate(() => render());
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/informacje.png' });
+  const info = await page.locator('#side').textContent();
+  assert.ok(!info.includes('Ocena łączna') && info.includes('Twarze ostre.') && info.includes('Głęboka czerń'));
+  assert.deepEqual(await page.locator('#side .scores .measure>span:first-child').allTextContents(), ['Czystość', 'Kadr', 'Kompozycja', 'Szum σ ↓', 'Prześwietlenia', 'Głęboka czerń']);
+  await page.keyboard.press('f'); assert.ok((await page.locator('#side').textContent()).includes('Ocena łączna')); await page.keyboard.press('f');
+  await page.setViewportSize({ width: 1400, height: 920 }); await page.evaluate(() => render());
   await page.keyboard.press('ArrowRight');
-  assert.ok((await page.locator('#side').textContent()).includes('2 z 3 twarzy'));
+  assert.ok((await page.locator('#score').textContent()).includes('2 z 3 twarzy'));
   // pełna ścieżka folderu i Eksplorator z zaznaczonym JPG, bez zmiany oznaczeń
   assert.deepEqual(await page.locator('#side .where').allTextContents(), ['C:\\Zdjęcia\\JPG', 'C:\\Zdjęcia\\RAW']);
   assert.ok((await page.locator('#side').textContent()).includes('DSCF2001.JPG'));
@@ -309,10 +317,10 @@ async function late(browser) {
   // brak oryginału w powiększeniu musi być widoczny
   await page.route('**/full/**', route => route.fulfill({ status: 404 }));
   await page.click('[data-view="one"]');
-  await page.keyboard.press(' ');
+  await page.keyboard.press('p');
   await page.waitForFunction(() => document.querySelector('.photo .state')?.textContent.includes('Nie udało się wczytać oryginału'));
   assert.equal(await page.evaluate(() => document.querySelector('.photo .full').style.width), 6240 / 1 + 'px');
-  await page.keyboard.press(' ');
+  await page.keyboard.press('p');
   assert.equal(await page.locator('.photo .state:visible').count(), 0);
   assert.equal((await calls('show_log')).length, 1);
   await page.click('[data-view="drop"]');
@@ -543,11 +551,11 @@ async function extras(browser) {
   await page.click('#cropSave');
   await page.waitForFunction(() => document.querySelector('#cropSaid').textContent.includes('test zapisu poprawki'));
   await page.evaluate(() => window.fail = false);
-  // „Zastosuj” zostawia kadr do zatwierdzenia: zdjęcie ma nowy kształt, a plik zostaje
+  // „Zapisz ustawienia” zapamiętuje kadr: zdjęcie ma nowy kształt, a plik zostaje
   await page.click('#cropSave');
   await page.waitForSelector('#crop', { state: 'hidden' });
   assert.equal((await calls('approve')).length, 0);
-  assert.ok((await text('#stage .badges')).includes('Z poprawką') && (await text('#message')).includes('czeka w „Poprawki”'));
+  assert.ok((await text('#stage .badges')).includes('Z poprawką') && (await text('#message')).includes('zapisany w ustawieniach'));
   assert.ok((await page.locator('.photo .full').getAttribute('src')).match(/\/view\/1\/0\?\d+$/));
   assert.equal(await text('[data-view=fix] b'), '1');
   // ponowne otwarcie zaczyna od tego kadru, a propozycje go nie ruszają
@@ -800,10 +808,39 @@ async function versions(browser) {
   assert.deepEqual(await strip(), ['A1']);
   await shot('seria-stos');
   assert.deepEqual(await at(() => { const p = plan(current()).changes, w = weakerIds(current()); return [p.filter(c => c[1] === 'drop'), w]; }), [[[1, 'drop']], [1]]);
-  await page.keyboard.press('ArrowRight');
-  assert.equal(await at(() => S.shots[S.cur].name), 'A1');
-  await page.keyboard.press('ArrowLeft');
-  assert.equal(await at(() => S.shots[S.cur].name), 'A0_korekta');
+  // strzałki przechodzą też przez wersje schowane w stosie i nie wychodzą z serii
+  const name = () => at(() => S.shots[S.cur].name), first = await at(() => current()), seen = [];
+  for (let i = 0; i < 4; i++) { seen.push(await name()); await page.keyboard.press('ArrowRight'); }
+  assert.deepEqual([seen[0], [...seen].sort(), await name(), await at(() => current())], ['A0_korekta', ['A0', 'A0_kadr', 'A0_korekta', 'A1'], 'A0_korekta', first]);
+  await page.keyboard.press('ArrowLeft'); assert.equal(await name(), 'A1');
+  await page.keyboard.press('ArrowRight'); assert.equal(await name(), 'A0_korekta');
+  // samo zdjęcie na całym ekranie: strzałki działają, a Esc wraca do tego samego miejsca
+  await page.keyboard.press('f');
+  assert.deepEqual(await at(() => { const r = document.querySelector('#stage').getBoundingClientRect(); return [document.body.classList.contains('solo'), r.width === innerWidth && r.height === innerHeight, document.elementFromPoint(innerWidth / 2, 5).closest('#stage') != null]; }), [true, true, true]);
+  await shot('samo-zdjecie');
+  await page.keyboard.press('ArrowRight'); assert.notEqual(await name(), 'A0_korekta'); await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(() => !document.body.classList.contains('awake')); await page.waitForFunction(() => +getComputedStyle(document.querySelector('.photo .tools')).opacity === 0);
+  await page.keyboard.press('Escape');
+  assert.deepEqual([await at(() => [document.body.classList.contains('solo'), S.lib, S.view]), await name()], [[false, false, 'one'], 'A0_korekta']);
+  // spacja idzie tylko po zdjęciach bez decyzji i przechodzi do następnych serii, a strzałki po wszystkich
+  const free = await at(() => {
+    const cur = S.cur, marks = S.marks, l = shown().flatMap(route), went = [];
+    S.marks = {}; S.marks[key(l[1])] = 'keep'; S.marks[key(l[2])] = 'edit'; S.cur = l[0];
+    for (let i = 1; i < l.length; i++) { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })); went.push(S.cur); }
+    const want = [...l.slice(3), l[0], l[3] ?? l[0]].slice(0, went.length);
+    for (const i of l) S.marks[key(i)] = 'keep';
+    nextFree(); const note = S.note, stay = S.cur === went.at(-1);
+    // spacja z dawnego układu klawiszy przechodzi na nową czynność, a własny wybór zostaje
+    const keys = [], saved = localStorage.getItem('settings'), now = S.keys;
+    const { next, ...old } = DEFAULTS.keys;
+    for (const k of [{ ...old, zoom: ' ' }, { ...old, zoom: 'v', best: ' ' }]) { localStorage.setItem('settings', JSON.stringify({ keys: k })); S.keys = { ...DEFAULTS.keys }; recall(); keys.push([S.keys.next, S.keys.zoom, S.keys.best]); }
+    if (saved) localStorage.setItem('settings', saved); else localStorage.removeItem('settings');
+    Object.assign(S, { keys: now, marks, cur, note: '' }); render();
+    return { went, want, note, stay, keys };
+  });
+  assert.deepEqual(free.went, free.want);
+  assert.deepEqual([free.note, free.stay], ['Wszystkie zdjęcia mają już decyzję.', true]);
+  assert.deepEqual([free.keys[0], free.keys[1].slice(1)], [[' ', 'p', 'enter'], ['v', ' ']]);
   // odrzucenie kopii odsłania następną wersję i oznacza tylko tę jedną
   await page.keyboard.press('Delete');
   assert.deepEqual(await at(() => [S.shots[S.cur].name, S.marks]), ['A0_kadr', { 'A0_korekta.JPG': 'drop' }]);

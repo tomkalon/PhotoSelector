@@ -93,11 +93,11 @@ Panel oceny pokazuje punkty, uzasadnienie i histogram.
 W widoku **Porównaj** A to wybrane ujęcie, a B pierwsze z pozostałych według sortowania, najlepiej
 jeszcze nieodrzucone. Kliknięcie małego zdjęcia wstawia je na miejsce B.
 Krzyżyk i ptaszek na zdjęciach od razu odrzucają je lub zostawiają; na miejsce odrzuconego B wchodzi następne. Kliknij duże zdjęcie
-lub naciśnij spację, aby porównać ten sam fragment w powiększeniu 100%.
+lub naciśnij **P**, aby porównać ten sam fragment w powiększeniu 100%.
 
 Narzędzia na dużym zdjęciu: powiększenie, mapa ostrości (im większa kropka, tym ostrzejszy fragment),
-linie kompozycji, kadrowanie, światło, kolor, znak wodny oraz szczegóły (**I**) z pełnymi wynikami, listą plików
-i ścieżką ich folderu.
+linie kompozycji, kadrowanie, światło, kolor, znak wodny oraz informacje (**I**): data, obiektyw, pliki,
+ścieżka ich folderu i pomiary, których nie ma w panelu oceny.
 **Pokaż w folderze** otwiera go w Eksploratorze z zaznaczonym zdjęciem.
 
 Nad listą serii są ikony składowych oceny, sposób łączenia zdjęć w serie (ścisłe, zwykłe, luźne)
@@ -150,7 +150,9 @@ zmienia punktów. Twarze są wykrywane na tym komputerze, bez wysyłania zdjęć
 Zdjęcia, które dzielą od najlepszego najwyżej 3 punkty, mają napis **Równorzędne**. Taka różnica
 nie wystarcza, żeby wskazać lepsze, więc wybór należy do Ciebie.
 
-Strzałki ← → zmieniają zdjęcie, ↑ ↓ przełączają serię. **K** oznacza zdjęcie do
+Strzałki ← → krążą po zdjęciach serii, także po wersjach zwiniętych w stos, a ↑ ↓ przełączają serię. **Spacja** przechodzi
+do następnego zdjęcia bez decyzji, także w dalszych seriach, i pomija zostawione, odrzucone i do edycji. **F** pokazuje
+samo zdjęcie na całym ekranie, w porównaniu oba. Esc wraca do okna. **K** oznacza zdjęcie do
 zachowania, **E** do edycji, **Delete** odrzuca, **Z** cofa ostatnią zmianę. Te i pozostałe klawisze,
 poza strzałkami, F11 i Esc, można zmienić w ustawieniach.
 
@@ -205,7 +207,7 @@ się miejscem, w którym jest najwięcej szczegółów, więc może źle wskaza�
 
 Każdy kadr możesz poprawić: przesunąć ramkę, zmienić proporcje i obrót (strzałki ← → co 0,1°).
 
-**Zastosuj** (Enter) zostawia plik bez zmian, a kadr czeka na [zatwierdzenie](#poprawki-do-zatwierdzenia).
+**Zapisz ustawienia** (Enter) zapamiętuje kadr przy zdjęciu i [nie zmienia pliku](#zapisane-ustawienia).
 **Zapisz od razu kopię** tworzy plik obok oryginału.
 
 Prostowanie działa ostrożnie: bez wyraźnych pionów lub horyzontu program zostawia zdjęcie bez obrotu.
@@ -246,20 +248,22 @@ u góry zdjęcia (Ctrl+Z) przez kilka sekund pozwala go przywrócić. Wybieraj L
 
 **Auto** cofa tylko wyraźne zabarwienie i dodaje kontrastu mglistym zdjęciom. Dobrych zdjęć nie zmienia.
 
-**Zastosuj** (Enter) zostawia plik bez zmian, a korekta czeka na zatwierdzenie. **Zapisz kopię** i **Nadpisz JPG**
+**Zapisz ustawienia** (Enter) zapamiętuje korektę przy zdjęciu i nie zmienia pliku. **Zapisz kopię** i **Nadpisz JPG**
 zapisują ją od razu.
 
-## Poprawki do zatwierdzenia
+## Zapisane ustawienia
 
-Zdjęcie z zastosowaną poprawką ma napis **Z poprawką** i wszędzie w selekcji wygląda już po zmianie, ale plik na dysku
-jest nietknięty. Kadr, światło, kolor i znak wodny składają się w jedną poprawkę. Można ją zmieniać dowolnie długo,
+Zdjęcie z zapisanymi ustawieniami ma napis **Z poprawką**. W selekcji i w bibliotece wygląda już po zmianie, ale plik
+na dysku jest nietknięty. Tak może zostać na zawsze. Inne programy pokazują zdjęcie bez poprawek, dopóki nie zapiszesz
+ich w pliku. Kadr, światło, kolor i znak wodny składają się w jedną poprawkę. Można ją zmieniać dowolnie długo,
 także po ponownym uruchomieniu programu. Ocena do czasu zapisu dotyczy zdjęcia sprzed poprawki.
 
 **Poprawki** u góry okna zbierają wszystkie takie zdjęcia. Najechanie na zdjęcie pokazuje oryginał.
-Zaznaczone zatwierdzisz razem:
+Do wyboru są:
 
-- **Zapisz jako kopie** tworzy obok oryginałów nowe pliki, a oryginałów nie zmienia.
-- **Nadpisz oryginały** zastępuje JPG-i po potwierdzeniu, a poprzednie wersje trafiają do Kosza Windows. Oznaczenia
+- **Zostaw jako ustawienia** niczego nie zmienia na dysku.
+- **Zapisz jako kopie** zapisuje zaznaczone zdjęcia w nowych plikach, a oryginałów nie zmienia.
+- **Nadpisz oryginały** zastępuje zaznaczone JPG-i po potwierdzeniu, a poprzednie wersje trafiają do Kosza Windows. Oznaczenia
   i pary z RAW-ami zostają. Na dyskach bez Kosza działa tylko zapis kopii.
 
 **Cofnij poprawkę** przy zdjęciu i **Usuń wszystkie** wracają do wyglądu z pliku.
@@ -275,7 +279,7 @@ szczegółów nie da się odzyskać z JPG. Do dużych zmian lepszy jest RAW.
 ## Wiele zdjęć naraz
 
 Trzy przyciski są na stronie **Wszystkie** w selekcji. Każdy pokazuje od razu wynik na zdjęciach, pozwala odznaczyć
-te, których nie chcesz zmieniać, a potem tworzy poprawki do zatwierdzenia. **Wyzeruj** wraca do ustawień
+te, których nie chcesz zmieniać, a potem zapisuje poprawki w ustawieniach zdjęć. **Wyzeruj** wraca do ustawień
 początkowych okna, a przycisk **z zaznaczonych** na dole zdejmuje to, co dodano wcześniej.
 
 ### Dopasuj do wzoru
@@ -296,9 +300,15 @@ takiego kadru, zostaje bez zmian.
 
 Znak dodasz do wielu zdjęć albo do jednego (**W** na dużym zdjęciu). **Wczytaj logo** przyjmuje PNG, SVG, WebP i JPG,
 a **Wpisz podpis** robi znak z tekstu. Znak przesuwasz na zdjęciu, a wielkość zmieniasz, ciągnąc za jego róg albo suwakiem.
+Zdjęcia, które mają już znak, są przy wielu zdjęciach odznaczone, więc nic się na nich nie zmieni bez Twojej zgody.
+Poznasz je też po ikonie pieczątki na zdjęciu. Program dopisuje przy zapisie krótki komentarz w pliku JPG, więc pamięta
+o znaku także po nadpisaniu, przeniesieniu i zmianie nazwy.
 
-Są dwa miejsca na znak: **Na jasne zdjęcia** i **Na ciemne zdjęcia**. Gdy oba są zajęte, program wybiera według jasności
-miejsca pod znakiem. Dla pojedynczego zdjęcia można to zmienić przyciskami **Auto**, **Dzienny** i **Nocny**.
+Są dwa miejsca na znak: **Dzienny**, na jasne tło, i **Nocny**, na ciemne. Gdy oba są zajęte, **Auto** wybiera według
+jasności miejsca pod znakiem, a **Dzienny** albo **Nocny** ustawia jeden dla wszystkich zaznaczonych zdjęć. Na pojedynczym
+zdjęciu zmienisz go przyciskiem **Drugi znak** na kafelku.
+
+**Pod znakiem** dodaje cień, obrys albo półprzezroczyste tło w przeciwnym kolorze, żeby znak był czytelny na każdym zdjęciu.
 
 ## Oryginał i jego kopie
 
@@ -362,7 +372,7 @@ Repozytorium z wydaniami wskazuje `REPO` w `app/src/update.rs`. Musi być public
 ## Kopia danych
 
 **Zapisz kopię** w ustawieniach tworzy jeden plik z ustawieniami, oznaczeniami, ulubionymi, historią, wczytanymi stylami LUT,
-znakami wodnymi, niezatwierdzonymi poprawkami i listą folderów. Zdjęć w nim nie ma, są za to ścieżki do nich i nazwy plików. **Wczytaj kopię** zastępuje obecne dane tymi z pliku.
+znakami wodnymi, ustawieniami zdjęć i listą folderów. Zdjęć w nim nie ma, są za to ścieżki do nich i nazwy plików. **Wczytaj kopię** zastępuje obecne dane tymi z pliku.
 Dotychczasowe dane program najpierw zapisuje do `%LOCALAPPDATA%\pl.photoselector.app\backup\przed-wczytaniem-kopii.json`,
 a ten plik też da się wczytać.
 
@@ -383,7 +393,7 @@ przerwany. Dziennik zawiera ścieżki do zdjęć i nie jest nigdzie wysyłany.
 - Inne kopie i obróbki tego samego ujęcia nigdy nie są usuwane razem z parą.
 - Biblioteka sama niczego nie przenosi ani nie zmienia. Pliki zmieniają miejsce tylko po użyciu **Dodaj do folderu**.
 - **Usuń RAW-y** nie rusza RAW-a, którego JPG zmienił się lub zniknął.
-- Poprawki nie zmieniają plików, dopóki ich nie zatwierdzisz. Przy nadpisaniu poprzednia wersja trafia do Kosza.
+- Poprawki to ustawienia przy zdjęciu. Plik zmienia się dopiero po **Nadpisz**. Przy nadpisaniu poprzednia wersja trafia do Kosza.
 - Usuwanie odbywa się wyłącznie przez Kosz. Na dyskach bez Kosza apka odmawia.
 - Przed przeniesieniem sprawdź ścieżki w zakładce **Odrzucone**. Tu też możesz przywrócić ostatnią partię z bieżącej sesji po otwarciu odpowiedniego katalogu. Gdy plik o danej nazwie już istnieje, przywracanie zostanie zatrzymane.
 - Nowe oznaczenia uwzględniają ścieżki, rozmiary i czasy modyfikacji plików ujęcia. Dogranie RAW-a do oznaczonego JPG rozszerza oznaczenie na oba pliki. Przy starszych oznaczeniach do usunięcia, zapisanych według samej ścieżki, aplikacja pokazuje ostrzeżenie.

@@ -7,6 +7,83 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+/// Co jest pod znakiem, żeby był czytelny na każdym zdjęciu. Kolor jest przeciwny do znaku: pod jasnym ciemny, pod ciemnym biały.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Back {
+    #[default]
+    None,
+    Shadow,
+    Outline,
+    Plate,
+}
+
+/// Średnia z sąsiadów w poziomie i w pionie, trzy razy, czyli prawie rozmycie Gaussa.
+fn blur(px: &mut [f32], w: usize, h: usize, r: usize) {
+    let mut line = vec![0.0; w.max(h)];
+    let mut pass = |px: &mut [f32], start: usize, step: usize, n: usize| {
+        for (i, v) in line[..n].iter_mut().enumerate() {
+            *v = px[start + i * step];
+        }
+        let mut sum: f32 = line[..n.min(r)].iter().sum();
+        for i in 0..n {
+            sum += line[..n].get(i + r).copied().unwrap_or(0.0);
+            if i > r {
+                sum -= line[i - r - 1];
+            }
+            px[start + i * step] = sum.max(0.0) / (2 * r + 1) as f32;
+        }
+    };
+    for _ in 0..3 {
+        (0..h).for_each(|y| pass(px, y * w, 1, w));
+        (0..w).for_each(|x| pass(px, x, w, h));
+    }
+}
+
+/// Znak razem z cieniem, obrysem albo tłem. Obraz jest większy od znaku o miejsce na nie.
+fn dress(mark: &RgbaImage, back: Back) -> RgbaImage {
+    let (w, h) = (mark.width() as f32, mark.height() as f32);
+    // napis jest długi i niski, a logo bywa kwadratowe, i na obu obrys ma wyglądać podobnie
+    let unit = w.min(h).min(w.max(h) / 4.0).max(8.0);
+    let (r, pad) = match back {
+        Back::None => return mark.clone(),
+        Back::Shadow => (unit * 0.1, unit * 0.32),
+        Back::Outline => (unit * 0.03, unit * 0.12),
+        Back::Plate => (0.0, unit * 0.4),
+    };
+    let (r, pad) = ((r.round() as usize).max(1), (pad.ceil() as u32).max(4));
+    let (sum, all) = mark.pixels().fold((0.0, 0.0), |(s, n), p| {
+        let a = f32::from(p.0[3]);
+        (s + a * (0.299 * f32::from(p.0[0]) + 0.587 * f32::from(p.0[1]) + 0.114 * f32::from(p.0[2])), n + a)
+    });
+    let under: [f32; 3] = if sum > 128.0 * all { [12.0, 13.0, 16.0] } else { [255.0; 3] };
+    let (width, height) = (mark.width() + 2 * pad, mark.height() + 2 * pad);
+    let of = |x: u32, y: u32| if x >= pad && y >= pad { mark.get_pixel_checked(x - pad, y - pad).map_or([0; 4], |p| p.0) } else { [0; 4] };
+    let mut soft: Vec<f32> = Vec::new();
+    if back != Back::Plate {
+        soft = (0..height).flat_map(|y| (0..width).map(move |x| (x, y))).map(|(x, y)| f32::from(of(x, y)[3]) / 255.0).collect();
+        blur(&mut soft, width as usize, height as usize, r);
+    }
+    let round = unit * 0.45;
+    let (cx, cy) = (width as f32 / 2.0, height as f32 / 2.0);
+    RgbaImage::from_fn(width, height, |x, y| {
+        let v = soft.get((y * width + x) as usize).copied().unwrap_or(0.0);
+        let b = match back {
+            Back::Shadow => (v * 1.8).min(1.0) * 0.85,
+            Back::Outline => ((v - 0.04) / 0.16).clamp(0.0, 1.0),
+            _ => {
+                let (dx, dy) = (((x as f32 + 0.5 - cx).abs() - cx + round).max(0.0), ((y as f32 + 0.5 - cy).abs() - cy + round).max(0.0));
+                (round - dx.hypot(dy) + 0.5).clamp(0.0, 1.0) * 0.62
+            }
+        };
+        let m = of(x, y);
+        let top = f32::from(m[3]) / 255.0;
+        let a = top + b * (1.0 - top);
+        let c = |i: usize| if a > 0.0 { ((f32::from(m[i]) * top + under[i] * b * (1.0 - top)) / a).round() as u8 } else { 0 };
+        image::Rgba([c(0), c(1), c(2), (a * 255.0).round() as u8])
+    })
+}
+
 /// Znak na zdjęciu. Wszystko jest względne, więc jedno ustawienie pasuje do zdjęć pionowych i poziomych.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Sign {
@@ -19,6 +96,8 @@ pub struct Sign {
     pub size: f32,
     /// Krycie.
     pub power: f32,
+    #[serde(default)]
+    pub back: Back,
 }
 
 impl Sign {
@@ -72,7 +151,7 @@ fn parse(data: &[u8]) -> Result<RgbaImage, String> {
 /// Znaki wczytane przez użytkownika.
 pub struct Signs {
     shelf: Shelf,
-    read: Mutex<HashMap<String, Arc<RgbaImage>>>,
+    read: Mutex<HashMap<(String, Back), Arc<RgbaImage>>>,
 }
 
 impl Signs {
@@ -82,18 +161,23 @@ impl Signs {
     pub fn list(&self) -> Vec<String> {
         self.shelf.list()
     }
-    /// Plik PNG dla interfejsu.
-    pub fn file(&self, name: &str) -> Result<Vec<u8>, String> {
+    /// Plik PNG dla interfejsu, razem z tym, co jest pod znakiem.
+    pub fn file(&self, name: &str, back: Back) -> Result<Vec<u8>, String> {
+        if back != Back::None {
+            let mut out = std::io::Cursor::new(Vec::new());
+            self.get(name, back)?.write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+            return Ok(out.into_inner());
+        }
         std::fs::read(self.shelf.path(name)?).map_err(|e| format!("Nie udało się odczytać znaku: {e}"))
     }
-    pub fn get(&self, name: &str) -> Result<Arc<RgbaImage>, String> {
-        let data = || self.file(name);
+    pub fn get(&self, name: &str, back: Back) -> Result<Arc<RgbaImage>, String> {
         self.shelf.path(name)?;
-        if let Some(m) = lock(&self.read).get(name) {
+        let key = (name.to_string(), back);
+        if let Some(m) = lock(&self.read).get(&key) {
             return Ok(m.clone());
         }
-        let m = Arc::new(parse(&data()?)?);
-        lock(&self.read).insert(name.into(), m.clone());
+        let m = Arc::new(if back == Back::None { parse(&self.file(name, back)?)? } else { dress(&*self.get(name, Back::None)?, back) });
+        lock(&self.read).insert(key, m.clone());
         Ok(m)
     }
     /// Zapisuje PNG w danych programu i zwraca nazwę znaku.
@@ -106,7 +190,7 @@ impl Signs {
     }
     pub fn remove(&self, name: &str) -> Result<(), String> {
         self.shelf.remove(name)?;
-        lock(&self.read).remove(name);
+        lock(&self.read).retain(|k, _| k.0 != name);
         Ok(())
     }
     pub fn undo(&self, name: &str) -> Result<String, String> {
@@ -123,7 +207,7 @@ mod tests {
     use super::*;
 
     fn sign(x: f32, y: f32, size: f32, power: f32) -> Sign {
-        Sign { name: "logo".into(), x, y, size, power }
+        Sign { name: "logo".into(), x, y, size, power, back: Back::None }
     }
 
     #[test]
@@ -160,6 +244,29 @@ mod tests {
     }
 
     #[test]
+    fn sign_can_stand_out_from_the_photo() {
+        for (v, under) in [(255, 13.0), (0, 255.0)] {
+            // pasek jak litera w napisie
+            let mark = RgbaImage::from_fn(400, 100, |x, _| image::Rgba([v, v, v, if x % 100 < 30 { 255 } else { 0 }]));
+            for back in [Back::Shadow, Back::Outline, Back::Plate] {
+                let d = dress(&mark, back);
+                let pad = (d.width() - 400) / 2;
+                assert!(pad >= 4 && d.height() == 100 + 2 * pad, "{back:?}");
+                // sam znak zostaje, a tuż obok niego jest kolor przeciwny
+                assert_eq!(d.get_pixel(pad + 15, pad + 50).0, [v, v, v, 255], "{back:?}");
+                let near = d.get_pixel(pad + 32, pad + 50).0;
+                assert!(near[3] > 100 && (f32::from(near[1]) - under).abs() < 2.0, "{back:?} {near:?}");
+                // brzeg obrazu nie jest ucięty: cień i obrys kończą się wcześniej, a tło ma zaokrąglone rogi
+                assert!(d.get_pixel(0, 0).0[3] < 8 && (back == Back::Plate || d.get_pixel(pad + 15, 0).0[3] < 16), "{back:?} {:?}", d.get_pixel(pad + 15, 0));
+            }
+            assert_eq!(dress(&mark, Back::None), mark);
+        }
+        // poprawka zapisana w 0.8.0 nie ma tego pola
+        let old: Sign = serde_json::from_str(r#"{"name":"a","x":0,"y":0,"size":0.2,"power":1}"#).unwrap();
+        assert_eq!((old.back, serde_json::to_value(Back::Shadow).unwrap()), (Back::None, "shadow".into()));
+    }
+
+    #[test]
     fn signs_are_kept_with_the_program_data() {
         let dir = std::env::temp_dir().join(format!("photoselector-znaki-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -173,8 +280,9 @@ mod tests {
         assert_eq!(all.add("../x", &png(9, 255)).unwrap(), "Znak");
         assert!(all.add("pusty", &png(9, 0)).is_err() && all.add("tekst", b"abc").is_err());
         assert_eq!(all.list(), ["Logo", "logo (2)", "Znak"]);
-        assert_eq!((all.get("Logo").unwrap().get_pixel(0, 0).0, all.file("logo (2)").unwrap()), ([255; 4], png(0, 255)));
-        assert!(all.get("../Logo").is_err());
+        assert_eq!((all.get("Logo", Back::None).unwrap().get_pixel(0, 0).0, all.file("logo (2)", Back::None).unwrap()), ([255; 4], png(0, 255)));
+        assert!(all.get("../Logo", Back::None).is_err() && all.file("nie ma", Back::Plate).is_err());
+        assert!(parse(&all.file("Logo", Back::Plate).unwrap()).unwrap().width() > 4);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

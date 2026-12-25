@@ -180,7 +180,7 @@ figure{margin:0;flex:1;position:relative;container-type:size}
 .cap>span{line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cap>span b{display:block;font-size:16px}
 .badges{position:absolute;left:14px;top:14px;display:flex;flex-wrap:wrap;gap:8px;pointer-events:none}
-.photo .badges{right:350px}
+.photo .badges{right:432px}
 .photo:not(:has(.tools)) .badges{right:14px}
 .photo.slim:has(.tools) .badges{right:14px;top:74px}
 .tag{display:flex;align-items:center;gap:7px;height:32px;padding:0 14px;border-radius:16px;font-weight:700;white-space:nowrap;background:rgba(26,27,32,.72)}
@@ -188,15 +188,27 @@ figure{margin:0;flex:1;position:relative;container-type:size}
 .tag.drop{background:var(--drop);color:var(--ink)}
 .tag.edit{background:var(--edit);color:var(--ink)}
 .tag.keep{background:var(--keep);color:var(--ink)}
-.tag.letter{padding:0;width:32px;justify-content:center}
+.tag.letter{padding:0;width:32px;justify-content:center}.tag.letter svg{margin:0}
 .tools{position:absolute;right:14px;top:14px;backdrop-filter:blur(20px) saturate(1.4);cursor:default}
 .tools .h{width:44px;padding:0}
+.photo.slim .tools .h{width:39px}
 .tools .h[aria-pressed=true]{background:#fff;color:var(--ink)}
 .over{position:absolute;inset:0;pointer-events:none}
 .over>div{position:absolute;inset:0;display:grid}
 .over .map i{place-self:center;aspect-ratio:1;border-radius:50%;background:rgba(134,227,184,.8);box-shadow:0 0 0 1px rgba(0,0,0,.28)}
 .over .spot{inset:auto;width:18px;height:18px;margin:-9px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1.5px rgba(0,0,0,.5),inset 0 0 0 1.5px rgba(0,0,0,.5)}
 .over .thirds i{box-shadow:0 0 0 .5px rgba(255,255,255,.75),0 0 2px rgba(0,0,0,.5)}
+
+/* Samo zdjęcie na całym ekranie */
+.solo #stage{position:fixed;inset:0;z-index:20;gap:4px;background:#000}
+.solo .photo{border-radius:0;box-shadow:none}
+.solo #side{position:fixed;z-index:21;top:80px;bottom:20px}
+.solo #notice{position:fixed;z-index:22;inset:78px 16px auto;transition:opacity .25s}
+.solo:has(#side:not([hidden])) #notice{right:400px}
+.solo:not(.awake) #notice{opacity:0}
+.solo .photo>:not(img,.over,.state,.unavailable){transition:opacity .25s}
+.solo:not(.awake) .photo>:not(img,.over,.state,.unavailable){opacity:0}
+.solo:not(.awake) #stage,.solo:not(.awake) .photo{cursor:none}
 
 /* Małe zdjęcia */
 .card{position:relative;border-radius:22px;overflow:hidden;background:#17181c;box-shadow:0 0 0 1px rgba(255,255,255,.14),0 14px 30px rgba(0,0,0,.28)}
@@ -271,6 +283,24 @@ figure{margin:0;flex:1;position:relative;container-type:size}
   .rate>.why{flex:0 1 auto;min-height:0;display:flex;flex-direction:column}
   .why p{flex:none;font-size:15px;-webkit-line-clamp:5}
   .why svg{flex:0 1 110px;height:110px;min-height:0;margin-top:16px}
+}
+@container (max-width:559px) and (min-height:420px) and (max-height:500px){
+  .rate{gap:12px;padding:14px 18px}
+  .top{gap:12px}
+  .rate .ring{width:84px}.rate .ring b{font-size:30px}
+  .rate .bars{gap:6px}
+  .why p{font-size:14px;-webkit-line-clamp:4}
+  .why svg{margin-top:8px}
+}
+/* wysoki i szeroki: kółko obok pasków, a tekst i wykres pod nimi */
+@container (min-width:560px) and (min-height:420px){
+  .rate{flex-direction:column;align-items:stretch;justify-content:center;gap:28px;padding:28px 32px}
+  .rate>.top,.rate>.why{flex:none}
+  .top{grid-template-columns:auto minmax(0,1fr);gap:36px}
+  .rate .ring{width:min(180px,34cqh)}
+  .rate .ring b{font-size:min(62px,11cqh)}
+  .why p{font-size:16px}
+  .why svg{flex:none;height:min(180px,26cqh)}
 }
 @container (max-height:205px) and (max-width:559px){
   .why svg{display:none}
@@ -422,6 +452,7 @@ input[type=range]:focus-visible::-webkit-slider-thumb{outline:2px solid #fff;out
 #side>div+div{padding-top:16px;border-top:1px solid rgba(255,255,255,.12)}
 #side .where{margin-top:8px;font-size:13px;color:#c9ccd2;user-select:text}
 #side [data-show]{width:100%;margin:10px 0}
+#side .facts .row span:last-child{text-align:right}
 #side h2{font-size:16px;margin-bottom:6px}
 #side .title{display:flex;align-items:center;justify-content:space-between}
 #side .title h2{font-size:20px;margin:0}

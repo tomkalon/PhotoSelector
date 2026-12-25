@@ -40,6 +40,13 @@ impl Edit {
     pub fn is_none(&self) -> bool {
         self.crop.is_none_or(|c| c == Crop::FULL) && self.light == Light::default() && self.color.grade(None).is_none() && self.sign.is_none()
     }
+    /// Znacznik ustawień, nigdy zero. Obraz z innymi ustawieniami ma mieć inny adres.
+    pub fn stamp(&self) -> u32 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        serde_json::to_string(self).unwrap_or_default().hash(&mut h);
+        h.finish() as u32 | 1
+    }
     pub fn valid(&self) -> bool {
         // dokładnie sprawdza to dopiero `cut`, bo tu nie znamy rozmiaru zdjęcia
         let fair = |c: &Crop| [c.angle, c.x, c.y, c.w, c.h].iter().all(|v| v.is_finite()) && c.angle.abs() <= 45.0 && c.w > 0.0 && c.h > 0.0 && c.w <= 1.5 && c.h <= 1.5;
@@ -69,7 +76,12 @@ impl Edit {
         let (img, icc) = analyze::upright(&bytes)?;
         let img = self.apply(img, kit)?;
         let exif = meta::exif_for_copy(&bytes, img.width(), img.height());
-        analyze::encode_copy(&img, icc.as_deref(), exif.as_deref())
+        let mut out = analyze::encode_copy(&img, icc.as_deref(), exif.as_deref())?;
+        // znak z poprawianego pliku zostaje na zdjęciu, więc i wiadomość o nim
+        if self.sign.is_some() || meta::read(path).is_ok_and(|m| m.signed) {
+            meta::note_sign(&mut out);
+        }
+        Ok(out)
     }
     /// Zapisuje poprawioną kopię obok oryginału i zwraca jej ścieżkę. Oryginału nie zmienia.
     pub fn save(&self, path: &Path, kit: &Kit) -> Result<PathBuf, String> {

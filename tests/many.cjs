@@ -110,6 +110,9 @@ async function pending(browser) {
   await page.hover('.fixes .duo2 >> nth=0'); await shot('poprawki');
   await page.locator('[data-fix=tick]').nth(2).click();
   assert.equal(await text('[data-fix=copies]'), 'Zapisz jako kopie (2)');
+  // ustawienia mogą zostać bez zapisywania plików
+  await page.click('[data-fix=stay]'); assert.deepEqual([await at(() => [S.view, Object.keys(S.edits).length]), (await calls('approve')).length], [['all', 3], 0]);
+  await page.click('[data-view=fix]');
   // nadpisanie ostrzega o znaku i o Koszu, a odmowa niczego nie zmienia
   await page.click('[data-fix=over]');
   await page.waitForSelector('#ask[open]');
@@ -253,9 +256,20 @@ async function signs(browser) {
   await ready();
   // ciemne tło dostaje znak nocny, a wybór można zmienić
   assert.equal(await at(() => wanted(0).name), '© Jan   Test, jasny');
+  assert.equal(await page.getAttribute('[data-slot=night]', 'aria-pressed'), 'true');
   await page.click('[data-tone2=day]');
   assert.equal(await at(() => wanted(0).name), '© Jan   Test, ciemny');
-  await page.click('[data-tone2=""]');
+  // kliknięcie znaku też go wybiera, a wybór z listy od razu widać na zdjęciu
+  await page.click('[data-slot=night]'); assert.deepEqual(await at(() => [wanted(0).name, M.tone]), ['© Jan   Test, jasny', 'night']);
+  await page.click('[data-tone2=""]'); await page.click('[data-sign="© Jan   Test, ciemny"]'); assert.equal(await at(() => wanted(0).name), '© Jan   Test, ciemny');
+  await page.click('[data-sign="© Jan   Test, jasny"]'); assert.deepEqual(await at(() => [M.day, M.night]), ['© Jan   Test, ciemny', '© Jan   Test, jasny']);
+  // cień, obrys i tło rysuje silnik, a poprawka je pamięta
+  for (const back of ['shadow', 'outline', 'plate']) {
+    await page.click(`[data-back=${back}]`); await page.waitForFunction(b => M.sign.back === b && !M.wait, back);
+    assert.deepEqual(await at(() => [editFor(0).sign.back, M.pics.has(M.night + '|' + M.sign.back)]), [back, true]);
+  }
+  assert.deepEqual((await calls('sign_file')).slice(-1)[0].back, 'plate');
+  await page.click('[data-back=none]'); await page.waitForFunction(() => M.sign.back === 'none' && !M.wait);
   const box = () => page.evaluate(() => { const p = document.querySelector('#signPhoto').getBoundingClientRect(), b = document.querySelector('#signBox').getBoundingClientRect(); return { x: (b.left - p.left) / p.width, y: (b.top - p.top) / p.height, w: b.width / p.width, h: b.height / p.height, cx: b.left + b.width / 2, cy: b.top + b.height / 2, r: b.right, b: b.bottom, pw: p.width }; });
   const near = (a, b, d = .01) => assert.ok(Math.abs(a - b) < d, `${a} zamiast ${b}`);
   // to samo miejsce liczy silnik: szerokość to 0,22 boku kwadratu o polu zdjęcia
@@ -277,7 +291,12 @@ async function signs(browser) {
   // cała sesja: jasne zdjęcie dostaje znak dzienny, a znaki są pamiętane
   await open(); await at(n => { for (const [k, v] of n) window.pngs[k] = v; }, Object.entries((await at(async () => { const c = document.createElement('canvas'); c.width = 40; c.height = 10; c.getContext('2d').fillRect(0, 0, 40, 10); const b = await bytesOf(c); return { '© Jan   Test, ciemny': b, '© Jan   Test, jasny': b, 'Inny': b }; }))));
   await page.click('[data-view=all]'); await page.click('[data-many=sign]'); await page.click('[data-scope=all]'); await ready();
-  assert.deepEqual((await tiles()).map(t => t[1]), ['znak nocny', 'znak nocny', 'znak nocny', 'znak dzienny', 'znak nocny', 'znak nocny', 'znak nocny']);
+  assert.deepEqual((await tiles()).map(t => t[1]), ['ma już znak', 'znak nocny', 'znak nocny', 'znak dzienny', 'znak nocny', 'znak nocny', 'znak nocny']);
+  // jeden wybór dla wszystkich, a na kafelku drugi znak dla jednego zdjęcia
+  const names = () => at(() => M.list.filter(x => M.on.has(x.id)).map(x => signFor(x.id) === M.day ? 'd' : 'n').join(''));
+  await page.click('[data-tone2=day]'); assert.equal(await names(), 'dddddd');
+  await page.hover('.mt[data-id="1"]'); await page.click('[data-swap="1"]'); assert.deepEqual([await names(), await at(() => M.cur)], ['nddddd', 1]);
+  await page.click('[data-tone2=""]'); assert.equal(await names(), 'nndnnn');
   await page.locator('.mt[data-id="4"] .pic').click(); await shot('znak-sesja');
   assert.ok((await page.locator('#signImg').getAttribute('src')).includes('/mview/1/4'));
   // usunięcie znaku z programu da się cofnąć i wraca na swoje miejsce
@@ -298,8 +317,32 @@ async function signs(browser) {
   await page.waitForFunction(() => document.querySelector('#manySaid').textContent.includes('nie da się otworzyć'));
   await ready(); await page.click('#manyGo'); await gone();
   assert.deepEqual(await at(() => [S.view, Object.keys(S.edits).length, S.edits[3].sign.name, S.edits[2].sign.name]), ['fix', 7, '© Jan   Test, ciemny', 'Moje logo']);
+  // zdjęcia, które mają już znak, są odznaczone i pokazują ten znak
+  await at(() => setEdits([[1, null], [2, null]])); await page.click('[data-view=all]'); await page.click('[data-many=sign]'); await page.click('[data-scope=all]'); await ready();
+  assert.deepEqual(await at(() => [[...M.on].sort(), M.cur, document.querySelector('#manyGo').textContent]), [[1, 2], await at(() => [...M.on][0]), 'Zastosuj do 2 zdjęć']);
+  assert.deepEqual((await tiles()).map(t => t[1] === 'ma już znak').filter(Boolean).length, 5);
+  assert.ok(await at(() => M.list.every(({ id }) => { const s = document.querySelector(`.mt[data-id="${id}"] img`).getAttribute('src'); return !s || s.includes('/mthumb/') === M.on.has(id); })));
+  assert.match(await page.textContent('#manyHint'), /mają już znak, są odznaczone/); await shot('znak-kolejne');
+  await page.click('#manyCancel'); await gone();
+  // pojedyncze zdjęcie ze znakiem można dalej zmieniać, a po przejściu na więcej zdjęć znów jest odznaczone
+  await at(() => { S.edits[3].sign.x = .4; S.edits[3].sign.back = 'plate'; openMany('sign', 3); }); await ready(); assert.deepEqual(await at(() => [M.scope, [...M.on], M.sign.x, M.sign.back, M.tone]), ['one', [3], .4, 'plate', 'day']);
+  await page.click('[data-scope=all]'); await ready(); assert.deepEqual(await at(() => [M.on.has(3), M.on.has(M.cur)]), [false, true]);
+  // plik ze znakiem na stałe: po nadpisaniu dalej wiadomo, że go ma, a kolejny znak wymaga zaznaczenia
+  await page.click('#manyCancel'); await gone(); assert.equal(await at(() => [0, 3].every(hasSign) && !hasSign(1)), true);
+  await at(() => { S.cur = 3; S.view = 'one'; render(); }); await page.waitForSelector('#stage .tag.signed'); assert.equal((await text('#stage .tag.signed')), 'Ze znakiem');
+  await at(() => { S.view = 'all'; render(); }); await page.waitForSelector('.card .tag.signed'); await shot('znak-kafelki');
+  assert.equal(await at(() => document.querySelectorAll('#page .card .tag.signed').length), 5);
+  await at(() => { S.shots[1].signed = true; openMany('sign'); }); await page.click('[data-scope=all]'); await ready();
+  assert.deepEqual(await at(() => [[...M.on], document.querySelectorAll('.mt.signed').length, document.querySelector('.mt[data-id="1"] p span').textContent]), [[2], 6, 'ma już znak']);
+  await page.click('#manyCancel'); await gone(); await at(() => openMany('sign', 1)); await ready(); assert.match(await text('#manyHint'), /Nowy będzie drugim/);
+  await page.click('[data-scope=all]'); await ready(); await at(() => { S.shots[1].signed = false; });
+  // „To zdjęcie” to ta wersja, którą widać, a nie najnowsza kopia; cała seria nadal bierze jedną wersję
+  await page.click('#manyCancel'); await gone(); await at(() => openMany('sign', 6)); await ready();
+  assert.deepEqual(await at(() => [M.scope, M.list.map(x => x.id), M.cur]), ['one', [6], 6]);
+  await page.click('[data-scope=series]'); await ready(); assert.deepEqual(await at(() => M.list.map(x => x.id)), [7]);
+  await page.click('[data-scope=all]'); await ready();
   // zdjęcie znaku z całej sesji
-  await page.click('[data-view=all]'); await page.click('[data-many=sign]'); await page.click('[data-scope=all]'); await ready();
+  await page.click('#manyAll');
   await page.click('#manyClear'); await page.waitForFunction(() => !Object.keys(S.edits).length);
   await page.keyboard.press('Escape'); await gone();
   assert.ok((await calls('approve')).length === 0);

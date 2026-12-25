@@ -26,7 +26,8 @@ const lib = $('library'), region = name => lib.querySelector(`[data-r="${name}"]
 const MONTHS = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'];
 const dayMonth = format({ day: 'numeric', month: 'long' }), monthOf = t => new Date(t * 1000).toISOString().slice(0, 7);
 const photosWord = n => pl(n, 'zdjęcie', 'zdjęcia', 'zdjęć'), sessionsWord = n => pl(n, 'sesja', 'sesje', 'sesji');
-const pic = (p, kind = 'lthumb') => `http://photo.localhost/${kind}/${B.stamp}/${p.id}`;
+/** Zdjęcie z zapisanymi ustawieniami ma w adresie ich znacznik, więc po zmianie nie zostaje stary obraz. */
+const pic = (p, kind = 'lthumb') => `http://photo.localhost/${kind}/${B.stamp}/${p.id}${p.look ? '/' + p.look : ''}`;
 const LABELS = { none: 'Bez oznaczenia', ...MARKS };
 const parts2 = path => path.split(/[\\/]/).filter(Boolean);
 const nameOf = path => { const n = parts2(path).pop() ?? path; return /^[a-z]:$/i.test(n) ? 'Dysk ' + n.toUpperCase() : n; };
@@ -57,8 +58,8 @@ function digest(d) {
   });
   const withJpg = new Set(d.shots.filter(x => x[11] & 1).map(x => x[2]));
   B.photos = []; B.drops = [];
-  for (const [id, name, s, time, ratio, cam, lens, mark, fav, score, size, kinds, raw = 0] of d.shots) {
-    const home = B.sessions[s], p = { id, name, s: home, time, ym: monthOf(time), ratio, cam: d.cams[cam], lens: d.lenses[lens], mark: mark ?? 'none', fav, score, size, raw };
+  for (const [id, name, s, time, ratio, cam, lens, mark, fav, score, size, kinds, raw = 0, look = 0] of d.shots) {
+    const home = B.sessions[s], p = { id, name, s: home, time, ym: monthOf(time), ratio, cam: d.cams[cam], lens: d.lenses[lens], mark: mark ?? 'none', fav, score, size, raw, look };
     // RAW-y sesji liczymy ze wszystkich zdjęć, także teraz ukrytych
     if (raw) { if (mark === 'edit') home.spared++; else home.raws.push(p); } else if (kinds > 1) home.lone++;
     // odrzucone widać na swojej liście zawsze, także gdy „Pokazuj zdjęcia” je ukrywa
@@ -511,6 +512,7 @@ async function openLibrary(text = '') {
   await again();
 }
 function showLib(on) {
+  if (on) solo(false);
   S.lib = on;
   document.body.classList.toggle('lib', on);
   lib.hidden = !on;

@@ -27,6 +27,9 @@ pub struct Meta {
     /// Położenie największego podglądu JPG w pliku RAW: (offset, długość).
     pub preview: Option<(u64, u64)>,
     pub settings: Settings,
+    /// Program dodał już na stałe znak wodny.
+    #[serde(default)]
+    pub signed: bool,
 }
 
 impl Meta {
@@ -265,6 +268,36 @@ pub fn exif_for_copy(jpg: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
     Some(b)
 }
 
+/// Komentarz w pliku ze znakiem wodnym. Idzie za plikiem także po zmianie nazwy, folderu albo komputera.
+const SIGNED: &[u8] = b"PhotoSelector: znak wodny";
+
+/// Zapisuje w gotowym JPG, że ma znak wodny. Komentarz jest za danymi EXIF, bo te powinny być na początku pliku.
+pub fn note_sign(jpg: &mut Vec<u8>) {
+    let (mut pos, mut to) = (2, 2);
+    while let Some(&[0xFF, kind @ 0xE0..=0xEF, a, b]) = jpg.get(pos..pos + 4) {
+        let end = pos + 2 + usize::from(u16::from_be_bytes([a, b]));
+        if end > jpg.len() {
+            break;
+        }
+        let exif = kind == 0xE1 && jpg[pos + 4..end].starts_with(b"Exif\0\0");
+        if exif || kind == 0xE0 {
+            to = end;
+        }
+        if exif {
+            break;
+        }
+        pos = end;
+    }
+    let size = (SIGNED.len() as u16 + 2).to_be_bytes();
+    jpg.splice(to..to, [&[0xFF, 0xFE][..], &size, SIGNED].concat());
+}
+
+/// Czy na pozycji `pos` jest komentarz o znaku wodnym.
+fn noted<R: Read + Seek>(r: &mut R, pos: u64) -> bool {
+    let mut b = [0; 4 + SIGNED.len()];
+    r.seek(SeekFrom::Start(pos)).and_then(|_| r.read_exact(&mut b)).is_ok() && b[..2] == [0xFF, 0xFE] && b[4..] == *SIGNED
+}
+
 /// Metadane JPG zaczynającego się na pozycji `start`.
 fn read_jpg<R: Read + Seek>(r: &mut R, start: u64) -> io::Result<Meta> {
     let mut b = [0; 2];
@@ -274,7 +307,7 @@ fn read_jpg<R: Read + Seek>(r: &mut R, start: u64) -> io::Result<Meta> {
         return Err(bad("to nie jest JPG"));
     }
     let mut pos = start + 2;
-    let plain = Meta { orientation: 1, ..Meta::default() };
+    let mut plain = Meta { orientation: 1, ..Meta::default() };
     for _ in 0..64 {
         let mut h = [0; 10];
         r.seek(SeekFrom::Start(pos))?;
@@ -282,8 +315,11 @@ fn read_jpg<R: Read + Seek>(r: &mut R, start: u64) -> io::Result<Meta> {
             break;
         }
         if h[1] == 0xE1 && &h[4..10] == b"Exif\0\0" {
-            return Ok(read_tiff(r, pos + 10).map(|m| Meta { preview: None, ..m }).unwrap_or(plain));
+            let next = pos + 2 + u64::from(u16::from_be_bytes([h[2], h[3]]));
+            let signed = plain.signed || noted(r, next);
+            return Ok(Meta { preview: None, signed, ..read_tiff(r, pos + 10).unwrap_or(plain) });
         }
+        plain.signed |= h[1] == 0xFE && noted(r, pos);
         pos += 2 + u64::from(u16::from_be_bytes([h[2], h[3]]));
     }
     Ok(plain)
