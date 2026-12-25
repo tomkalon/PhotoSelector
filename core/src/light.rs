@@ -1,8 +1,9 @@
-//! Korekta światła: ekspozycja, światła, cienie i nasycenie, połączone tak, żeby nie robić nowych przepaleń.
+//! Korekta światła: ekspozycja, światła i cienie, połączone tak, żeby nie robić nowych przepaleń. Nakłada też kolor.
 //!
 //! Wzmocnienie punktu zależy od jasności jego okolicy, a nie samego punktu, więc szczegóły zachowują kontrast.
 //! Okolicę liczy szybki filtr prowadzony (He i Sun, „Fast Guided Filter”), który nie przechodzi przez krawędzie.
 use crate::analyze::{self, shrink_rgb};
+use crate::color::Grade;
 use crate::crop;
 use crate::faces::{self, Face, main_faces};
 use crate::meta;
@@ -21,12 +22,11 @@ pub struct Light {
     pub exposure: f32,
     pub highlights: f32,
     pub shadows: f32,
-    pub saturation: f32,
 }
 
 impl Light {
     pub fn valid(&self) -> bool {
-        self.exposure.abs() <= 2.0 && [self.highlights, self.shadows, self.saturation].iter().all(|v| v.abs() <= 1.0)
+        self.exposure.abs() <= 2.0 && [self.highlights, self.shadows].iter().all(|v| v.abs() <= 1.0)
     }
 }
 
@@ -50,18 +50,18 @@ pub struct Tones {
     pub shadows: Tone,
 }
 
-fn linear(v: f32) -> f32 {
+pub(crate) fn linear(v: f32) -> f32 {
     if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
 }
-fn encoded(x: f32) -> f32 {
+pub(crate) fn encoded(x: f32) -> f32 {
     if x <= 0.003_130_8 { x * 12.92 } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 }
 }
-fn step(a: f32, b: f32, v: f32) -> f32 {
+pub(crate) fn step(a: f32, b: f32, v: f32) -> f32 {
     let t = ((v - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 /// Jasność punktu 0..1 w skali zbliżonej do tego, jak widzi oko.
-fn luma(p: &[u8]) -> f32 {
+pub(crate) fn luma(p: &[u8]) -> f32 {
     (0.2126 * f32::from(p[0]) + 0.7152 * f32::from(p[1]) + 0.0722 * f32::from(p[2])) / 255.0
 }
 
@@ -147,7 +147,7 @@ impl Scene {
     /// Zamienia jedną decyzję, ekspozycję `t` w EV, na komplet ustawień.
     pub fn link(&self, t: f32, tones: Tones) -> Light {
         let own = |tone: Tone| if let Tone::Own(v) = tone { v } else { 0.0 };
-        let mut l = Light { exposure: t, highlights: own(tones.highlights), shadows: own(tones.shadows), saturation: 0.0 };
+        let mut l = Light { exposure: t, highlights: own(tones.highlights), shadows: own(tones.shadows) };
         let ev = |l: &Light, v: f32| (linear(after(l, v)) / linear(v.max(0.002))).log2();
         // wartość z przedziału, przy której rosnąca funkcja osiąga zero, albo najbliższy koniec
         let solve = |mut a: f32, mut b: f32, f: &dyn Fn(f32) -> f32| {
@@ -196,7 +196,7 @@ impl Scene {
             }
         }
         let round = |v: f32| (v * 100.0).round() / 100.0 + 0.0;
-        Light { exposure: round(l.exposure), highlights: round(l.highlights), shadows: round(l.shadows), saturation: 0.0 }
+        Light { exposure: round(l.exposure), highlights: round(l.highlights), shadows: round(l.shadows) }
     }
 }
 
@@ -248,39 +248,71 @@ struct Tables {
     linear: [f32; 256],
     /// Z jasności fizycznej 0..1 na poziom JPG.
     level: Vec<u8>,
+    /// To samo, ale bez zaokrąglenia do poziomu, jako 0..1. Dla tablicy kolorów.
+    exact: Vec<f32>,
 }
 fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
     T.get_or_init(|| Tables {
         linear: std::array::from_fn(|i| linear(i as f32 / 255.0)),
         level: (0..=65_535).map(|i| (encoded(i as f32 / 65_535.0) * 255.0 + 0.5) as u8).collect(),
+        exact: (0..=65_535).map(|i| encoded(i as f32 / 65_535.0)).collect(),
     })
 }
 
-/// Poprawia obraz w miejscu.
+/// Poprawia samo światło, w miejscu.
 pub fn apply(img: &mut RgbImage, l: &Light) {
-    if *l == Light::default() || img.width() == 0 || img.height() == 0 {
+    develop(img, l, &Grade::default());
+}
+
+/// Nakłada światło i kolor w jednym przejściu, więc wynik zaokrągla się tylko raz.
+pub fn develop(img: &mut RgbImage, l: &Light, color: &Grade) {
+    let relit = *l != Light::default() || color.clarity != 0.0;
+    if !relit && color.is_none() || img.width() == 0 || img.height() == 0 {
         return;
     }
     let t = tables();
     let gain: Vec<f32> = (0..=1024).map(|i| change(l, i as f32 / 1024.0).exp2()).collect();
-    let m = Around::new(img);
+    let m = relit.then(|| Around::new(img));
     let (w, h) = (img.width() as usize, img.height() as usize);
+    let (mw, mh) = m.as_ref().map_or((1, 1), |m| (m.w, m.h));
     // położenie na mapie: dwa sąsiednie pola i waga drugiego
     let at = |i: usize, n: usize, max: usize| {
         let p = ((i as f32 + 0.5) * max as f32 / n as f32 - 0.5).clamp(0.0, (max - 1) as f32);
         (p as usize, (p as usize + 1).min(max - 1), p.fract())
     };
-    let cols: Vec<_> = (0..w).map(|x| at(x, w, m.w)).collect();
+    let cols: Vec<_> = (0..w).map(|x| at(x, w, mw)).collect();
+    // winieta: 0 w środku zdjęcia, 1 w samym rogu
+    let far = |i: usize, n: usize| ((i as f32 + 0.5) / n as f32 * 2.0 - 1.0).powi(2) / 2.0;
+    let wide: Vec<f32> = (0..w).map(|x| far(x, w)).collect();
+    let edge: Vec<f32> = (0..=1024).map(|i| (-color.vignette * if color.vignette > 0.0 { 1.7 } else { 1.1 } * step(0.08, 1.1, i as f32 / 1024.0)).exp2()).collect();
+    // zmiękczanie słabiej, bo przy całej sile zdjęcie wygląda jak zamglone
+    let local = color.clarity * if color.clarity > 0.0 { 0.9 } else { 0.7 };
     img.as_flat_samples_mut().samples.par_chunks_exact_mut(w * 3).enumerate().for_each(|(y, row)| {
-        let (y0, y1, ky) = at(y, h, m.h);
         let mix = |a: [f32; 2], b: [f32; 2], k: f32| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
-        let line: Vec<[f32; 2]> = (0..m.w).map(|x| mix(m.ab[y0 * m.w + x], m.ab[y1 * m.w + x], ky)).collect();
-        for (px, (x0, x1, kx)) in row.as_chunks_mut::<3>().0.iter_mut().zip(&cols) {
-            let [a, b] = mix(line[*x0], line[*x1], *kx);
-            let v = (a * luma(px) + b).clamp(0.0, 1.0) * 1024.0;
-            let i = (v as usize).min(1023);
-            let mut g = gain[i] + (gain[i + 1] - gain[i]) * (v - i as f32);
+        let line: Vec<[f32; 2]> = m.as_ref().map_or_else(Vec::new, |m| {
+            let (y0, y1, ky) = at(y, h, mh);
+            (0..m.w).map(|x| mix(m.ab[y0 * m.w + x], m.ab[y1 * m.w + x], ky)).collect()
+        });
+        let tall = far(y, h);
+        for ((px, (x0, x1, kx)), wide) in row.as_chunks_mut::<3>().0.iter_mut().zip(&cols).zip(&wide) {
+            let mut g = 1.0;
+            if relit {
+                let [a, b] = mix(line[*x0], line[*x1], *kx);
+                let p = luma(px);
+                let around = (a * p + b).clamp(0.0, 1.0);
+                let v = around * 1024.0;
+                let i = (v as usize).min(1023);
+                g = gain[i] + (gain[i + 1] - gain[i]) * (v - i as f32);
+                if local != 0.0 {
+                    // różnica od okolicy rośnie albo maleje, a czerń i biel zostają na miejscu
+                    let k = 1.0 + local * (p - around) * 4.0 * p * (1.0 - p) / p.max(0.02);
+                    g *= k * k;
+                }
+            }
+            if color.vignette != 0.0 {
+                g *= edge[((wide + tall) * 1024.0) as usize];
+            }
             let mut c = px.map(|p| t.linear[usize::from(p)]);
             if g > 1.0 {
                 // najjaśniejszy kanał dochodzi do bieli łagodnie i nigdy jej nie przekracza
@@ -289,32 +321,17 @@ pub fn apply(img: &mut RgbImage, l: &Light) {
                 g /= (1.0 + (g4 - 1.0) * top4).sqrt().sqrt();
             }
             c = c.map(|v| v * g);
-            if l.saturation != 0.0 {
-                saturate(&mut c, l.saturation);
-            }
-            *px = c.map(|v| t.level[(v.clamp(0.0, 1.0) * 65_535.0 + 0.5) as usize]);
+            let place = |v: f32| (v.clamp(0.0, 1.0) * 65_535.0 + 0.5) as usize;
+            *px = match &color.cube {
+                Some(cube) => cube.at(c.map(|v| t.exact[place(v)])).map(|v| (v * 255.0 + 0.5) as u8),
+                None => c.map(|v| t.level[place(v)]),
+            };
         }
     });
 }
 
-/// Nasycenie bez zmiany jasności. Kolory już mocne zmienia słabiej i żaden kanał nie wychodzi poza zakres.
-fn saturate(c: &mut [f32; 3], s: f32) {
-    let y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    let (top, low) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
-    if top - low < 1e-5 {
-        return;
-    }
-    let k = if s < 0.0 { 1.0 + s } else {
-        // największe wzmocnienie, przy którym kolor jeszcze się mieści
-        let most = ((1.0 - y) / (top - y)).min(y / (y - low)).max(1.0);
-        let room = 1.0 - 1.0 / most;
-        1.0 + s * room * (0.6 + 0.4 * room)
-    };
-    *c = c.map(|v| y + (v - y) * k);
-}
-
 /// Poprawione zdjęcie w pełnej rozdzielczości jako gotowy plik JPG.
-fn render(path: &Path, l: &Light) -> Result<Vec<u8>, String> {
+fn render(path: &Path, l: &Light, color: &Grade) -> Result<Vec<u8>, String> {
     if !meta::is_jpg(path) {
         return Err("Poprawiać można tylko JPG".into());
     }
@@ -323,20 +340,20 @@ fn render(path: &Path, l: &Light) -> Result<Vec<u8>, String> {
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let (mut img, icc) = analyze::upright(&bytes)?;
-    apply(&mut img, l);
+    develop(&mut img, l, color);
     let exif = meta::exif_for_copy(&bytes, img.width(), img.height());
     analyze::encode_copy(&img, icc.as_deref(), exif.as_deref())
 }
 
 /// Zapisuje poprawioną kopię obok oryginału i zwraca jej ścieżkę. Oryginału nie zmienia.
-pub fn save(path: &Path, l: &Light) -> Result<PathBuf, String> {
-    crop::beside(path, &render(path, l)?, crop::LIGHT_SUFFIX)
+pub fn save(path: &Path, l: &Light, color: &Grade) -> Result<PathBuf, String> {
+    crop::beside(path, &render(path, l, color)?, crop::LIGHT_SUFFIX)
 }
 
 /// Zastępuje JPG poprawionym. Poprzednia wersja trafia do Kosza Windows, a gdy to niemożliwe, nic się nie zmienia.
-pub fn overwrite(root: &Path, file: &FileRef, l: &Light) -> Result<(), String> {
+pub fn overwrite(root: &Path, file: &FileRef, l: &Light, color: &Grade) -> Result<(), String> {
     let path = root.join(&file.rel);
-    let data = render(&path, l)?;
+    let data = render(&path, l, color)?;
     // nowy plik jest w całości na dysku, zanim ruszymy stary
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".nowy");
@@ -367,6 +384,7 @@ pub fn overwrite(root: &Path, file: &FileRef, l: &Light) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::color::Color;
 
     fn ramp() -> RgbImage {
         RgbImage::from_fn(512, 64, |x, y| {
@@ -376,7 +394,7 @@ mod tests {
     }
     fn all() -> impl Iterator<Item = Light> {
         let v = [-1.0f32, -0.4, 0.0, 0.6, 1.0];
-        v.into_iter().flat_map(move |e| v.into_iter().flat_map(move |h| v.into_iter().map(move |s| Light { exposure: 2.0 * e, highlights: h, shadows: s, saturation: 0.0 })))
+        v.into_iter().flat_map(move |e| v.into_iter().flat_map(move |h| v.into_iter().map(move |s| Light { exposure: 2.0 * e, highlights: h, shadows: s })))
     }
 
     #[test]
@@ -395,13 +413,13 @@ mod tests {
     fn nothing_new_is_blown() {
         let src = ramp();
         // podniesione światła to już świadoma prośba o jaśniejszą biel
-        for l in all().filter(|l| l.highlights <= 0.0).flat_map(|l| [l, Light { saturation: 1.0, ..l }]) {
+        for (l, saturation) in all().filter(|l| l.highlights <= 0.0).flat_map(|l| [(l, 0.0), (l, 1.0)]) {
             let mut out = src.clone();
-            apply(&mut out, &l);
+            develop(&mut out, &l, &Color { saturation, ..Color::default() }.grade(None));
             for (a, b) in src.pixels().zip(out.pixels()) {
                 let (a, b) = (a.0.iter().max().unwrap(), b.0.iter().max().unwrap());
                 // 253 i 254 to dla oka już biel, więc przy skrajnych suwakach liczy się tylko, skąd przyszła
-                assert!(*b < 255 || *a >= if l.saturation > 0.0 { 215 } else { 235 }, "{l:?}: {a} -> {b}");
+                assert!(*b < 255 || *a >= if saturation > 0.0 { 215 } else { 235 }, "{l:?}: {a} -> {b}");
             }
         }
     }
@@ -412,11 +430,46 @@ mod tests {
         apply(&mut same, &Light::default());
         assert_eq!(same, ramp());
         let mut out = ramp();
-        apply(&mut out, &Light { exposure: 0.7, highlights: -0.5, shadows: 0.5, saturation: 1.0 });
+        let every = Color { contrast: 0.4, saturation: 1.0, clarity: 0.6, vignette: 0.5, ..Color::default() };
+        develop(&mut out, &Light { exposure: 0.7, highlights: -0.5, shadows: 0.5 }, &every.grade(None));
         assert!(out.rows().take(32).flatten().all(|p| p[0] == p[1] && p[1] == p[2]));
-        let mut out = ramp();
-        apply(&mut out, &Light { saturation: -1.0, ..Light::default() });
-        assert!(out.pixels().all(|p| p[0].abs_diff(p[1]) <= 1 && p[1].abs_diff(p[2]) <= 1));
+    }
+
+    /// Szara ściana z deseniem i ostrą krawędzią pośrodku.
+    fn wall() -> RgbImage {
+        RgbImage::from_fn(600, 400, |x, y| image::Rgb([if x < 300 { 90 } else { 170 } + if (x / 4 + y / 4) % 2 == 0 { 8 } else { 0 }; 3]))
+    }
+    fn coloured(c: Color) -> RgbImage {
+        let mut out = wall();
+        develop(&mut out, &Light::default(), &c.grade(None));
+        out
+    }
+
+    #[test]
+    fn clarity_changes_detail_and_not_the_whole_photo() {
+        let level = |i: &RgbImage, x: u32, y: u32| f32::from(i.get_pixel(x, y)[0]);
+        let detail = |i: &RgbImage| level(i, 100, 200) - level(i, 104, 200);
+        let mean = |i: &RgbImage| i.pixels().map(|p| f32::from(p[0])).sum::<f32>() / 240_000.0;
+        let (src, more, less) = (wall(), coloured(Color { clarity: 1.0, ..Color::default() }), coloured(Color { clarity: -1.0, ..Color::default() }));
+        assert!(detail(&more).abs() > detail(&src).abs() * 1.4 && detail(&less).abs() < detail(&src).abs() * 0.7, "{} {} {}", detail(&src), detail(&more), detail(&less));
+        assert!((mean(&more) - mean(&src)).abs() < 3.0 && (mean(&less) - mean(&src)).abs() < 3.0);
+        // przy ostrej krawędzi nie powstaje jasna ani ciemna obwódka
+        for x in 280..320 {
+            assert!((level(&more, x, 200) - level(&src, x, 200)).abs() < 16.0, "{x}");
+        }
+    }
+
+    #[test]
+    fn vignette_touches_corners_and_spares_the_middle() {
+        let (src, dark, bright) = (wall(), coloured(Color { vignette: 1.0, ..Color::default() }), coloured(Color { vignette: -1.0, ..Color::default() }));
+        assert_eq!((dark.get_pixel(300, 200), bright.get_pixel(300, 200)), (src.get_pixel(300, 200), src.get_pixel(300, 200)));
+        for (x, y) in [(0, 0), (599, 0), (0, 399), (599, 399)] {
+            let v = |i: &RgbImage| i32::from(i.get_pixel(x, y)[0]);
+            assert!(v(&dark) < v(&src) * 2 / 3 && v(&bright) > v(&src) + 10 && v(&bright) < 255, "{x} {y}: {} {} {}", v(&dark), v(&src), v(&bright));
+        }
+        // im dalej od środka, tym ciemniej
+        let line: Vec<i32> = (0..300).step_by(8).map(|x| i32::from(dark.get_pixel(x, 0)[0])).collect();
+        assert!(line.windows(2).all(|w| w[0] <= w[1] + 1), "{line:?}");
     }
 
     const fn both(tone: Tone) -> Tones {
@@ -431,7 +484,7 @@ mod tests {
         let s = Scene { low: 0.05, mid: 0.3, high: 0.97, faces: 1, noise: 1.5 };
         assert_eq!(s.link(0.8, Tones::default()), Light { exposure: 0.8, ..Light::default() });
         let l = s.link(0.8, Tones { highlights: Tone::Own(0.1), shadows: Tone::Own(-0.3) });
-        assert_eq!(l, Light { exposure: 0.8, highlights: 0.1, shadows: -0.3, saturation: 0.0 });
+        assert_eq!(l, Light { exposure: 0.8, highlights: 0.1, shadows: -0.3 });
         let t: Tones = serde_json::from_str(r#"{"highlights":"keep","shadows":{"own":0.5}}"#).unwrap();
         assert!(matches!((t.highlights, t.shadows), (Tone::Keep, Tone::Own(0.5))));
     }
@@ -494,10 +547,11 @@ mod tests {
             let v = if (200..420).contains(&x) && (90..300).contains(&y) { 215 } else { 35 + (x / 20) as u8 };
             image::Rgb([v, v, v - 10])
         });
-        let l = Light { exposure: 0.8, highlights: -0.4, shadows: 0.4, saturation: 0.2 };
+        let l = Light { exposure: 0.8, highlights: -0.4, shadows: 0.4 };
+        let c = Color { style: "film".into(), warm: 0.3, saturation: 0.2, clarity: 0.5, vignette: 0.6, ..Color::default() }.grade(None);
         let (mut a, mut b) = (scene(1), scene(3));
-        apply(&mut a, &l);
-        apply(&mut b, &l);
+        develop(&mut a, &l, &c);
+        develop(&mut b, &l, &c);
         let far = a.enumerate_pixels().filter(|(x, y, p)| p.0.iter().zip(b.get_pixel(x * 3 + 1, y * 3 + 1).0).any(|(a, b)| a.abs_diff(b) > 3)).count();
         assert!(far * 200 < 700 * 480, "{far}");
     }

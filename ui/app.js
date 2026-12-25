@@ -7,7 +7,7 @@ const mb = n => n >= 1e9 ? decimal(n / 1e9) + ' GB' : n >= 1e6 ? decimal(n / 1e6
 const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c);
 
 /** Zapamiętywane między uruchomieniami. Pojedyncza wartość spoza listy nie psuje pozostałych. */
-const DEFAULTS = { sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', zoom: ' ', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l' }, over: '', details: false, full: false, updates: true, tones: { highlights: 'plain', shadows: 'plain' } };
+const DEFAULTS = { sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', zoom: ' ', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b' }, over: '', details: false, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
 const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
 const key = id => (S.shots[id].jpg || S.shots[id].raw).rel;
@@ -76,6 +76,7 @@ const ICONS = {
   sharp: 'M12 4.500 20.500 19h-17z', face: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM9 10v.010M15 10v.010M8.500 14.200a4.300 4.300 0 0 0 7 0', expo: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400',
   clarity: 'M6 6v.010M12 5v.010M18 7v.010M8.500 10.500v.010M14.500 10v.010M5 14v.010M11.500 14.500v.010M18.500 13.500v.010M7.500 18.500v.010M14 19v.010M19 18.500v.010', frame: 'M3.500 5h17v14h-17zM8 9.500h8v5H8z', comp: 'M9 4v16M15 4v16M4 9h16M4 15h16',
   light: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400',
+  color: 'M12 3.500a4.800 4.800 0 1 0 0 9.600 4.800 4.800 0 0 0 0-9.600zM8.300 10.200a4.800 4.800 0 1 0 0 9.600 4.800 4.800 0 0 0 0-9.600zM15.700 10.200a4.800 4.800 0 1 0 0 9.600 4.800 4.800 0 0 0 0-9.600z',
   crop: 'M7 3v11.500a2.500 2.500 0 0 0 2.500 2.500H21M3 7h11.500A2.500 2.500 0 0 1 17 9.500V21', swap: 'M4 9h14M14 5l4 4-4 4M20 16H6M10 12l-4 4 4 4',
   zoom: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16.500 16.500 21 21M11 8v6M8 11h6', map: 'M4 8.500V6.500A2.500 2.500 0 0 1 6.500 4h2M15.500 4h2A2.500 2.500 0 0 1 20 6.500v2M20 15.500v2a2.500 2.500 0 0 1-2.500 2.500h-2M8.500 20h-2A2.500 2.500 0 0 1 4 17.500v-2M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   grid: 'M9 4v16M15 4v16M4 9h16M4 15h16', info: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 11.500V16M12 8v.010',
@@ -264,7 +265,7 @@ function dress(stage, list) {
       ? `<div class="map" style="grid-template:repeat(${c.map.length / c.cols},1fr)/repeat(${c.cols},1fr)">${c.map.map(v => `<i style="width:${Math.round(Math.max(0, (v - 30) / 70) ** 1.6 * 62)}%"></i>`).join('')}</div>` : '');
     if (i === stage.length - 1) {
       if (!tools) el.insertAdjacentHTML('beforeend', '<div class="bar tools" role="group" aria-label="Narzędzia podglądu"></div>');
-      put(el.querySelector('.tools'), [['zoom', `Powiększ 100% (${hint('zoom')})`, !!S.zoom], ['map', `Mapa ostrości: im większa kropka, tym ostrzej (${hint('map')})`, S.over === 'map'], ['grid', `Linie kompozycji (${hint('grid')})`, S.over === 'grid'], ['info', `Szczegóły oceny i pliki (${hint('info')})`, S.details], ...(x.jpg ? [['crop', `Kadruj JPG (${hint('crop')})`, false], ['light', `Popraw światło JPG (${hint('light')})`, false]] : [])]
+      put(el.querySelector('.tools'), [['zoom', `Powiększ 100% (${hint('zoom')})`, !!S.zoom], ['map', `Mapa ostrości: im większa kropka, tym ostrzej (${hint('map')})`, S.over === 'map'], ['grid', `Linie kompozycji (${hint('grid')})`, S.over === 'grid'], ['info', `Szczegóły oceny i pliki (${hint('info')})`, S.details], ...(x.jpg ? [['crop', `Kadruj JPG (${hint('crop')})`, false], ['light', `Popraw światło JPG (${hint('light')})`, false], ['color', `Styl i kolor JPG (${hint('color')})`, false]] : [])]
         .map(([k, label, on]) => `<button class="h" data-tool="${k}" aria-pressed="${on}" aria-label="${label}" title="${label}">${icon(k)}</button>`).join(''));
     } else tools?.remove();
   });
@@ -739,7 +740,7 @@ function onward(s) {
 }
 function toggle(tool) {
   if (tool === 'crop') return openCrop(S.view === 'two' ? shownLast() : S.cur);
-  if (tool === 'light') return openLight(S.view === 'two' ? shownLast() : S.cur);
+  if (tool === 'light' || tool === 'color') return openLight(S.view === 'two' ? shownLast() : S.cur, tool);
   if (tool === 'zoom') S.zoom = S.zoom ? null : { x: .5, y: .5 };
   else if (tool === 'info') S.details = !S.details;
   else { S.over = S.over === tool ? '' : tool; S.zoom = null; }
@@ -775,7 +776,7 @@ function reset() {
   showOnly(S.show);
   refresh().catch(showError);
 }
-const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', zoom: 'powiększ', info: 'szczegóły', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło' };
+const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', zoom: 'powiększ', info: 'szczegóły', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło', color: 'styl i kolor' };
 const FIXED = { '← →': 'zdjęcie', '↑ ↓': 'seria', F11: 'pełny ekran' };
 const NAMES = { ' ': 'Spacja', delete: 'Del', enter: 'Enter', backspace: 'Backspace', insert: 'Ins', pageup: 'PgUp', pagedown: 'PgDn', home: 'Home', end: 'End' };
 const hint = action => NAMES[S.keys[action]] ?? S.keys[action].toUpperCase();

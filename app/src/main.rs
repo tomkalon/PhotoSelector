@@ -2,11 +2,12 @@
 //! Okno PhotoSelector: polecenia dla interfejsu i podawanie obrazów.
 mod backup;
 mod camera;
+mod color;
 mod library;
 mod log;
 mod shell;
 mod update;
-use photoselector_core::{alike, analyze::{self, Analysis}, crop::{self, Crop}, light::{self, Light, Tones, Scene}, lock, scan::{self, FileRef, Shot}, series, store::{self, Fate, Mark, Marks, Resolved, SavedMark, Store}, trashing::{self, Report}};
+use photoselector_core::{alike, analyze::{self, Analysis}, color::{Color, Luts}, crop::{self, Crop}, light::{self, Light, Tones, Scene}, lock, scan::{self, FileRef, Shot}, series, store::{self, Fate, Mark, Marks, Resolved, SavedMark, Store}, trashing::{self, Report}};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -47,6 +48,7 @@ struct App {
     crashed: AtomicBool,
     /// Zdjęcie otwarte w poprawianiu światła, już zdekodowane.
     lit: Mutex<Option<Arc<Lit>>>,
+    luts: Luts,
     /// Wybrana i sprawdzona kopia danych, która czeka na zgodę.
     backup: Mutex<Option<photoselector_core::backup::Backup>>,
     /// Nowsza wersja znaleziona przy starcie.
@@ -63,7 +65,7 @@ impl App {
         let view_pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, 6);
         let thumb_pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
-        Ok(App { views: Mutex::default(), thumbs: Mutex::default(), view_pool, thumb_pool, session, library: library::Library::new(&store), camera: Default::default(), store, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None), lit: Mutex::new(None), backup: Mutex::new(None) })
+        Ok(App { views: Mutex::default(), thumbs: Mutex::default(), view_pool, thumb_pool, session, library: library::Library::new(&store), luts: Luts::new(&store), camera: Default::default(), store, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None), lit: Mutex::new(None), backup: Mutex::new(None) })
     }
     fn queue(&self, small: bool) -> &Mutex<Vec<Job>> {
         if small { &self.thumbs } else { &self.views }
@@ -74,6 +76,8 @@ struct Lit {
     file: FileRef,
     root: PathBuf,
     img: photoselector_core::RgbImage,
+    /// Mniejszy obraz na czas przesuwania suwaka.
+    small: photoselector_core::RgbImage,
     icc: Option<Vec<u8>>,
     scene: Scene,
 }
@@ -450,6 +454,9 @@ fn append(app: &App, root: PathBuf, path: PathBuf) -> Result<Saved, String> {
     Ok(Saved { rel, shot })
 }
 
+/// Dłuższy bok podglądu, który ma nadążać za suwakiem.
+const QUICK: u32 = 1360;
+
 /// Podgląd i pomiar światła, liczone raz na zdjęcie.
 fn lit(app: &App, turn: u64, id: usize) -> Result<Arc<Lit>, String> {
     let (root, file) = jpg(app, turn, id)?;
@@ -460,7 +467,8 @@ fn lit(app: &App, turn: u64, id: usize) -> Result<Arc<Lit>, String> {
     let noise = lock(&app.project).as_ref().and_then(|p| p.info.get(id)?.as_ref()?.noise);
     let (img, icc) = analyze::upright(&app.store.view(&root, &file)?.0)?;
     let img = analyze::screen(&img)?.unwrap_or(img);
-    let l = Arc::new(Lit { scene: Scene::new(&img, noise), file, root, img, icc });
+    let small = analyze::shrink_to(&img, QUICK)?.unwrap_or_else(|| img.clone());
+    let l = Arc::new(Lit { scene: Scene::new(&img, noise), file, root, img, small, icc });
     *last = Some(l.clone());
     Ok(l)
 }
@@ -482,29 +490,28 @@ fn light_plan(turn: u64, id: usize, exposure: Option<f32>, tones: Tones, app: Sh
 }
 
 #[tauri::command(async)]
-fn light_view(turn: u64, id: usize, light: Light, app: Shared) -> Result<tauri::ipc::Response, String> {
-    if !light.valid() {
-        return Err("Nieprawidłowe ustawienia światła".into());
-    }
+fn light_view(turn: u64, id: usize, light: Light, color: Color, quick: bool, app: Shared) -> Result<tauri::ipc::Response, String> {
+    let grade = color::grade(&app, &light, &color)?;
     let l = lit(&app, turn, id)?;
-    let mut img = l.img.clone();
-    light::apply(&mut img, &light);
+    let mut img = if quick { &l.small } else { &l.img }.clone();
+    light::develop(&mut img, &light, &grade);
     Ok(tauri::ipc::Response::new(analyze::encode_view(img, l.icc.as_deref(), 1)?))
 }
 
 /// Zapisuje poprawione zdjęcie jako kopię albo w miejscu starego, które trafia do Kosza.
 #[tauri::command(async)]
-fn save_light(turn: u64, id: usize, light: Light, over: bool, app: Shared) -> Result<Saved, String> {
+fn save_light(turn: u64, id: usize, light: Light, color: Color, over: bool, app: Shared) -> Result<Saved, String> {
     let _operation = lock(&app.operation);
+    let grade = color::grade(&app, &light, &color)?;
     let (root, file) = jpg(&app, turn, id)?;
     let path = root.join(&file.rel);
     let _task = log::task(format!("zapis korekty {}", path.display()));
     if !over {
-        return append(&app, root, light::save(&path, &light)?);
+        return append(&app, root, light::save(&path, &light, &grade)?);
     }
     // ocena w tle nie może później wpisać wyniku starego pliku
     let before = lock(&app.project).as_ref().and_then(|p| p.info.get(id)?.clone()).ok_or("To zdjęcie nie ma jeszcze oceny. Spróbuj za chwilę.")?;
-    light::overwrite(&root, &file, &light).inspect_err(|e| log::write("BŁĄD", &format!("nadpisanie {}: {e}", path.display())))?;
+    light::overwrite(&root, &file, &light, &grade).inspect_err(|e| log::write("BŁĄD", &format!("nadpisanie {}: {e}", path.display())))?;
     log::write("KOREKTA", &format!("nadpisano {}, poprzednia wersja jest w Koszu", path.display()));
     let (size, mtime) = scan::stat(&path).map_err(|e| format!("Zdjęcie jest zapisane, ale nie udało się go wczytać: {e}"))?;
     let new = FileRef { size, mtime, ..file };
@@ -723,7 +730,7 @@ fn main() {
                 });
             });
         })
-        .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, crop_ideas, save_crop, light_plan, light_view, save_light, fullscreen, version, check_update, install_update, release_page, report, show_log,
+        .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, crop_ideas, save_crop, light_plan, light_view, save_light, color::color_styles, color::color_sheet, color::color_plan, color::lut_load, color::lut_remove, fullscreen, version, check_update, install_update, release_page, report, show_log,
             library::library, library::library_refresh, library::library_add, library::library_main, library::library_remove, library::library_heart, library::library_star, library::library_shot, library::library_reveal, library::library_adopt, library::library_forget,
             library::transfer_check, library::transfer, library::transfer_undo, library::transfer_close, library::library_purge, library::library_purge_raws, library::library_restore, library::library_undrop,
             backup::backup_save, backup::backup_open, backup::backup_load,

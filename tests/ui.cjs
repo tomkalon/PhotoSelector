@@ -352,7 +352,12 @@ async function extras(browser) {
         return { best: window.fine ? 'keep' : 'level', faces: 1, list: [at('level', -2, 0, 0, .9, .9), at('thirds', -2, .1, 0, .7, .7, [1 / 3, 1 / 3]), at('golden', -2, .05, 0, .75, .75, [.382, .45]), at('center', -2, 0, 0, .8, .8), at('close', -2, 0, .1, .4, .4), at('tall', -2, 0, 0, .4, .75), at('wide', -2, 0, 0, .9, .7594), at('keep', 0, 0, 0, 1, 1)] };
       }
       if (method === 'frame') return { crop: { angle: -2, x: 0, y: 0, w: .9, h: .9 }, faces: 3, kept: args.ratio === 1 ? 2 : 3 };
-      if (method === 'light_plan') { const e = args.exposure ?? .5, v = t => t.own ?? { plain: 0, keep: -.4, auto: .3 }[t]; return { exposure: e, faces: 2, light: { exposure: e, highlights: v(args.tones.highlights), shadows: v(args.tones.shadows), saturation: 0 } }; }
+      if (method === 'light_plan') { const e = args.exposure ?? .5, v = t => t.own ?? { plain: 0, keep: -.4, auto: .3 }[t]; return { exposure: e, faces: 2, light: { exposure: e, highlights: v(args.tones.highlights), shadows: v(args.tones.shadows) } }; }
+      if (method === 'color_styles') return ['', 'warm', 'film', 'faded', 'cool', 'bold', 'mono', ...(window.luts ?? [])];
+      if (method === 'color_sheet') { if (window.fail) throw new Error('test miniatur'); return new TextEncoder().encode('style').buffer; }
+      if (method === 'color_plan') return { style: '', power: 1, warm: -.2, tint: .1, contrast: 0, saturation: 0, clarity: 0, vignette: 0 };
+      if (method === 'lut_load') { window.luts = ['lut:Kodak <2383>']; return { styles: window.luts, errors: ['zly.cube: Plik LUT jest niepełny albo uszkodzony.'] }; }
+      if (method === 'lut_remove') { window.luts = []; return null; }
       if (method === 'light_view') return new TextEncoder().encode('obraz').buffer;
       if (method === 'save_light') {
         if (window.fail) throw new Error('test zapisu światła');
@@ -568,16 +573,16 @@ async function extras(browser) {
   await key('l');
   const v = () => page.evaluate(() => L.v), slide = (id, v) => page.locator('#' + id).evaluate((e, v) => { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }, v);
   await page.waitForFunction(() => document.querySelector('#lightSaid').textContent.includes('Twarze będą jaśniejsze o 0,5 EV') && document.querySelector('#lightPhoto').src.startsWith('blob:'));
-  assert.deepEqual(await v(), { exposure: .5, highlights: 0, shadows: 0, saturation: 0 });
+  assert.deepEqual(await v(), { exposure: .5, highlights: 0, shadows: 0 });
   assert.ok(await page.locator('#light-shadows').isHidden());
-  await slide('light-exposure', .8); await slide('light-saturation', .15);
+  await slide('light-exposure', .8);
   await page.waitForFunction(() => L.v.exposure === .8);
   const mode = (k, m) => page.click(`[data-tone=${k}] [data-mode=${m}]`);
   await mode('shadows', 'keep');
   await page.waitForFunction(() => L.v.shadows === -.4);
   await mode('shadows', 'auto');
   await page.waitForFunction(() => L.v.shadows === .3);
-  assert.deepEqual(await v(), { exposure: .8, highlights: 0, shadows: .3, saturation: .15 });
+  assert.deepEqual(await v(), { exposure: .8, highlights: 0, shadows: .3 });
   assert.ok(await page.locator('#light-shadows').isHidden() && await page.locator('#light-highlights').isHidden());
   // „Ręcznie” zaczyna od tego, co było, i dopiero suwak coś zmienia
   await mode('shadows', 'own');
@@ -588,9 +593,48 @@ async function extras(browser) {
   await mode('highlights', 'keep');
   await page.waitForFunction(() => L.v.highlights === -.4);
   await page.waitForFunction(() => !L.busy);
-  assert.deepEqual((await calls('light_view')).at(-1).light, { exposure: .8, highlights: -.4, shadows: -.2, saturation: .15 });
+  assert.deepEqual((await calls('light_view')).at(-1).light, { exposure: .8, highlights: -.4, shadows: -.2 });
   assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('settings')).tones), { highlights: 'keep', shadows: 'own' });
   if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/light.png' });
+  // kolor: drugi panel tego samego okna, zapisywany razem ze światłem
+  assert.ok(await page.locator('#looks').isHidden() && await page.locator('#color-warm').isHidden());
+  await page.click('#lightTabs [data-tab=color]');
+  assert.ok(await page.locator('#looks').isVisible() && await page.locator('#light-exposure').isHidden() && await page.locator('#color-power').isDisabled());
+  await page.waitForFunction(() => L.sheet && [...document.querySelectorAll('#looks [data-at]')].every(s => s.style.background.includes('blob:')));
+  assert.deepEqual((await calls('color_sheet')).at(-1).light, { exposure: .8, highlights: -.4, shadows: -.2 });
+  await page.click('[data-look=warm]');
+  assert.deepEqual([await text('#colorPick'), await page.locator('#looks [aria-pressed=true]').count(), await page.locator('#color-power').isEnabled()], ['Ciepły', 1, true]);
+  await slide('color-power', .6); await slide('color-tint', -.25);
+  assert.deepEqual([await text('#color-power-text'), await text('#color-tint-text')], ['60%', '−25']);
+  // dwa rzadsze suwaki są pod „Więcej”, a program pamięta, że je pokazano
+  assert.ok(await page.locator('#color-clarity').isHidden() && await page.locator('#color-vignette').isHidden());
+  await page.click('#colorMore');
+  await slide('color-clarity', .4); await slide('color-vignette', .3);
+  assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem('settings')).more));
+  await page.waitForFunction(() => !L.busy);
+  assert.deepEqual((await calls('light_view')).at(-1).color, { style: 'warm', power: .6, warm: 0, tint: -.25, contrast: 0, saturation: 0, clarity: .4, vignette: .3 });
+  // w ruchu suwaka mały podgląd, a po chwili pełny
+  await page.waitForFunction(() => { const v = window.calls.filter(c => c.method === 'light_view'); return v.some(c => c.args.quick) && !v.at(-1).args.quick; });
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/color.png' });
+  await key('a');
+  await page.waitForFunction(() => document.querySelector('#colorAbout').textContent === 'Zdjęcie będzie chłodniejsze i mniej zielone.');
+  assert.deepEqual(await page.evaluate(() => [L.c.warm, L.c.tint, L.c.style, L.c.clarity]), [-.2, .1, 'warm', .4]);
+  await page.locator('#color-clarity').dblclick();
+  assert.equal(await page.evaluate(() => L.c.clarity), 0);
+  // własny LUT od razu działa, błędny plik mówi dlaczego, a usunięty wraca do zdjęcia bez stylu
+  await page.click('#lutLoad');
+  await page.waitForFunction(() => L.c.style === 'lut:Kodak <2383>' && !L.wait && L.sheet.styles.length === 8);
+  assert.ok((await text('#colorAbout')).includes('zly.cube') && await text('#colorPick') === 'Kodak <2383>');
+  await page.hover('[data-look^="lut:"]');
+  await page.click('[data-forget]');
+  await page.waitForFunction(() => L.c.style === '' && document.querySelectorAll('#looks [data-look]').length === 7);
+  assert.equal((await calls('lut_remove')).at(-1).style, 'lut:Kodak <2383>');
+  await page.click('[data-look=mono]');
+  await page.evaluate(() => document.activeElement.blur());
+  await key('l');
+  assert.ok(await page.locator('#light-exposure').isVisible() && await page.locator('#looks').isHidden());
+  assert.equal(await page.evaluate(() => L.c.style), 'mono');
+  await page.waitForFunction(() => !L.busy);
   await page.focus('#light');
   await page.keyboard.down(' ');
   assert.ok((await page.locator('#lightPhoto').getAttribute('src')).includes('/view/1/0') && await page.locator('#lightTag').isVisible());
@@ -606,7 +650,7 @@ async function extras(browser) {
   await page.click('#lightOver');
   await page.waitForSelector('#light', { state: 'hidden' });
   const lit = (await calls('save_light')).at(-1);
-  assert.ok(lit.over && lit.id === 0 && lit.light.exposure === .8);
+  assert.ok(lit.over && lit.id === 0 && lit.light.exposure === .8 && lit.color.style === 'mono' && lit.color.tint === .1);
   assert.ok((await text('#message')).includes('w Koszu') && (await page.locator('.photo .full').getAttribute('src')).endsWith('/view/1/0?1'));
   await key('l');
   await page.waitForFunction(() => L?.v.exposure === .5);
@@ -615,6 +659,23 @@ async function extras(browser) {
   assert.ok(await page.locator('#lightCopy').isDisabled() && await page.locator('#lightOver').isDisabled());
   await key('Escape');
   assert.ok(await page.locator('#light').isHidden());
+  // osobna ikona otwiera od razu kolor i nie zmienia światła
+  const planned = (await calls('light_plan')).length;
+  await page.evaluate(() => window.fail = true);
+  await page.click('[data-tool=color]');
+  assert.ok(await page.locator('#looks').isVisible() && await page.locator('#lightCopy').isDisabled());
+  assert.equal((await calls('light_plan')).length, planned);
+  await page.evaluate(() => window.fail = false);
+  await page.click('[data-look=film]');
+  assert.ok(await page.locator('#lightCopy').isEnabled());
+  await slide('color-power', 0);
+  assert.ok(await page.locator('#lightCopy').isDisabled());
+  await slide('color-power', 1); await page.click('#lightZero');
+  assert.ok(await page.locator('#lightCopy').isDisabled() && await page.evaluate(() => L.c.style === '' && L.c.power === 1));
+  await key('Escape');
+  await key('b');
+  assert.ok(await page.locator('#colorPick').isVisible());
+  await key('Escape');
   // powiadomienie o nowej wersji; nieudana aktualizacja niczego nie psuje
   assert.ok((await text('#update')).includes('0.2.0'));
   assert.equal(await text('#version'), 'Wersja 0.1.0');

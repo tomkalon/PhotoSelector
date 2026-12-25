@@ -171,7 +171,7 @@ fn hash(s: &str) -> String {
 }
 
 /// Zapis przez plik tymczasowy, żeby przerwanie nie zostawiło połowy pliku.
-fn write(path: &Path, data: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     replace(path, data, true)
 }
 
@@ -202,6 +202,7 @@ impl Store {
     pub fn new(dir: PathBuf) -> std::io::Result<Self> {
         std::fs::create_dir_all(dir.join("cache").join(VERSION.to_string()))?;
         std::fs::create_dir_all(dir.join("marks"))?;
+        std::fs::create_dir_all(dir.join("luts"))?;
         Ok(Self { dir, busy: Mutex::default(), done: Condvar::new(), views: AtomicU64::new(0) })
     }
     fn cache(&self) -> PathBuf {
@@ -370,6 +371,9 @@ impl Store {
     }
     pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
+    }
+    pub(crate) fn luts_dir(&self) -> PathBuf {
+        self.dir.join("luts")
     }
     pub(crate) fn marks_dir(&self) -> PathBuf {
         self.dir.join("marks")

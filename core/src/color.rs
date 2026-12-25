@@ -1,0 +1,568 @@
+//! Kolor zdjęcia: gotowe style, wczytane pliki LUT i kilka suwaków.
+//!
+//! Wszystko, co zależy tylko od koloru punktu, składamy raz w jedną tablicę 3D. Potem każdy punkt zdjęcia to
+//! jedno odczytanie z tablicy, więc liczba włączonych poprawek nie wpływa na szybkość.
+use crate::analyze::shrink_rgb;
+use crate::light::{encoded, linear, luma, step};
+use crate::store;
+use image::RgbImage;
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// Style wbudowane, w kolejności na pasku. Pusty napis to zdjęcie bez stylu.
+pub const STYLES: [&str; 6] = ["warm", "film", "faded", "cool", "bold", "mono"];
+/// Początek nazwy stylu z pliku wczytanego przez użytkownika.
+pub const OWN: &str = "lut:";
+
+/// Siła stylu od 0 do 1, reszta od −1 do 1. Same zera bez stylu nie zmieniają ani jednego piksela.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Color {
+    pub style: String,
+    pub power: f32,
+    /// Chłodniej albo cieplej.
+    pub warm: f32,
+    /// Bardziej zielono albo bardziej różowo.
+    pub tint: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    /// Wyrazistość szczegółów średniej wielkości. Na minusie zdjęcie robi się miękkie.
+    pub clarity: f32,
+    /// Ciemniejsze rogi, a na minusie jaśniejsze.
+    pub vignette: f32,
+}
+
+impl Default for Color {
+    fn default() -> Self {
+        Self { style: String::new(), power: 1.0, warm: 0.0, tint: 0.0, contrast: 0.0, saturation: 0.0, clarity: 0.0, vignette: 0.0 }
+    }
+}
+
+impl Color {
+    pub fn valid(&self) -> bool {
+        (0.0..=1.0).contains(&self.power) && [self.warm, self.tint, self.contrast, self.saturation, self.clarity, self.vignette].iter().all(|v| v.abs() <= 1.0)
+    }
+
+    /// Składa ustawienia w coś, co da się szybko nałożyć na zdjęcie. `lut` to plik wskazany w `style`.
+    pub fn grade(&self, lut: Option<&Cube>) -> Grade {
+        let styled = !self.style.is_empty() && self.power > 0.0;
+        let plain = [self.warm, self.tint, self.contrast, self.saturation].iter().all(|v| *v == 0.0);
+        let cube = (styled || !plain).then(|| Cube::bake(|c| {
+            let mut c = c;
+            if self.warm != 0.0 || self.tint != 0.0 {
+                c = balance(c, self.warm, self.tint);
+            }
+            if self.contrast != 0.0 {
+                c = c.map(|v| curve(v, self.contrast));
+            }
+            if styled {
+                let s = lut.map_or_else(|| style(&self.style, c), |l| l.at(c));
+                c = std::array::from_fn(|i| c[i] + (s[i] - c[i]) * self.power);
+            }
+            saturated(c, self.saturation)
+        }));
+        Grade { cube, clarity: self.clarity, vignette: self.vignette }
+    }
+}
+
+/// Kolor gotowy do nałożenia.
+#[derive(Default)]
+pub struct Grade {
+    pub(crate) cube: Option<Cube>,
+    pub(crate) clarity: f32,
+    pub(crate) vignette: f32,
+}
+
+impl Grade {
+    pub(crate) fn is_none(&self) -> bool {
+        self.cube.is_none() && self.clarity == 0.0 && self.vignette == 0.0
+    }
+}
+
+/// Wzmocnienie światła, przy którym czerń zostaje czernią, a biel bielą.
+fn soft(x: f32, g: f32) -> f32 {
+    x * g / (1.0 + (g.powi(4) - 1.0) * x.powi(4)).sqrt().sqrt()
+}
+/// Mnoży światło kanałów o podane EV.
+fn gains(c: [f32; 3], ev: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| encoded(soft(linear(c[i]), ev[i].exp2())))
+}
+/// Barwa światła. Szary punkt o średniej jasności zachowuje jasność.
+fn balance(c: [f32; 3], warm: f32, tint: f32) -> [f32; 3] {
+    let ev = [0.35 * warm + 0.22 * tint, -0.42 * tint, -0.45 * warm + 0.22 * tint];
+    let y = (0.2126 * ev[0].exp2() + 0.7152 * ev[1].exp2() + 0.0722 * ev[2].exp2()).log2();
+    gains(c, ev.map(|v| v - y))
+}
+/// Kontrast wokół tonów trochę ciemniejszych od połowy. Końce skali się nie ruszają i nic się nie obcina.
+fn curve(v: f32, c: f32) -> f32 {
+    v + 1.5 * c * v * (1.0 - v) * (v - 0.45)
+}
+fn saturated(c: [f32; 3], s: f32) -> [f32; 3] {
+    if s == 0.0 {
+        return c;
+    }
+    let mut x = c.map(linear);
+    saturate(&mut x, s);
+    x.map(encoded)
+}
+
+/// Nasycenie bez zmiany jasności. Kolory już mocne zmienia słabiej i żaden kanał nie wychodzi poza zakres.
+fn saturate(c: &mut [f32; 3], s: f32) {
+    let y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let (top, low) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+    if top - low < 1e-5 {
+        return;
+    }
+    let k = if s < 0.0 { 1.0 + s } else {
+        // największe wzmocnienie, przy którym kolor jeszcze się mieści
+        let most = ((1.0 - y) / (top - y)).min(y / (y - low)).max(1.0);
+        let room = 1.0 - 1.0 / most;
+        1.0 + s * room * (0.6 + 0.4 * room)
+    };
+    *c = c.map(|v| y + (v - y) * k);
+}
+
+/// Styl wbudowany. Nieznana nazwa niczego nie zmienia.
+fn style(id: &str, c: [f32; 3]) -> [f32; 3] {
+    // `black` i `white`: na co zamienia się czerń i biel, każdy kanał osobno
+    let print = |c: [f32; 3], black: [f32; 3], white: [f32; 3]| std::array::from_fn(|i| black[i] + c[i] * (white[i] - black[i]));
+    match id {
+        "warm" => print(saturated(gains(c, [0.2, 0.02, -0.4]), 0.12), [0.012, 0.004, 0.0], [1.0, 0.985, 0.93]),
+        "film" => {
+            // chłodniejsze cienie i cieplejsze światła, jak na odbitce
+            let k = step(0.15, 0.75, luma3(c)) * 2.0 - 1.0;
+            let c = gains(c.map(|v| curve(v, 0.3)), [0.09 * k, 0.01 * k, -0.13 * k]);
+            print(saturated(c, -0.22), [0.035, 0.036, 0.05], [0.99, 0.972, 0.935])
+        }
+        "faded" => print(saturated(c.map(|v| curve(v, -0.35)), -0.45), [0.125, 0.115, 0.135], [0.965, 0.95, 0.93]),
+        "cool" => print(saturated(gains(c, [-0.34, 0.0, 0.34]), -0.12), [0.0, 0.006, 0.016], [0.965, 0.985, 1.0]),
+        "bold" => saturated(c.map(|v| curve(v, 0.65)), 0.55),
+        "mono" => {
+            // więcej czerwieni niż widzi oko: skóra jest jaśniejsza i gładsza
+            let x = c.map(linear);
+            [curve(encoded(0.34 * x[0] + 0.56 * x[1] + 0.1 * x[2]), 0.4); 3]
+        }
+        _ => c,
+    }
+}
+fn luma3(c: [f32; 3]) -> f32 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+/// Barwa i kontrast, których brakuje zdjęciu. Lekkie zabarwienie bywa zamierzone, więc cofa tylko wyraźne, i to nie do końca.
+pub fn auto(img: &RgbImage) -> Color {
+    if img.width() == 0 || img.height() == 0 {
+        return Color::default();
+    }
+    let k = (256.0 / img.width().max(img.height()) as f32).min(1.0);
+    let small = shrink_rgb(img, ((img.width() as f32 * k) as u32).max(1), ((img.height() as f32 * k) as u32).max(1));
+    let (mut sum, mut warm, mut pink) = (0.0f32, 0.0f32, 0.0f32);
+    let mut tones: Vec<f32> = Vec::with_capacity(small.pixels().len());
+    for p in small.pixels() {
+        let v = luma(&p.0);
+        tones.push(v);
+        let (top, low) = (p.0.iter().max().copied().unwrap_or(0), p.0.iter().min().copied().unwrap_or(0));
+        // o barwie światła mówią miejsca prawie szare, a nie trawa ani ubrania
+        let w = 1.0 - f32::from(top - low) / f32::from(top.max(1)) / 0.35;
+        if w > 0.0 && (0.15..0.92).contains(&v) {
+            let [r, g, b] = p.0.map(|v| linear(f32::from(v.max(1)) / 255.0).log2());
+            sum += w;
+            warm += w * (r - b);
+            pink += w * ((r + b) / 2.0 - g);
+        }
+    }
+    let known = sum > 0.03 * tones.len() as f32;
+    let undo = |cast: f32, ok: f32, unit: f32, most: f32| if known { (-cast.signum() * (cast.abs() - ok).max(0.0) * 0.6 / unit).clamp(-most, most) } else { 0.0 };
+    let mut at = |q: f32| { let i = ((tones.len() - 1) as f32 * q) as usize; *tones.select_nth_unstable_by(i, f32::total_cmp).1 };
+    let range = at(0.98) - at(0.02);
+    let round = |v: f32| if v.abs() < 0.03 { 0.0 } else { (v * 100.0).round() / 100.0 };
+    Color { warm: round(undo(warm / sum.max(1.0), 0.25, 0.8, 0.4)), tint: round(undo(pink / sum.max(1.0), 0.12, 0.64, 0.4)), contrast: round((0.72 - range).clamp(0.0, 0.4)), ..Color::default() }
+}
+
+/// Punkty krzywej oraz początek i koniec jej zakresu.
+type Line = (Vec<[f32; 3]>, [f32; 3], [f32; 3]);
+
+/// Tablica kolorów z pliku `.cube` albo złożona z ustawień. Wartości są takie jak w JPG, od 0 do 1.
+pub struct Cube {
+    n: usize,
+    /// Najszybciej zmienia się czerwony, potem zielony.
+    table: Vec<[f32; 3]>,
+    from: [f32; 3],
+    to: [f32; 3],
+    /// Krzywa każdego kanału, nakładana przed tablicą, i jej zakres.
+    first: Option<Line>,
+}
+
+/// Najwięcej punktów na bok w pliku. Programy zapisują 17, 33 albo 65.
+const MOST: usize = 65;
+/// Bok własnej tablicy: tyle, żeby błąd był mniejszy niż jeden poziom JPG.
+const SIDE: usize = 49;
+
+impl Cube {
+    fn bake(f: impl Fn([f32; 3]) -> [f32; 3] + Sync) -> Self {
+        let at = |i: usize| i as f32 / (SIDE - 1) as f32;
+        let table = (0..SIDE * SIDE).into_par_iter().flat_map_iter(|i| {
+            let f = &f;
+            (0..SIDE).map(move |r| f([at(r), at(i % SIDE), at(i / SIDE)]).map(|v| v.clamp(0.0, 1.0)))
+        }).collect();
+        Self { n: SIDE, table, from: [0.0; 3], to: [1.0; 3], first: None }
+    }
+
+    /// Kolor z tablicy. Między punktami liczy po czworościanach, więc szarość zostaje szarością.
+    pub(crate) fn at(&self, mut c: [f32; 3]) -> [f32; 3] {
+        if let Some((line, from, to)) = &self.first {
+            let last = line.len() - 1;
+            c = std::array::from_fn(|i| {
+                let p = ((c[i] - from[i]) / (to[i] - from[i])).clamp(0.0, 1.0) * last as f32;
+                let k = (p as usize).min(last - 1);
+                line[k][i] + (line[k + 1][i] - line[k][i]) * (p - k as f32)
+            });
+            if self.table.is_empty() {
+                return c;
+            }
+        }
+        let n = self.n;
+        let side = (n - 1) as f32;
+        let mut base = 0;
+        let mut axes = [(0.0f32, 0usize); 3];
+        for (i, size) in [1, n, n * n].into_iter().enumerate() {
+            let p = ((c[i] - self.from[i]) / (self.to[i] - self.from[i])).clamp(0.0, 1.0) * side;
+            let k = (p as usize).min(n - 2);
+            base += k * size;
+            axes[i] = (p - k as f32, size);
+        }
+        if axes[0].0 < axes[1].0 { axes.swap(0, 1); }
+        if axes[1].0 < axes[2].0 { axes.swap(1, 2); }
+        if axes[0].0 < axes[1].0 { axes.swap(0, 1); }
+        let [(a, x), (b, y), (d, z)] = axes;
+        let (p0, p1, p2, p3) = (self.table[base], self.table[base + x], self.table[base + x + y], self.table[base + x + y + z]);
+        std::array::from_fn(|i| p0[i] * (1.0 - a) + p1[i] * (a - b) + p2[i] * (b - d) + p3[i] * d)
+    }
+
+    /// Czyta tekst pliku `.cube` (Adobe i DaVinci Resolve).
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut size: [Option<usize>; 2] = [None, None];
+        let (mut from, mut to) = ([0.0f32; 3], [1.0f32; 3]);
+        // DaVinci podaje osobny zakres dla krzywej i dla tablicy
+        let mut range: [Option<([f32; 3], [f32; 3])>; 2] = [None, None];
+        let mut rows: Vec<[f32; 3]> = Vec::new();
+        let numbers = |s: &str| -> Option<Vec<f32>> { s.split_whitespace().map(|v| v.parse::<f32>().ok().filter(|v| v.is_finite())).collect() };
+        for (i, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+            let line = line.trim();
+            let bad = || format!("Błąd w pliku LUT, wiersz {}.", i + 1);
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if !line.starts_with(|c: char| c.is_ascii_alphabetic()) {
+                let v = numbers(line).ok_or_else(bad)?;
+                rows.push(v.try_into().map_err(|_| bad())?);
+                if rows.len() > MOST.pow(3) + 65_536 {
+                    return Err("Ten plik LUT jest za duży.".into());
+                }
+                continue;
+            }
+            let (word, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+            let three = || numbers(rest).and_then(|v| <[f32; 3]>::try_from(v).ok()).ok_or_else(bad);
+            let two = || numbers(rest).and_then(|v| <[f32; 2]>::try_from(v).ok()).map(|[a, b]| ([a; 3], [b; 3])).ok_or_else(bad);
+            match word {
+                "LUT_1D_SIZE" => size[0] = Some(rest.trim().parse().ok().filter(|n| (2..=65_536).contains(n)).ok_or_else(bad)?),
+                "LUT_3D_SIZE" => {
+                    let n = rest.trim().parse().ok().filter(|n| *n >= 2).ok_or_else(bad)?;
+                    if n > MOST {
+                        return Err(format!("Ten plik LUT jest za duży: ma bok {n}, a program obsługuje najwyżej {MOST}."));
+                    }
+                    size[1] = Some(n);
+                }
+                "DOMAIN_MIN" => from = three()?,
+                "DOMAIN_MAX" => to = three()?,
+                "LUT_1D_INPUT_RANGE" => range[0] = Some(two()?),
+                "LUT_3D_INPUT_RANGE" => range[1] = Some(two()?),
+                // tytuł i dopiski innych programów
+                _ => {}
+            }
+        }
+        if size == [None, None] {
+            return Err("To nie jest plik LUT w formacie .cube.".into());
+        }
+        let first = size[0].unwrap_or(0);
+        if rows.len() != first + size[1].map_or(0, |n| n.pow(3)) {
+            return Err("Plik LUT jest niepełny albo uszkodzony.".into());
+        }
+        let [a, b] = range.map(|r| r.unwrap_or((from, to)));
+        if [a, b].iter().any(|(from, to)| from.iter().zip(to).any(|(a, b)| b - a < 1e-6)) {
+            return Err("Plik LUT ma nieprawidłowy zakres.".into());
+        }
+        let table = rows.split_off(first);
+        Ok(Self { n: size[1].unwrap_or(0), table, from: b.0, to: b.1, first: (first > 0).then_some((rows, a.0, a.1)) })
+    }
+}
+
+/// Największy plik, który warto w ogóle czytać.
+const FILE: u64 = 24_000_000;
+
+/// Pliki LUT wczytane przez użytkownika. Kopie leżą w danych programu, więc oryginał można przenieść albo usunąć.
+pub struct Luts {
+    dir: PathBuf,
+    read: Mutex<HashMap<String, Arc<Cube>>>,
+}
+
+/// Czy nazwa z kopii danych może być nazwą pliku. Nie może wskazać innego miejsca.
+pub(crate) fn is_name(n: &str) -> bool {
+    !n.is_empty() && n.chars().count() <= 120 && !n.starts_with(['.', ' ']) && !n.ends_with(['.', ' ']) && !n.contains(|c: char| c.is_control() || "/\\:*?\"<>|".contains(c))
+}
+pub(crate) fn files(dir: &Path) -> BTreeMap<String, PathBuf> {
+    store::files(dir).filter_map(|(n, e)| Some((n.strip_suffix(".cube")?.to_string(), e.path()))).collect()
+}
+fn text(path: &Path) -> Result<String, String> {
+    let e = |e: std::io::Error| format!("Nie udało się odczytać pliku LUT: {e}");
+    if std::fs::metadata(path).map_err(e)?.len() > FILE {
+        return Err("Ten plik LUT jest za duży.".into());
+    }
+    Ok(String::from_utf8_lossy(&std::fs::read(path).map_err(e)?).into_owned())
+}
+
+impl Luts {
+    pub fn new(store: &store::Store) -> Self {
+        Self { dir: store.luts_dir(), read: Mutex::default() }
+    }
+
+    /// Nazwy wczytanych plików, alfabetycznie.
+    pub fn list(&self) -> Vec<String> {
+        let mut all: Vec<_> = files(&self.dir).into_keys().collect();
+        all.sort_by_key(|n| n.to_lowercase());
+        all
+    }
+
+    pub fn get(&self, name: &str) -> Result<Arc<Cube>, String> {
+        // szukamy na liście, więc nazwa z interfejsu nie wskaże pliku spoza katalogu
+        let path = files(&self.dir).remove(name).ok_or_else(|| format!("Nie ma już stylu „{name}”."))?;
+        if let Some(c) = crate::lock(&self.read).get(name) {
+            return Ok(c.clone());
+        }
+        let c = Arc::new(Cube::parse(&text(&path)?)?);
+        crate::lock(&self.read).insert(name.into(), c.clone());
+        Ok(c)
+    }
+
+    /// Styl z ustawień: plik użytkownika albo `None` dla wbudowanego.
+    pub fn of(&self, color: &Color) -> Result<Option<Arc<Cube>>, String> {
+        match color.style.strip_prefix(OWN) {
+            Some(name) => self.get(name).map(Some),
+            None if color.style.is_empty() || STYLES.contains(&color.style.as_str()) => Ok(None),
+            None => Err("Nieznany styl".into()),
+        }
+    }
+
+    /// Sprawdza plik i kopiuje go do danych programu. Ten sam plik wczytany drugi raz nie tworzy drugiego stylu.
+    pub fn add(&self, path: &Path) -> Result<String, String> {
+        let text = text(path)?;
+        let cube = Cube::parse(&text)?;
+        let base: String = path.file_stem().unwrap_or_default().to_string_lossy().chars().take(100).collect();
+        let base = Some(base.trim_matches(['.', ' '])).filter(|n| is_name(n)).unwrap_or("LUT");
+        let old = files(&self.dir);
+        if let Some(name) = old.iter().find(|(_, p)| std::fs::read(p).is_ok_and(|b| b == text.as_bytes())).map(|(n, _)| n.clone()) {
+            return Ok(name);
+        }
+        let taken = |n: &str| old.keys().any(|o| o.to_lowercase() == n.to_lowercase());
+        let name = std::iter::once(base.to_string()).chain((2..).map(|i| format!("{base} ({i})"))).find(|n| !taken(n)).unwrap_or_default();
+        store::write(&self.dir.join(format!("{name}.cube")), text.as_bytes()).map_err(|e| format!("Nie udało się zapisać stylu: {e}"))?;
+        crate::lock(&self.read).insert(name.clone(), Arc::new(cube));
+        Ok(name)
+    }
+
+    /// Przenosi plik stylu do Kosza Windows.
+    pub fn remove(&self, name: &str) -> Result<(), String> {
+        let path = files(&self.dir).remove(name).ok_or_else(|| format!("Nie ma już stylu „{name}”."))?;
+        trash::delete(path).map_err(|e| format!("Nie udało się usunąć stylu: {e}"))?;
+        crate::lock(&self.read).remove(name);
+        Ok(())
+    }
+
+    /// Po wczytaniu kopii danych pod starą nazwą może być inny plik.
+    pub fn forget(&self) {
+        crate::lock(&self.read).clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::light::{Light, develop};
+
+    fn wheel() -> RgbImage {
+        RgbImage::from_fn(256, 96, |x, y| {
+            let v = x as u8;
+            image::Rgb(match y / 16 { 0 => [v; 3], 1 => [v, v / 2, v / 3], 2 => [v / 3, v, v / 2], 3 => [v / 2, v / 3, v], 4 => [255, v, v / 2], _ => [v, 90, 200] })
+        })
+    }
+    fn done(c: &Color, lut: Option<&Cube>) -> RgbImage {
+        let mut img = wheel();
+        develop(&mut img, &Light::default(), &c.grade(lut));
+        img
+    }
+    fn gray(img: &RgbImage) -> Vec<[u8; 3]> {
+        img.rows().next().unwrap().map(|p| p.0).collect()
+    }
+    /// Plik, który niczego nie zmienia, o podanym boku.
+    fn same(n: usize) -> String {
+        let at = |i: usize| i as f32 / (n - 1) as f32;
+        let rows: String = (0..n.pow(3)).map(|i| format!("{} {} {}\n", at(i % n), at(i / n % n), at(i / n / n))).collect();
+        format!("\u{feff}TITLE \"próba\"\r\n# opis\nLUT_3D_SIZE {n}\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n\n{rows}")
+    }
+
+    #[test]
+    fn zero_changes_nothing() {
+        assert_eq!(done(&Color::default(), None), wheel());
+        // styl z siłą zero to też brak zmian
+        assert_eq!(done(&Color { style: "mono".into(), power: 0.0, ..Color::default() }, None), wheel());
+        // tablica, która nic nie zmienia, nie psuje kolorów nawet o jeden poziom
+        let c = Color { style: "lut:x".into(), ..Color::default() };
+        for n in [2, 17, 33] {
+            assert_eq!(done(&c, Some(&Cube::parse(&same(n)).unwrap())), wheel(), "{n}");
+        }
+    }
+
+    #[test]
+    fn every_slider_goes_its_own_way() {
+        let at = |c: Color| gray(&done(&c, None))[128].map(i32::from);
+        let base = Color::default();
+        let ([r, g, b], [r2, _, b2]) = (at(Color { warm: 0.5, ..base.clone() }), at(Color { warm: -0.5, ..base.clone() }));
+        assert!(r > 131 && b < 124 && (g - 128).abs() < 6 && r2 < 125 && b2 > 131, "{r} {g} {b} {r2} {b2}");
+        let ([r, g, b], [_, g2, _]) = (at(Color { tint: 0.5, ..base.clone() }), at(Color { tint: -0.5, ..base.clone() }));
+        assert!(g < 125 && r > 129 && b > 129 && g2 > 129, "{r} {g} {b} {g2}");
+        for warm in [-1.0, 1.0] {
+            // czerń i biel nie dostają koloru
+            let line = gray(&done(&Color { warm, tint: warm, ..base.clone() }, None));
+            assert_eq!((line[0], line[255]), ([0; 3], [255; 3]));
+        }
+        let line = |contrast: f32| gray(&done(&Color { contrast, ..base.clone() }, None));
+        let (more, less) = (line(1.0), line(-1.0));
+        assert!(more[60][0] < 50 && more[200][0] > 208 && less[60][0] > 70 && less[200][0] < 192, "{:?} {:?}", more[200], less[200]);
+        assert!([more, less].iter().all(|l| l[0] == [0; 3] && l[255] == [255; 3] && l.windows(2).all(|w| w[0][0] <= w[1][0])));
+        let pale = done(&Color { saturation: -1.0, ..base.clone() }, None);
+        assert!(pale.pixels().all(|p| p[0].abs_diff(p[1]) <= 1 && p[1].abs_diff(p[2]) <= 1));
+        // mocniejsze kolory nie zmieniają jasności
+        let vivid = done(&Color { saturation: 0.6, ..base }, None);
+        assert!(gray(&vivid) == gray(&wheel()) && vivid != wheel());
+    }
+
+    #[test]
+    fn styles_look_different_and_never_break_a_gradient() {
+        let mut seen: Vec<RgbImage> = vec![wheel()];
+        for id in STYLES {
+            let out = done(&Color { style: id.into(), ..Color::default() }, None);
+            assert!(seen.iter().all(|o| *o != out), "{id}");
+            assert!(gray(&out).windows(2).all(|w| (0..3).all(|i| w[0][i] <= w[1][i] && w[1][i] - w[0][i] < 6)), "{id}");
+            // połowa siły leży między oryginałem a całym stylem
+            let half = gray(&done(&Color { style: id.into(), power: 0.5, ..Color::default() }, None));
+            for (i, h) in half.iter().enumerate() {
+                for (h, f) in h.iter().zip(gray(&out)[i]) {
+                    let mid = (i as i32 + i32::from(f)) / 2;
+                    assert!((i32::from(*h) - mid).abs() <= 1, "{id} {i}");
+                }
+            }
+            seen.push(out);
+        }
+        assert!(seen[6].pixels().all(|p| p[0] == p[1] && p[1] == p[2]));
+        assert_eq!(STYLES[5], "mono");
+    }
+
+    /// Tablica zamiast dokładnego wzoru może się pomylić najwyżej o tyle, ile nie widać.
+    #[test]
+    fn the_table_is_precise() {
+        for c in [Color { warm: 0.7, contrast: 0.8, saturation: 0.5, ..Color::default() }, Color { tint: -0.8, contrast: -0.7, saturation: -0.4, ..Color::default() }] {
+            let exact = |p: [f32; 3]| saturated(balance(p, c.warm, c.tint).map(|v| curve(v, c.contrast)), c.saturation);
+            let cube = c.grade(None).cube.unwrap();
+            let (mut worst, mut sum, mut n) = (0.0f32, 0.0f32, 0.0f32);
+            for i in 0..20_000u64 {
+                let p = [i * 7919 % 256, i * 104_729 % 256, i * 1_299_709 % 256].map(|v| v as f32 / 255.0);
+                let (a, b) = (exact(p), cube.at(p));
+                let far = (0..3).map(|i| (a[i] - b[i]).abs() * 255.0).fold(0.0, f32::max);
+                worst = worst.max(far);
+                sum += far;
+                n += 1.0;
+            }
+            assert!(sum / n < 0.3 && worst < 5.0, "{c:?}: {} {worst}", sum / n);
+        }
+    }
+
+    #[test]
+    fn cube_files_are_read_and_broken_ones_refused() {
+        // zamienione kanały i zakres z DaVinci
+        let swap: String = (0..8).map(|i| format!("{} {} {}\n", i / 4, i / 2 % 2, i % 2)).collect();
+        let c = Cube::parse(&format!("LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0.0 1.0\n{swap}")).unwrap();
+        let v = c.at([0.2, 0.5, 0.9]);
+        assert!([0.9, 0.5, 0.2].iter().zip(v).all(|(a, b)| (a - b).abs() < 1e-5), "{v:?}");
+        // sama krzywa i krzywa przed tablicą
+        let v = Cube::parse("LUT_1D_SIZE 3\n0 0 0\n0.7 0.5 0.3\n1 1 1").unwrap().at([0.5, 0.25, 0.75]);
+        assert!([0.7, 0.25, 0.65].iter().zip(v).all(|(a, b)| (a - b).abs() < 1e-5), "{v:?}");
+        let v = Cube::parse(&format!("LUT_1D_SIZE 2\nLUT_3D_SIZE 2\n1 1 1\n0 0 0\n{swap}")).unwrap().at([0.1, 0.5, 1.0]);
+        assert!([0.0, 0.5, 0.9].iter().zip(v).all(|(a, b)| (a - b).abs() < 1e-5), "{v:?}");
+        // wartości poza zakresem nie wychodzą poza tablicę
+        assert_eq!(c.at([-1.0, 2.0, 0.0]), [0.0, 1.0, 0.0]);
+        for (bad, why) in [("", "nie jest"), ("tekst\nbez liczb", "nie jest"), ("LUT_3D_SIZE 2\n0 0 0", "niepełny"), ("LUT_3D_SIZE 200", "za duży"), ("LUT_3D_SIZE 1", "wiersz 1"),
+            ("LUT_3D_SIZE 2\n0 0", "wiersz 2"), ("LUT_3D_SIZE 2\n0 0 nan", "wiersz 2"), ("LUT_1D_SIZE 2\nDOMAIN_MAX 0 0 0\n0 0 0\n1 1 1", "zakres")] {
+            assert!(Cube::parse(bad).err().unwrap().contains(why), "{bad}: {:?}", Cube::parse(bad).err());
+        }
+    }
+
+    #[test]
+    fn loaded_luts_stay_in_program_data() {
+        let dir = std::env::temp_dir().join(format!("photoselector-luts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = store::Store::new(dir.join("dane")).unwrap();
+        let luts = Luts::new(&store);
+        let (a, b) = (dir.join("Klisza.cube"), dir.join("Inne"));
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(&a, same(2)).unwrap();
+        std::fs::write(b.join("klisza.cube"), same(3)).unwrap();
+        std::fs::write(dir.join("zly.cube"), "LUT_3D_SIZE 2\n").unwrap();
+        assert_eq!(luts.add(&a).unwrap(), "Klisza");
+        // to samo drugi raz i inny plik o tej samej nazwie
+        assert_eq!(luts.add(&a).unwrap(), "Klisza");
+        assert_eq!(luts.add(&b.join("klisza.cube")).unwrap(), "klisza (2)");
+        assert!(luts.add(&dir.join("zly.cube")).is_err() && luts.add(&dir.join("brak.cube")).is_err());
+        assert_eq!(luts.list(), ["Klisza", "klisza (2)"]);
+        std::fs::remove_file(&a).unwrap();
+        let again = Luts::new(&store);
+        assert_eq!(again.get("klisza (2)").unwrap().n, 3);
+        let of = |s: &str| again.of(&Color { style: s.into(), ..Color::default() });
+        assert!(of("lut:Klisza").unwrap().is_some() && of("mono").unwrap().is_none() && of("").unwrap().is_none());
+        assert!(of("lut:..\\Klisza").is_err() && of("lut:brak").is_err() && of("obcy").is_err());
+        assert!(is_name("Kodak 2383 (D65)") && ["", "..", "a/b", "a\\b", "C:x", "x ", "a\n"].iter().all(|n| !is_name(n)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn automatic_colour_fixes_only_clear_problems() {
+        let photo = |cast: [f32; 3], low: f32, high: f32| RgbImage::from_fn(300, 200, |x, y| {
+            let v = low + (high - low) * x as f32 / 299.0;
+            // szare ściany i trochę trawy
+            let c = if y < 140 { [v; 3] } else { [v * 0.5, v, v * 0.3] };
+            image::Rgb(std::array::from_fn(|i| (c[i] * cast[i] * 255.0).clamp(0.0, 255.0) as u8))
+        });
+        assert_eq!(auto(&photo([1.0; 3], 0.02, 0.98)), Color::default());
+        // lekko ciepłe zdjęcie zostaje ciepłe
+        assert_eq!(auto(&photo([1.0, 0.98, 0.95], 0.02, 0.98)), Color::default());
+        let warm = auto(&photo([1.0, 0.85, 0.7], 0.02, 0.98));
+        assert!(warm.warm < -0.2 && warm.valid(), "{warm:?}");
+        assert!(auto(&photo([0.75, 0.88, 1.0], 0.02, 0.98)).warm > 0.2);
+        assert!(auto(&photo([0.85, 1.0, 0.85], 0.02, 0.98)).tint > 0.1);
+        let flat = auto(&photo([1.0; 3], 0.3, 0.7));
+        assert!(flat.contrast > 0.2 && flat.warm == 0.0, "{flat:?}");
+        assert!(auto(&RgbImage::from_pixel(5, 5, image::Rgb([255, 0, 0]))).valid());
+    }
+
+    #[test]
+    fn values_out_of_range_are_refused() {
+        let c = Color::default();
+        assert!(c.valid());
+        for bad in [Color { power: 1.1, ..c.clone() }, Color { power: -0.1, ..c.clone() }, Color { warm: f32::NAN, ..c.clone() }, Color { vignette: 2.0, ..c.clone() }] {
+            assert!(!bad.valid(), "{bad:?}");
+        }
+        assert_eq!(serde_json::from_str::<Color>("{}").unwrap(), c);
+    }
+}

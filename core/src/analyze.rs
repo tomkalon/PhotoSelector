@@ -436,7 +436,8 @@ pub fn screen(rgb: &RgbImage) -> Result<Option<RgbImage>, String> {
     shrink_to(rgb, VIEW)
 }
 
-fn shrink_to(rgb: &RgbImage, side: u32) -> Result<Option<RgbImage>, String> {
+/// Zmniejsza do dłuższego boku `side`. `None`, gdy obraz już jest taki albo mniejszy.
+pub fn shrink_to(rgb: &RgbImage, side: u32) -> Result<Option<RgbImage>, String> {
     let (w, h) = rgb.dimensions();
     if w.max(h) <= side {
         return Ok(None);

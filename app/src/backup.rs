@@ -86,6 +86,7 @@ fn load(app: &App, b: &Backup, settings: Settings) -> Result<PathBuf, String> {
     app.turn.fetch_add(1, Ordering::SeqCst);
     *lock(&app.project) = None;
     *lock(&app.moved) = None;
+    app.luts.forget();
     app.library.build(app);
     Ok(before)
 }

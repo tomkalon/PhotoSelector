@@ -203,6 +203,51 @@ odrzuci oryginału z RAW-em. Czerwony przycisk odrzuca całą serię razem z kad
 Prostowanie działa ostrożnie: bez wyraźnych pionów lub horyzontu program zostawia zdjęcie bez obrotu.
 Zdjęć mających tylko RAW nie da się tu kadrować.
 
+## Korekta JPG: światło i kolor
+
+Ikona ze słońcem na dużym zdjęciu (**L**) otwiera korektę na zakładce **Światło**, a ikona z trzema kołami (**B**)
+na zakładce **Kolor**. To jedno okno: obie zakładki zapisują się razem, w jednej kopii. **Auto** (**A**) i **Wyzeruj**
+dotyczą zakładki, którą widać, a przytrzymana **spacja** pokazuje oryginał.
+
+### Światło
+
+Program od razu proponuje ekspozycję, patrząc przede wszystkim na jasność twarzy, a dobrze naświetlone zdjęcie
+zostawia w spokoju.
+
+- **Ekspozycja** zmienia ciemne i średnie tony, a im bliżej bieli, tym słabiej, żeby nie powstawały nowe przepalenia.
+- **Światła** i **Cienie** mają po cztery warianty, a program pamięta wybór:
+  - **Zwykłe**: zmieniają się razem z ekspozycją.
+  - **Zostaw**: jasne albo ciemne miejsca zostają takie, jak były, a zmienia się reszta zdjęcia.
+  - **Auto**: program chroni światła przed przepaleniem, a z cieni wydobywa szczegóły.
+  - **Ręcznie**: pokazuje suwak.
+
+### Kolor
+
+Pod zdjęciem jest pasek stylów, każdy pokazany na tym właśnie zdjęciu: Ciepły, Klisza, Wyblakły, Chłodny, Wyrazisty
+i Czarno-biały. **Wczytaj LUT** dodaje własne style z plików `.cube`, takich jak w DaVinci Resolve, Photoshopie
+czy LightCraft. Program kopiuje je do swoich danych, więc plik źródłowy nie musi zostać na miejscu, a kopia danych
+z ustawień też je obejmuje. Krzyżyk na kafelku usuwa wczytany styl do Kosza. Wybieraj LUT-y do zwykłych zdjęć
+(Rec.709 albo sRGB). LUT-y do filmów nagranych w trybie Log dadzą na JPG zbyt duży kontrast.
+
+- **Siła stylu** osłabia wybrany styl.
+- **Ciepło** i **Odcień** poprawiają barwę światła, na przykład żółtą od żarówek albo zieloną od świetlówek.
+- **Kontrast** nie obcina czerni ani bieli, a **Nasycenie** słabiej zmienia kolory, które już są mocne.
+- Pod **Więcej** są jeszcze **Klarowność** (wyraźniejsze albo miększe szczegóły) i **Winieta** (ciemniejsze albo
+  jaśniejsze rogi). Winieta układa się do zdjęcia w obecnym kształcie, więc najpierw zapisz kadr, a potem popraw kopię.
+
+**Auto** cofa tylko wyraźne zabarwienie i dodaje kontrastu mglistym zdjęciom. Dobrych zdjęć nie zmienia.
+
+### Zapis
+
+**Zapisz kopię** (Enter) tworzy obok oryginału nowy plik z dopiskiem `_kadr`, z zachowanymi danymi
+EXIF i profilem kolorów. Oryginał się nie zmienia. Kadr od razu dostaje ocenę i pojawia się obok oryginału, w tej samej
+serii, z napisem **Kadr**. To osobne zdjęcie: usunięcie oryginału go nie usuwa i odwrotnie. Nie konkuruje
+z oryginałem o miano najlepszego, więc **Zostaw najlepsze** zawsze go zostawia, a przez niego nigdy nie
+odrzuci oryginału z RAW-em. Czerwony przycisk odrzuca całą serię razem z kadrami.
+
+Prostowanie działa ostrożnie: bez wyraźnych pionów lub horyzontu program zostawia zdjęcie bez obrotu.
+Zdjęć mających tylko RAW nie da się tu kadrować.
+
 ## Światło JPG
 
 Przycisk ze słońcem na dużym zdjęciu (**L**) otwiera prostą korektę. Program od razu proponuje ekspozycję,
@@ -284,8 +329,8 @@ Repozytorium z wydaniami wskazuje `REPO` w `app/src/update.rs`. Musi być public
 
 ## Kopia danych
 
-**Zapisz kopię** w ustawieniach tworzy jeden plik z ustawieniami, oznaczeniami, ulubionymi, historią i listą folderów.
-Zdjęć w nim nie ma, są za to ścieżki do nich i nazwy plików. **Wczytaj kopię** zastępuje obecne dane tymi z pliku.
+**Zapisz kopię** w ustawieniach tworzy jeden plik z ustawieniami, oznaczeniami, ulubionymi, historią, wczytanymi stylami LUT
+i listą folderów. Zdjęć w nim nie ma, są za to ścieżki do nich i nazwy plików. **Wczytaj kopię** zastępuje obecne dane tymi z pliku.
 Dotychczasowe dane program najpierw zapisuje do `%LOCALAPPDATA%\pl.photoselector.app\backup\przed-wczytaniem-kopii.json`,
 a ten plik też da się wczytać.
 

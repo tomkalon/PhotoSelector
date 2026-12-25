@@ -1,22 +1,40 @@
 'use strict';
-/** Korekta światła JPG. Obraz i zależności między suwakami liczy silnik, więc podgląd jest taki jak zapisany plik. */
+/** Korekta JPG: światło i kolor w jednym oknie, zapisywane razem. Obraz liczy silnik, więc podgląd jest taki jak zapisany plik. */
 /** Co zrobić ze światłami i cieniami przy zmianie ekspozycji: [nazwa, opis]. */
 const TONES = {
   highlights: { plain: ['Zwykłe', 'Zmieniają się razem z ekspozycją'], keep: ['Zostaw', 'Jasne miejsca zostają takie, jak były'], auto: ['Auto', 'Program chroni jasne miejsca przed przepaleniem'], own: ['Ręcznie', 'Pokaż suwak'] },
   shadows: { plain: ['Zwykłe', 'Zmieniają się razem z ekspozycją'], keep: ['Zostaw', 'Ciemne miejsca zostają takie, jak były'], auto: ['Auto', 'Program wydobywa szczegóły z ciemnych miejsc'], own: ['Ręcznie', 'Pokaż suwak'] },
 };
-const FLAT = { exposure: 0, highlights: 0, shadows: 0, saturation: 0 };
+const FLAT = { exposure: 0, highlights: 0, shadows: 0 };
+/** Kolor bez zmian. */
+const DULL = { style: '', power: 1, warm: 0, tint: 0, contrast: 0, saturation: 0, clarity: 0, vignette: 0 };
+const LOOKS = {
+  '': ['Bez stylu', 'Kolory tak, jak zapisał je aparat.'], warm: ['Ciepły', 'Złote światło. Dobry na wieczór i wnętrza.'], film: ['Klisza', 'Lekko przygaszone barwy i cieplejsze światła, jak na odbitce.'],
+  faded: ['Wyblakły', 'Jasne cienie i delikatne kolory.'], cool: ['Chłodny', 'Czyste, chłodne światło. Dobry na zimę i miasto.'], bold: ['Wyrazisty', 'Mocniejszy kontrast i pełniejsze kolory.'], mono: ['Czarno-biały', 'Bez koloru, z jasną skórą i wyraźnym światłem.'],
+};
+/** Suwaki koloru: [nazwa, podpowiedź, czy pod „Więcej”]. */
+const HUES = {
+  power: ['Siła stylu', 'Jak mocno widać wybrany styl'], warm: ['Ciepło', 'W lewo chłodniej, w prawo cieplej'], tint: ['Odcień', 'W lewo bardziej zielono, w prawo bardziej różowo'],
+  contrast: ['Kontrast', 'Różnica między jasnymi i ciemnymi miejscami'], saturation: ['Nasycenie', 'Mocne kolory zmieniają się słabiej'],
+  clarity: ['Klarowność', 'W prawo wyraźniejsze szczegóły, w lewo miękkie zdjęcie', true], vignette: ['Winieta', 'W prawo ciemniejsze rogi, w lewo jaśniejsze', true],
+};
+Object.assign(ICONS, { chevron: 'M6 9.500l6 6 6-6', plus: 'M12 5v14M5 12h14' });
 let L = null;
 
 const sign = v => v > 0 ? '+' : v < 0 ? '−' : '';
 const percent = v => sign(v) + Math.round(Math.abs(v) * 100);
-const untouched = () => Object.values(L.v).every(v => !v);
+const lookName = id => LOOKS[id]?.[0] ?? id.slice(4);
+/** Styl z siłą zero i zerowe suwaki to zdjęcie bez zmian. */
+const dull = c => (!c.style || !c.power) && Object.keys(DULL).every(k => k === 'style' || k === 'power' || !c[k]);
+const untouched = () => Object.values(L.v).every(v => !v) && dull(L.c);
 const tones = () => Object.fromEntries(Object.keys(TONES).map(k => [k, S.tones[k] === 'own' ? { own: L.own[k] } : S.tones[k]]));
 function drawLight() {
   $('light-exposure').value = L.ev;
   $('light-exposure-text').textContent = `${sign(L.ev)}${Math.abs(L.ev).toFixed(2).replace('.', ',')} EV`;
-  $('light-saturation').value = L.v.saturation;
-  $('light-saturation-text').textContent = percent(L.v.saturation);
+  for (const b of $('lightTabs').children) { b.setAttribute('aria-pressed', b.dataset.tab === L.tab); b.title = `Klawisz ${hint(b.dataset.tab)}`; }
+  for (const e of document.querySelectorAll('#light [data-part]')) e.hidden = e.dataset.part !== L.tab;
+  $('looks').hidden = L.tab !== 'color';
+  drawColor();
   for (const k in TONES) {
     put(document.querySelector(`[data-tone=${k}]`), Object.entries(TONES[k]).map(([m, [name, tip]]) => `<button class="h" data-mode="${m}" aria-pressed="${S.tones[k] === m}" title="${tip}">${name}</button>`).join(''));
     $('light-' + k).value = L.own[k];
@@ -29,17 +47,115 @@ function drawLight() {
   $('lightCopy').disabled = $('lightOver').disabled = L.wait || untouched();
 }
 
-/** Zawsze liczy się najwyżej jeden podgląd, a po nim od razu ostatnie ustawienie. */
+function drawColor() {
+  $('colorPick').textContent = lookName(L.c.style);
+  // komunikat zastępuje opis stylu, żeby suwaki nie skakały
+  $('colorAbout').textContent = L.said || (LOOKS[L.c.style]?.[1] ?? 'Styl z wczytanego pliku LUT.');
+  $('colorAbout').classList.toggle('dim', !L.said);
+  for (const k in HUES) {
+    $('color-' + k).value = L.c[k];
+    $('color-' + k + '-text').textContent = k === 'power' ? Math.round(L.c.power * 100) + '%' : percent(L.c[k]);
+  }
+  $('color-power').disabled = !L.c.style;
+  put($('colorMore'), (S.more ? 'Mniej' : 'Więcej') + icon('chevron'));
+  $('colorMore').setAttribute('aria-expanded', S.more);
+  $('colorRest').hidden = !S.more;
+  const all = L.looks ?? Object.keys(LOOKS), q = `style="--q:${aspect(L.id).toFixed(4)}"`;
+  put($('looks'), all.map((id, i) => `<span ${q}><button data-look="${esc(id)}" title="${esc(lookName(id))}"><span class="shot" data-at="${i}"></span><span class="name">${esc(lookName(id))}</span></button>${id in LOOKS ? '' : `<button data-forget="${esc(id)}" title="Usuń ten styl z programu" aria-label="Usuń styl ${esc(lookName(id))}">${icon('drop')}</button>`}</span>`).join('')
+    + `<span ${q}><button id="lutLoad" title="Wczytaj style z plików .cube"><span class="shot">${icon('plus')}</span><span class="name">Wczytaj LUT</span></button></span>`);
+  for (const b of $('looks').querySelectorAll('[data-look]')) b.setAttribute('aria-pressed', b.dataset.look === L.c.style);
+  for (const s of $('looks').querySelectorAll('[data-at]')) {
+    // nowe style dostają obrazek dopiero z następnym arkuszem
+    const n = L.sheet?.styles.length, i = L.sheet?.styles.indexOf(all[s.dataset.at]) ?? -1;
+    s.style.background = i < 0 ? '' : `0 ${n > 1 ? i / (n - 1) * 100 : 0}%/100% ${n * 100}% no-repeat url(${L.sheet.src})`;
+  }
+}
+/** Miniatury stylów na tym zdjęciu, z obecnym światłem. */
+async function drawSheet() {
+  const mine = L, light = { ...L.v }, seq = ++L.sheets;
+  try {
+    const styles = await invoke('color_styles'), want = JSON.stringify([light, styles]);
+    if (L !== mine || seq !== L.sheets) return;
+    L.looks = styles;
+    drawLight();
+    if (L.sheet?.want === want) return;
+    const b = await invoke('color_sheet', { turn: S.turn, id: mine.id, light, styles });
+    if (L !== mine || seq !== L.sheets) return;
+    const src = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })), i = new Image();
+    i.src = src; await i.decode().catch(() => {});
+    if (L !== mine || seq !== L.sheets) return URL.revokeObjectURL(src);
+    const old = L.sheet?.src;
+    L.sheet = { want, styles, src };
+    drawLight();
+    if (old) URL.revokeObjectURL(old);
+  } catch (e) {
+    // bez miniatur style nadal działają
+    report('miniatury stylów: ' + e);
+  }
+}
+/** Zmienia kolor i od razu pokazuje go na zdjęciu. */
+function tint(change, said = '') {
+  Object.assign(L.c, change);
+  L.said = said;
+  drawLight();
+  previewLight();
+}
+async function planColor() {
+  const mine = L, seq = ++L.seq;
+  L.said = 'Sprawdzam kolory…'; drawLight();
+  try {
+    const { warm, tint: hue, contrast } = await invoke('color_plan', { turn: S.turn, id: L.id, light: { ...L.v } });
+    if (L !== mine || seq !== L.seq) return;
+    const now = [warm && (warm > 0 ? 'cieplejsze' : 'chłodniejsze'), hue && (hue > 0 ? 'mniej zielone' : 'mniej różowe'), contrast && 'bardziej kontrastowe'].filter(Boolean);
+    tint({ warm, tint: hue, contrast }, now.length ? `Zdjęcie będzie ${now.join(', ').replace(/, ([^,]*)$/, ' i $1')}.` : 'Kolory i kontrast wyglądają dobrze.');
+  } catch (e) {
+    if (L !== mine || seq !== L.seq) return;
+    report('dobór koloru: ' + e);
+    L.said = 'Nie udało się dobrać ustawień. ' + e;
+    drawLight();
+  }
+}
+async function loadLut() {
+  const mine = L;
+  L.wait = true; drawLight();
+  try {
+    const r = await invoke('lut_load');
+    if (L !== mine) return;
+    L.wait = false;
+    if (r.styles.length) { tint({ style: r.styles.at(-1), power: 1 }, r.errors.join(' ')); drawSheet(); }
+    else { L.said = r.errors.join(' '); drawLight(); }
+  } catch (e) { L.wait = false; L.said = String(e); drawLight(); }
+}
+async function forgetLut(style) {
+  const mine = L;
+  try {
+    await invoke('lut_remove', { style });
+    if (L !== mine) return;
+    tint(L.c.style === style ? { style: '' } : {}, `Styl „${lookName(style)}” jest teraz w Koszu Windows.`);
+    drawSheet();
+  } catch (e) { report('usunięcie stylu: ' + e); L.said = String(e); drawLight(); }
+}
+function showTab(tab) {
+  if (L.tab === tab) return;
+  L.tab = tab; L.said = '';
+  drawLight();
+  if (tab === 'color') drawSheet();
+}
+
+/** Zawsze liczy się najwyżej jeden podgląd, a po nim od razu ostatnie ustawienie. W ruchu suwaka mniejszy, żeby nadążał, a po chwili pełny. */
 async function previewLight() {
   const mine = L;
+  clearTimeout(mine.full);
   if (mine.busy) { mine.again = true; return; }
   mine.busy = true;
   try {
     do {
       mine.again = false;
+      const quick = !!mine.quick; mine.quick = false;
       const flat = untouched();
-      const b = flat ? null : await invoke('light_view', { turn: S.turn, id: mine.id, light: { ...mine.v } });
+      const b = flat ? null : await invoke('light_view', { turn: S.turn, id: mine.id, light: { ...mine.v }, color: { ...mine.c }, quick });
       if (L !== mine) return;
+      if (quick && !mine.again) mine.full = setTimeout(() => { if (L === mine) previewLight(); }, 150);
       const old = mine.src;
       mine.src = b && URL.createObjectURL(new Blob([b], { type: 'image/jpeg' }));
       // najpierw dekodujemy, żeby obraz nie mrugał przy przesuwaniu
@@ -50,7 +166,7 @@ async function previewLight() {
     } while (mine.again);
   } catch (e) {
     if (L !== mine) return;
-    report('podgląd światła: ' + e);
+    report('podgląd korekty: ' + e);
     mine.said = 'Nie udało się przygotować podglądu. ' + e;
     drawLight();
   } finally { mine.busy = false; }
@@ -65,7 +181,7 @@ async function planLight(ev) {
     const r = await invoke('light_plan', { turn: S.turn, id: L.id, exposure: ev, tones: tones() });
     if (L !== mine || seq !== L.seq) return;
     L.ev = r.exposure;
-    L.v = { ...r.light, saturation: L.v.saturation };
+    L.v = r.light;
     if (ev === null) {
       L.said = !L.ev ? (r.faces ? 'Twarze mają dobrą jasność.' : 'Zdjęcie ma dobrą jasność.')
         : `${r.faces ? 'Twarze' : 'Zdjęcie'} ${r.faces ? 'będą' : 'będzie'} ${L.ev > 0 ? 'jaśniejsze' : 'ciemniejsze'} o ${decimal(Math.abs(L.ev))} EV.`;
@@ -80,18 +196,22 @@ async function planLight(ev) {
   }
 }
 
-function openLight(id) {
+/** `tab`: „light” albo „color”. Otwarcie koloru nie zmienia światła bez pytania. */
+function openLight(id, tab = 'light') {
   const x = S.shots[id];
   if (!x?.jpg) return;
-  L = { id, v: { ...FLAT }, ev: 0, own: { highlights: 0, shadows: 0 }, said: '', seq: 0, src: null, original: url('view', id) };
+  L = { id, tab, v: { ...FLAT }, c: { ...DULL }, sheets: 0, ev: 0, own: { highlights: 0, shadows: 0 }, said: '', seq: 0, src: null, original: url('view', id) };
   S.zoom = null;
   $('lightName').textContent = x.name;
   $('light').hidden = false;
   $('light').focus();
-  planLight(null);
+  if (tab === 'light') planLight(null);
+  else { drawLight(); drawSheet(); }
 }
 function closeLight() {
+  clearTimeout(L.full);
   if (L.src) URL.revokeObjectURL(L.src);
+  if (L.sheet) URL.revokeObjectURL(L.sheet.src);
   L = null;
   $('light').hidden = true;
   $('lightPhoto').removeAttribute('src');
@@ -99,11 +219,11 @@ function closeLight() {
 }
 async function saveLight(over) {
   if (L.wait || untouched()) return;
-  const { id, v } = L, turn = S.turn;
+  const { id, v, c } = L, turn = S.turn;
   L.wait = true; drawLight();
   try {
     await busy(over ? 'Nadpisuję i oceniam zdjęcie' : 'Zapisuję i oceniam kopię', async () => {
-      const { rel, shot } = await invoke('save_light', { turn, id, light: { ...v }, over });
+      const { rel, shot } = await invoke('save_light', { turn, id, light: { ...v }, color: { ...c }, over });
       if (over) {
         // pod tym samym adresem przeglądarka pokazałaby stary obraz
         S.shots[id] = { ...shot, edited: (S.shots[id].edited ?? 0) + 1 };
@@ -119,22 +239,28 @@ async function saveLight(over) {
     });
     closeLight();
   } catch (e) {
-    report('zapis światła: ' + e);
+    report('zapis korekty: ' + e);
     L.wait = false; L.said = String(e); drawLight();
   }
 }
+const autoLight = () => L.tab === 'color' ? planColor() : planLight(null);
 const holdLight = on => { if (L && !!L.hold !== on) { L.hold = on; drawLight(); } };
 
+for (const rest of [false, true]) {
+  put($(rest ? 'colorRest' : 'colorSlides'), Object.entries(HUES).filter(([, h]) => !!h[2] === rest).map(([k, [name, tip]]) => `<div class="slide" title="${tip}. Dwa kliknięcia wracają do początku."><label for="color-${k}"><span>${name}</span><b id="color-${k}-text"></b></label>
+    <input id="color-${k}" type="range" min="${k === 'power' ? 0 : -1}" max="1" step="0.01"></div>`).join(''));
+}
 $('light').addEventListener('input', e => {
   if (!L || L.wait) return;
-  const { id } = e.target, k = id.split('-')[1];
-  if (k === 'saturation') { L.v[k] = +e.target.value; L.said = ''; drawLight(); previewLight(); }
+  const [part, k] = e.target.id.split('-');
+  L.quick = true;
+  if (part === 'color') { L.seq++; tint({ [k]: +e.target.value }); }
   else if (k === 'exposure') planLight(+e.target.value);
   else if (k) { L.own[k] = +e.target.value; planLight(L.ev); }
 });
 $('light').addEventListener('dblclick', e => {
   if (!L || L.wait || e.target.type !== 'range') return;
-  e.target.value = 0;
+  e.target.value = e.target.id === 'color-power' ? 1 : 0;
   e.target.dispatchEvent(new Event('input', { bubbles: true }));
 });
 $('light').addEventListener('click', e => {
@@ -147,7 +273,13 @@ $('light').addEventListener('click', e => {
     S.tones = { ...S.tones, [k]: b.dataset.mode };
     remember(); planLight(L.ev);
   }
-  else if (b.id === 'lightAuto') planLight(null);
+  else if (b.dataset.tab) showTab(b.dataset.tab);
+  else if ('look' in b.dataset) { L.seq++; tint({ style: b.dataset.look }); }
+  else if (b.dataset.forget) forgetLut(b.dataset.forget);
+  else if (b.id === 'lutLoad') loadLut();
+  else if (b.id === 'colorMore') { S.more = !S.more; remember(); drawLight(); }
+  else if (b.id === 'lightAuto') autoLight();
+  else if (b.id === 'lightZero' && L.tab === 'color') { L.seq++; tint({ ...DULL }); }
   else if (b.id === 'lightZero') { L.seq++; Object.assign(L, { v: { ...FLAT }, own: { highlights: 0, shadows: 0 } }); S.tones = { highlights: 'plain', shadows: 'plain' }; remember(); planLight(0); }
   else if (b.id === 'lightCopy') saveLight(false);
   else if (b.id === 'lightOver') saveLight(true);
@@ -157,7 +289,7 @@ $('lightHold').addEventListener('pointerdown', e => { e.currentTarget.setPointer
 for (const t of ['pointerup', 'pointercancel']) $('lightHold').addEventListener(t, () => holdLight(false));
 document.addEventListener('keydown', e => {
   if (!L || L.wait || e.ctrlKey || e.altKey || e.metaKey) return;
-  const k = e.key.toLowerCase(), act = { escape: closeLight, enter: () => saveLight(false), a: () => planLight(null), ' ': () => holdLight(true) }[k];
+  const k = e.key.toLowerCase(), act = { escape: closeLight, enter: () => saveLight(false), a: autoLight, ' ': () => holdLight(true), [S.keys.light]: () => showTab('light'), [S.keys.color]: () => showTab('color') }[k];
   if (!act || k === 'enter' && e.target.closest('button') || k === ' ' && e.target.closest('button:not(#lightHold)')) return;
   e.preventDefault(); if (!e.repeat) act();
 });

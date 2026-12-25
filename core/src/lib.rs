@@ -2,6 +2,7 @@
 pub mod alike;
 pub mod analyze;
 pub mod backup;
+pub mod color;
 pub mod crop;
 pub mod faces;
 pub mod library;

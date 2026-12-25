@@ -1,6 +1,6 @@
 //! Zapis korekty na dysku: kopia nie rusza oryginału, a nadpisanie zostawia poprzednią wersję w Koszu i datę zdjęcia.
 use image::RgbImage;
-use photoselector_core::{analyze, light::{self, Light}, meta, scan, series};
+use photoselector_core::{analyze, color::{Color, Grade}, light::{self, Light}, meta, scan, series};
 
 /// EXIF z aparatem, datą i obrotem. Bez daty i aparatu JPG nie miałby pary.
 fn exif(turn: u8) -> Vec<u8> {
@@ -27,18 +27,24 @@ fn copy_and_overwrite_are_safe() {
     };
     let (l, dark) = (Light { exposure: 1.0, ..Light::default() }, mean(&path));
 
-    let copy = light::save(&path, &l).unwrap();
+    let copy = light::save(&path, &l, &Grade::default()).unwrap();
     assert!(copy.ends_with("DSCF1_korekta.JPG") && mean(&copy) > dark + 10);
     assert_eq!(std::fs::read(&path).unwrap(), before);
-    assert!(light::save(&path, &Light { exposure: 9.0, ..l }).is_err() && light::save(&path, &Light { shadows: f32::NAN, ..l }).is_err());
+    assert!(light::save(&path, &Light { exposure: 9.0, ..l }, &Grade::default()).is_err() && light::save(&path, &Light { shadows: f32::NAN, ..l }, &Grade::default()).is_err());
     std::fs::remove_file(copy).unwrap();
+    // sam kolor też zapisuje się jako korekta
+    let mono = light::save(&path, &Light::default(), &Color { style: "mono".into(), ..Color::default() }.grade(None)).unwrap();
+    let (pale, _) = analyze::upright(&std::fs::read(&mono).unwrap()).unwrap();
+    assert!(mono.ends_with("DSCF1_korekta.JPG") && pale.pixels().all(|p| p[0].abs_diff(p[1]) < 4 && p[1].abs_diff(p[2]) < 4));
+    assert!(meta::read(&mono).unwrap().time.is_some());
+    std::fs::remove_file(mono).unwrap();
 
     let shot = scan::one(&dir, &path).unwrap();
     let file = shot.jpg.clone().unwrap();
     // plik zmieniony od wczytania katalogu nie jest ruszany
-    assert!(light::overwrite(&dir, &scan::FileRef { size: 1, ..file.clone() }, &l).is_err());
+    assert!(light::overwrite(&dir, &scan::FileRef { size: 1, ..file.clone() }, &l, &Grade::default()).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), before);
-    light::overwrite(&dir, &file, &l).unwrap();
+    light::overwrite(&dir, &file, &l, &Grade::default()).unwrap();
     assert!(mean(&path) > dark + 10);
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     let new = scan::one(&dir, &path).unwrap();
@@ -63,7 +69,7 @@ fn turned_photo_stays_alike_after_a_correction() {
     for turn in 1..=8 {
         let path = dir.join(format!("A{turn}.JPG"));
         std::fs::write(&path, analyze::encode_copy(&img, None, Some(&exif(turn))).unwrap()).unwrap();
-        let copy = light::save(&path, &Light { exposure: 0.5, ..Light::default() }).unwrap();
+        let copy = light::save(&path, &Light { exposure: 0.5, ..Light::default() }, &Grade::default()).unwrap();
         let sig = |p: &std::path::Path| analyze::analyze(p, false).unwrap().info.sig;
         let same = series::similarity(&sig(&path), &sig(&copy));
         assert!(same > 0.97, "obrót {turn}: {same}");

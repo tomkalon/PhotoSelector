@@ -325,7 +325,7 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 /* Kadrowanie: całe okno. Poza ramką zdjęcie jest przyciemnione. */
 #crop,#light{position:fixed;inset:0;z-index:25;display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:20px;padding:20px;background:#101114}
 #cropArea,#lightArea{min-height:0;padding:26px;border-radius:26px;overflow:hidden;background:#17181c}
-#cropLeft{min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:16px}
+#cropLeft,#lightLeft{min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:16px}
 #cropStage{position:relative;height:100%}
 #cropIdeas{display:flex;align-items:flex-start;gap:12px;padding:15px 18px 11px;border-radius:26px;overflow-x:auto;scrollbar-width:thin}
 #cropIdeas button{--tall:clamp(76px,13vh,190px);flex:var(--q) 1 0;min-width:max-content;max-width:calc(var(--q)*var(--tall));padding:0;background:none;color:#dcdee2;font-size:13px;font-weight:600;text-align:left;white-space:nowrap}
@@ -336,6 +336,18 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 #cropIdeas button:focus-visible{outline:none}#cropIdeas button:focus-visible .shot{outline:2px solid #fff;outline-offset:4px}
 #cropIdeas .best::after{content:"";position:absolute;left:8px;top:8px;width:12px;height:12px;border-radius:50%;background:var(--keep);box-shadow:0 0 0 3px rgba(12,13,16,.6)}
 #cropIdeas button:disabled{opacity:.45}
+/* Style zdjęcia: te same kafelki co propozycje kadrów, a obrazki są w jednym pliku, jeden pod drugim. */
+#looks{display:flex;align-items:flex-start;gap:12px;padding:15px 18px 11px;border-radius:26px;overflow-x:auto;scrollbar-width:thin}
+#looks>span{--tall:clamp(76px,13vh,190px);position:relative;flex:1 1 0;min-width:78px;max-width:calc(var(--q)*var(--tall))}
+#looks [data-look],#lutLoad{display:block;width:100%;height:auto;padding:0;background:none;color:#dcdee2;font-size:13px;font-weight:600;text-align:left}
+#looks .shot{display:grid;place-items:center;aspect-ratio:var(--q);margin-bottom:8px;border-radius:12px;background:#26282e 0 0/100% auto no-repeat;box-shadow:0 0 0 1px rgba(255,255,255,.14)}
+#looks .name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#looks button:hover .shot{box-shadow:0 0 0 2px rgba(255,255,255,.5)}
+#looks [aria-pressed=true]{color:#fff;font-weight:800}#looks [aria-pressed=true] .shot{box-shadow:0 0 0 3px #fff}
+#looks button:focus-visible{outline:none}#looks button:focus-visible .shot{outline:2px solid #fff;outline-offset:4px}
+#looks [data-forget]{position:absolute;right:6px;top:6px;display:grid;place-items:center;width:28px;height:28px;padding:0;border-radius:50%;background:rgba(12,13,16,.72);opacity:0}
+#looks>span:hover [data-forget],#looks [data-forget]:focus-visible{opacity:1}#looks [data-forget]:focus-visible{outline:2px solid #fff}
+#looks [data-forget] svg{width:15px;height:15px}
 #cropPhoto,#cropFrame{position:absolute;left:50%;top:50%;max-width:none}
 #cropFrame{box-shadow:0 0 0 2px #fff,0 0 0 200vmax rgba(12,13,16,.7);cursor:move;touch-action:none}
 #cropFrame .thirds{position:absolute;inset:0;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);pointer-events:none}
@@ -367,6 +379,16 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 #cropRatios{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 #cropRatios .h{height:40px;padding:0;background:rgba(255,255,255,.1)}
 #cropRatios .h[aria-pressed=true]{background:#fff;color:var(--ink)}
+#light [data-part]{display:grid;gap:12px}#light .seg{border-radius:23px}#light .seg button{height:40px;border-radius:20px;font-size:15px}
+#light #colorWhy{gap:2px;min-height:65px;align-content:start}#colorPick{font-size:18px;letter-spacing:-.015em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#colorSlides,#colorRest{display:grid;gap:3px}
+/* Zapis jest zawsze pod ręką, a przewija się tylko to, co nad nim. */
+#light aside{padding-bottom:0}#light .last{position:sticky;bottom:0;z-index:1;margin-inline:-22px;padding:10px 22px 20px;background:#1e1f24;border-radius:0 0 26px 26px}
+#light .slide input{margin-top:0}#colorMore{height:40px;gap:8px}#colorMore svg{transition:transform .2s}#colorMore[aria-expanded=true] svg{transform:rotate(180deg)}
+#light input:disabled{opacity:.4;cursor:default}
+#color-power::-webkit-slider-runnable-track{background:#44464e}
+#color-warm::-webkit-slider-runnable-track{background:linear-gradient(90deg,#4d8fd6,#55565c 50%,#e0a23c)}
+#color-tint::-webkit-slider-runnable-track{background:linear-gradient(90deg,#55a868,#55565c 50%,#c862a8)}
 #crop .last,#light .last{margin-top:auto;display:grid;gap:10px}
 #crop .last .twin{grid-template-columns:1fr 1.6fr}
 #crop .last .twin button{height:52px;border-radius:26px;font-size:16px}
@@ -390,6 +412,7 @@ input[type=range]::-webkit-slider-thumb{appearance:none;width:24px;height:24px;m
 input[type=range]:focus-visible{outline:none}
 input[type=range]:focus-visible::-webkit-slider-thumb{outline:2px solid #fff;outline-offset:3px}
 #crop:focus,#light:focus{outline:none}
+@media(max-height:940px){#lightNote{display:none}}
 
 /* Szczegóły */
 #side{position:absolute;z-index:10;right:20px;top:0;bottom:94px;width:360px;overflow-y:auto;overflow-wrap:anywhere;padding:22px;border-radius:26px;display:flex;flex-direction:column;gap:18px;scrollbar-width:thin}
