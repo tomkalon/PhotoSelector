@@ -6,7 +6,7 @@ mod library;
 mod log;
 mod shell;
 mod update;
-use photoselector_core::{analyze::{self, Analysis}, crop::{self, Crop}, light::{self, Light, Tones, Scene}, lock, scan::{self, FileRef, Shot}, series, store::{self, Fate, Mark, Marks, Resolved, SavedMark, Store}, trashing::{self, Report}};
+use photoselector_core::{alike, analyze::{self, Analysis}, crop::{self, Crop}, light::{self, Light, Tones, Scene}, lock, scan::{self, FileRef, Shot}, series, store::{self, Fate, Mark, Marks, Resolved, SavedMark, Store}, trashing::{self, Report}};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -21,6 +21,7 @@ struct Project {
     info: Vec<Option<Analysis>>,
     failed: BTreeMap<usize, String>,
     marks: Marks,
+    pairs: alike::Pairs,
 }
 
 struct App {
@@ -178,7 +179,7 @@ fn open(path: String, session: Option<bool>, app: Shared, handle: AppHandle) -> 
     {
         let mut p = lock(&app.project);
         turn = app.turn.fetch_add(1, Ordering::SeqCst) + 1;
-        *p = Some(Project { root: root.clone(), info: vec![None; shots.len()], shots: shots.clone(), failed: BTreeMap::new(), marks: saved });
+        *p = Some(Project { root: root.clone(), info: vec![None; shots.len()], shots: shots.clone(), failed: BTreeMap::new(), marks: saved, pairs: Default::default() });
     }
     app.store.set_last_root(&root);
     app.library.opened(&app, &root);
@@ -240,11 +241,11 @@ fn run_analysis(app: &App, handle: &AppHandle, turn: u64, root: &std::path::Path
 
 #[tauri::command(async)]
 fn snapshot(level: u8, app: Shared) -> Option<Snapshot> {
-    let p = lock(&app.project);
-    let p = p.as_ref()?;
+    let mut p = lock(&app.project);
+    let p = p.as_mut()?;
     Some(Snapshot {
         turn: app.turn.load(Ordering::SeqCst),
-        series: series::group(&p.shots, &p.info, series::level(level)),
+        series: series::group(&p.shots, &p.info, series::level(level), &mut p.pairs),
         info: p.info.iter().map(|a| a.as_ref().map(|a| Score {
             sharp: a.sharp, expo: a.expo, ev: a.ev, total: a.total, blown: a.blown, crushed: a.crushed, faces: a.faces, face: a.face, closed: a.closed,
             frame: a.frame, tilt: a.tilt, cut: a.cut, spot: a.spot,
@@ -490,17 +491,18 @@ fn save_light(turn: u64, id: usize, light: Light, over: bool, app: Shared) -> Re
         return append(&app, root, light::save(&path, &light)?);
     }
     // ocena w tle nie może później wpisać wyniku starego pliku
-    let sig = lock(&app.project).as_ref().and_then(|p| p.info.get(id)?.as_ref().map(|a| a.sig.clone())).ok_or("To zdjęcie nie ma jeszcze oceny. Spróbuj za chwilę.")?;
+    let before = lock(&app.project).as_ref().and_then(|p| p.info.get(id)?.clone()).ok_or("To zdjęcie nie ma jeszcze oceny. Spróbuj za chwilę.")?;
     light::overwrite(&root, &file, &light).inspect_err(|e| log::write("BŁĄD", &format!("nadpisanie {}: {e}", path.display())))?;
     log::write("KOREKTA", &format!("nadpisano {}, poprzednia wersja jest w Koszu", path.display()));
     let (size, mtime) = scan::stat(&path).map_err(|e| format!("Zdjęcie jest zapisane, ale nie udało się go wczytać: {e}"))?;
     let new = FileRef { size, mtime, ..file };
-    let rated = app.store.corrected(&root, &new, sig);
+    let rated = app.store.corrected(&root, &new, &before);
     let mut p = lock(&app.project);
     let p = p.as_mut().ok_or("Nie otwarto katalogu")?;
     let old = p.shots[id].clone();
     let shot = Shot { jpg: Some(new.clone()), ..old.clone() };
     Arc::make_mut(&mut p.shots)[id] = shot.clone();
+    p.pairs.forget(id);
     match rated {
         Ok(a) => p.info[id] = Some(a),
         Err(e) => {

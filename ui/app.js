@@ -1006,7 +1006,7 @@ $('show').onchange = e => { showOnly(e.target.value); e.target.blur(); };
 $('only').onchange = e => { filterOnly(e.target.checked); e.target.blur(); };
 const USE_TITLE = { sharp: 'Ostrość całego kadru', face: 'Ostrość twarzy głównych osób', expo: 'Jasność, prześwietlenia i czernie', clarity: 'Czystość obrazu bez szumu', frame: 'Ucięte twarze, przechył, miejsce wokół osób', comp: 'Położenie tematu względem wybranego wzorca' };
 document.querySelector('#use .chips').innerHTML = Object.entries(USES).map(([k, t]) => `<label><span>${icon(k)}<input type="checkbox" id="use-${k}" aria-label="${t}. ${USE_TITLE[k]}"></span><span class="tip"><b>${t}</b>${USE_TITLE[k]}</span></label>`).join('');
-const LEVELS = [['ścisłe', 'W serii tylko prawie identyczne zdjęcia'], ['zwykłe', 'W serii zdjęcia tej samej sceny'], ['luźne', 'W serii także zdjęcia mniej podobne do siebie']];
+const LEVELS = [['ścisłe', 'W serii tylko prawie identyczne zdjęcia'], ['zwykłe', 'W serii ta sama scena, także przy lekko przesuniętym kadrze'], ['luźne', 'W serii ta sama scena także po zmianie kadru lub zbliżeniu, do 3 minut przerwy']];
 $('pattern').innerHTML = Object.entries(PATTERNS).map(([k, t]) => `<option value="${k}">${t}</option>`).join('');
 $('use').onchange = e => {
   if (e.target.id === 'sort') return;

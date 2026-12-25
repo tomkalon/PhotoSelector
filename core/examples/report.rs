@@ -1,5 +1,5 @@
-//! Podsumowanie katalogu bez interfejsu: report <katalog> <pamięć podręczna> [limit] [od]
-use photoselector_core::{scan, series, store::Store};
+//! Podsumowanie katalogu bez interfejsu: report <katalog> <pamięć podręczna> [limit] [od] [poziom serii]
+use photoselector_core::{alike::Pairs, scan, series, store::Store};
 use rayon::prelude::*;
 use std::time::Instant;
 fn main() {
@@ -18,11 +18,14 @@ fn main() {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(5).build().unwrap();
     let info: Vec<_> = pool.install(|| shots.par_iter().map(|s| st.analysis(&root, s.source()).map_err(|e| println!("BŁĄD {}: {e}", s.source().rel)).ok()).collect());
     println!("analiza {} zdjęć: {:?}", shots.len(), t.elapsed());
+    let mut pairs = Pairs::default();
     for n in 0..3 {
-        let g = series::group(&shots, &info, series::level(n));
-        println!("poziom {n}: serie {}, w tym 2+ {}, największa {}", g.len(), g.iter().filter(|g| g.len() > 1).count(), g.iter().map(Vec::len).max().unwrap_or(0));
+        let t = Instant::now();
+        let g = series::group(&shots, &info, series::level(n), &mut pairs);
+        println!("poziom {n} ({:?}): serie {}, w tym 2+ {}, największa {}", t.elapsed(), g.len(), g.iter().filter(|g| g.len() > 1).count(), g.iter().map(Vec::len).max().unwrap_or(0));
     }
-    for g in series::group(&shots, &info, series::level(1)) {
+    let level = a.get(5).and_then(|v| v.parse().ok()).unwrap_or(1);
+    for g in series::group(&shots, &info, series::level(level), &mut pairs) {
         println!("--");
         for i in g {
             if let Some(a) = &info[i] {

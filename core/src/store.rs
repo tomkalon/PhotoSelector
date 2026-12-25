@@ -1,4 +1,5 @@
 //! Pamięć podręczna i oznaczenia. Wszystko poza katalogiem ze zdjęciami.
+use crate::alike;
 use crate::analyze::{self, Analysis};
 use crate::lock;
 use crate::scan::{FileRef, Shot};
@@ -291,7 +292,15 @@ impl Store {
     /// Ocena z pamięci podręcznej albo policzona teraz.
     pub fn analysis(&self, root: &Path, f: &FileRef) -> Result<Analysis, String> {
         let (js, th) = (self.key(root, f).with_extension("json"), self.thumb(root, f));
-        let saved = || starts_as_jpg(&th).then(|| std::fs::read(&js).ok().and_then(|b| serde_json::from_slice(&b).ok())).flatten();
+        let saved = || {
+            let mut a: Analysis = starts_as_jpg(&th).then(|| std::fs::read(&js).ok().and_then(|b| serde_json::from_slice(&b).ok())).flatten()?;
+            // oceny sprzed 0.5.2 nie mają obrazka do serii, a miniatura wystarczy, żeby go dorobić
+            if a.look.is_empty() {
+                a.look = alike::look(&std::fs::read(&th).unwrap_or_default());
+                let _ = replace(&js, &serde_json::to_vec(&a).unwrap_or_default(), false);
+            }
+            Some(a)
+        };
         self.cached(self.key(root, f), saved, || {
             let a = analyze::analyze(&root.join(&f.rel), !self.has_view(root, f))?;
             if let Some(v) = &a.view {
@@ -301,9 +310,9 @@ impl Store {
             Ok(a.info)
         })
     }
-    /// Ocena zdjęcia nadpisanego poprawioną wersją. Podpis zostaje po starej, żeby nie wypadło ze swojej serii.
-    pub fn corrected(&self, root: &Path, f: &FileRef, sig: Vec<f32>) -> Result<Analysis, String> {
-        let a = Analysis { sig, ..self.analysis(root, f)? };
+    /// Ocena zdjęcia nadpisanego poprawioną wersją. Podpis i obrazek zostają po starej, żeby nie wypadło ze swojej serii.
+    pub fn corrected(&self, root: &Path, f: &FileRef, old: &Analysis) -> Result<Analysis, String> {
+        let a = Analysis { sig: old.sig.clone(), look: old.look.clone(), ..self.analysis(root, f)? };
         replace(&self.key(root, f).with_extension("json"), &serde_json::to_vec(&a).unwrap_or_default(), false).map_err(|e| e.to_string())?;
         Ok(a)
     }

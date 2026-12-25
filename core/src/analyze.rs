@@ -48,6 +48,9 @@ pub struct Analysis {
     pub spot: [f32; 2],
     #[serde(default)]
     pub sig: Vec<f32>,
+    /// Mały kolorowy obrazek do łączenia w serie, patrz `alike`.
+    #[serde(default)]
+    pub look: Vec<u8>,
     /// Rozkład jasności od czerni do bieli, 0..100 względem najwyższego słupka.
     #[serde(default)]
     pub hist: Vec<u8>,
@@ -458,7 +461,7 @@ struct Loaded {
     icc: Option<Vec<u8>>,
 }
 
-fn decode(b: &[u8]) -> Result<(RgbImage, Option<Vec<u8>>), String> {
+pub(crate) fn decode(b: &[u8]) -> Result<(RgbImage, Option<Vec<u8>>), String> {
     let mut d = JpegDecoder::new(std::io::Cursor::new(b)).map_err(|e| e.to_string())?;
     let icc = d.icc_profile().ok().flatten();
     Ok((DynamicImage::from_decoder(d).map_err(|e| e.to_string())?.into_rgb8(), icc))
@@ -549,7 +552,7 @@ pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
     let (expo, blown, crushed) = exposure(&g, need);
     let sig = signature(&g, o);
     let (w, h) = if o >= 5 { (h, w) } else { (w, h) };
-    let info = Analysis { sharp, expo, total: total(sharp, look.sharp, expo), ev: need, faces: look.main, face: look.sharp, closed: look.closed, frame: framing.score, tilt: framing.tilt, cut: framing.cut, spot: framing.spot, noise, blown, crushed, width: w as u32, height: h as u32, sig, hist: histogram(&g), map_cols: map.width(), map: map.into_raw() };
+    let info = Analysis { sharp, expo, total: total(sharp, look.sharp, expo), ev: need, faces: look.main, face: look.sharp, closed: look.closed, frame: framing.score, tilt: framing.tilt, cut: framing.cut, spot: framing.spot, noise, blown, crushed, width: w as u32, height: h as u32, sig, look: crate::alike::look(&thumb), hist: histogram(&g), map_cols: map.width(), map: map.into_raw() };
     Ok(Analyzed { info, thumb, view })
 }
 

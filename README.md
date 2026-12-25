@@ -104,6 +104,12 @@ i kolejność. Nazwa ikony pojawia się po najechaniu. Skróty klawiszowe, filtr
 w ustawieniach po prawej u góry. Program pamięta ustawienia między uruchomieniami, a **Przywróć
 domyślne** cofa wszystkie naraz.
 
+Sposób łączenia w serie:
+
+- **ścisłe**: prawie identyczne zdjęcia, do 10 sekund przerwy,
+- **zwykłe**: ta sama scena, także przy lekko przesuniętym kadrze, do 45 sekund przerwy,
+- **luźne**: ta sama scena także po zmianie kadru lub zbliżeniu, do 3 minut przerwy.
+
 Okno otwiera się zmaksymalizowane. Przycisk obok ustawień lub **F11** włącza pełny ekran.
 
 | Wskaźnik | Co oznacza |

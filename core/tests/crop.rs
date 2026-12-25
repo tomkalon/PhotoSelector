@@ -52,7 +52,7 @@ fn crop_is_saved_next_to_an_untouched_original() {
     assert!(errors.is_empty());
     assert_eq!(shots.len(), 6);
     // bez ocen nic nie jest podobne, więc razem trzymają się tylko kadry z oryginałem
-    let groups = series::group(&shots, &vec![None; 6], series::level(0));
+    let groups = series::group(&shots, &vec![None; 6], series::level(0), &mut Default::default());
     assert_eq!(groups.iter().map(Vec::len).collect::<Vec<_>>(), [3, 3]);
     let one = scan::one(&dir, &dir.join("DSCF1_kadr.JPG")).unwrap();
     assert!(shots.iter().any(|s| s.jpg == one.jpg && s.identity() == one.identity()));
