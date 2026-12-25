@@ -1,6 +1,10 @@
 //! Zapis kadru na dysku: dane zdjęcia zostają, oryginał się nie zmienia, a kopia jest osobnym zdjęciem w tej samej serii.
 use image::RgbImage;
-use photoselector_core::{analyze, crop::{self, Crop}, meta, scan, series};
+use photoselector_core::{analyze, crop::Crop, edit::{Edit, Kit}, meta, scan, series};
+
+fn cut(crop: Crop) -> Edit {
+    Edit { crop: Some(crop), ..Edit::default() }
+}
 
 /// Minimalny EXIF: aparat, obrót 6, data, rozmiar i wskaźnik do miniatury.
 fn exif(le: bool) -> Vec<u8> {
@@ -31,8 +35,8 @@ fn crop_is_saved_next_to_an_untouched_original() {
         assert_eq!((old.orientation, old.camera.as_str(), old.time.is_some()), (6, "X-1", true));
 
         let c = Crop { angle: 2.0, x: 0.05, y: 0.0, w: 0.5, h: 0.5 };
-        let first = crop::save(&path, &c).unwrap();
-        let second = crop::save(&path, &c).unwrap();
+        let first = cut(c).save(&path, &Kit::default()).unwrap();
+        let second = cut(c).save(&path, &Kit::default()).unwrap();
         assert!(first.ends_with(format!("DSCF{}_kadr.JPG", u8::from(le))) && second.ends_with(format!("DSCF{}_kadr2.JPG", u8::from(le))));
         assert_eq!(std::fs::read(&path).unwrap(), before);
         let new = meta::read(&first).unwrap();
@@ -46,7 +50,7 @@ fn crop_is_saved_next_to_an_untouched_original() {
         // stara miniatura odpięta, nowy rozmiar wpisany
         let e = meta::exif_for_copy(&bytes, 1, 1).unwrap();
         assert_eq!(e.len(), exif(le).len());
-        assert!(crop::save(&path, &Crop { x: 0.4, ..c }).is_err());
+        assert!(cut(Crop { x: 0.4, ..c }).save(&path, &Kit::default()).is_err());
     }
     let (shots, errors) = scan::scan(&dir);
     assert!(errors.is_empty());

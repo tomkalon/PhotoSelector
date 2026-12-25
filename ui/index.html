@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="pl">
-<head><meta charset="utf-8"><title>PhotoSelector</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="versions.css"><link rel="stylesheet" href="library.css"><link rel="stylesheet" href="import.css"></head>
+<head><meta charset="utf-8"><title>PhotoSelector</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="versions.css"><link rel="stylesheet" href="library.css"><link rel="stylesheet" href="import.css"><link rel="stylesheet" href="many.css"></head>
 <body class="lib">
 <canvas id="backdrop" width="96" height="64" aria-hidden="true"></canvas>
 <header>
@@ -22,6 +22,7 @@
   <label><span>Pokazuj zdjęcia</span><select id="show"><option value="jpg">tylko JPG</option><option value="raw">tylko z RAW</option><option value="all">wszystkie</option></select></label>
   <p class="dim" id="showHelp"></p>
   <label><span>Sprawdzaj przy starcie, czy jest nowa wersja</span><input type="checkbox" id="updates"></label>
+  <div id="checkRow"><button id="check" class="soft">Sprawdź aktualizacje</button><span id="checkSaid" class="dim" role="status" hidden></span></div>
   <div id="copy">
     <h3>Kopia danych</h3>
     <p class="dim">Ustawienia, oznaczenia, ulubione i lista folderów w jednym pliku. Bez zdjęć.</p>
@@ -35,7 +36,7 @@
   <button id="log" class="soft" title="Pokaż plik z zapisem błędów i awarii">Pokaż dziennik błędów</button>
   <p class="dim" id="version"></p>
 </div>
-<div id="notice" role="status" hidden><span id="message"></span><button id="dismiss" aria-label="Zamknij komunikat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6.500 6.500l11 11M17.500 6.500l-11 11"/></svg></button></div>
+<div id="notice" role="status" hidden><span id="message"></span><button id="noteAct" class="soft" hidden></button><button id="dismiss" aria-label="Zamknij komunikat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6.500 6.500l11 11M17.500 6.500l-11 11"/></svg></button></div>
 <div id="update" role="status" hidden><span id="updateText"></span><button id="news" class="soft">Co nowego</button><button id="install" class="main">Aktualizuj</button><button id="later" class="soft" title="Przypomnę przy następnym uruchomieniu">Później</button></div>
 <div id="moved" role="status" hidden><span id="movedText"></span><button id="movedShow" class="soft">Zobacz</button><button id="movedYes" class="main">Zaktualizuj</button><button id="movedLater" class="soft" title="Zapytam przy następnym uruchomieniu">Nie teraz</button></div>
 <div id="library">
@@ -99,7 +100,8 @@
     <div id="cropRatios" role="group" aria-label="Proporcje kadru"></div>
     <button id="cropSwap" class="soft"></button>
     <div class="last"><p id="cropNote" class="dim"></p>
-      <div class="twin"><button id="cropCancel" class="soft" title="Zamknij bez zapisu (Esc)">Anuluj</button><button id="cropSave" class="main"></button></div></div>
+      <div class="twin"><button id="cropCancel" class="soft" title="Zamknij bez zmian (Esc)">Anuluj</button><button id="cropSave" class="main"></button></div>
+      <button id="cropCopy" class="soft" title="Zapisz od razu osobny plik obok oryginału">Zapisz od razu kopię</button></div>
   </aside>
 </div>
 <div id="light" role="dialog" tabindex="-1" aria-modal="true" aria-label="Korekta" hidden>
@@ -125,12 +127,14 @@
         <input id="light-shadows" type="range" min="-1" max="1" step="0.01" title="Dwa kliknięcia wracają do zera"></div></div></div>
     <div data-part="color"><div id="colorSlides"></div>
       <button id="colorMore" class="soft" aria-controls="colorRest"></button><div id="colorRest"></div></div>
+    <div class="twin"><button id="lightPattern" class="soft" title="Inne zdjęcia sesji dopasujesz potem do tego">Ustaw jako wzór</button><button id="lightMatch" class="soft"></button></div>
     <button id="lightHold" class="soft" title="Przytrzymaj przycisk albo spację">Przytrzymaj, aby zobaczyć oryginał</button>
-    <div class="last"><p id="lightNote" class="dim">Światło i kolor zapiszą się razem. Przy nadpisaniu poprzednia wersja trafi do Kosza.</p>
-      <button id="lightCopy" class="main" title="Zapisz (Enter)">Zapisz kopię</button>
-      <div class="twin"><button id="lightCancel" class="soft" title="Zamknij bez zapisu (Esc)">Anuluj</button><button id="lightOver" class="soft" title="Poprzednia wersja trafi do Kosza Windows. RAW się nie zmieni.">Nadpisz JPG</button></div></div>
+    <div class="last"><p id="lightNote" class="dim">„Zastosuj” zostawia plik bez zmian. Poprawka poczeka w „Poprawki”, gdzie zatwierdzisz wiele naraz.</p>
+      <div class="twin lead2"><button id="lightCancel" class="soft" title="Zamknij bez zmian (Esc)">Anuluj</button><button id="lightKeep" class="main" title="Zostaw poprawkę do zatwierdzenia (Enter)">Zastosuj</button></div>
+      <div class="twin"><button id="lightCopy" class="soft" title="Zapisz od razu osobny plik obok oryginału">Zapisz kopię</button><button id="lightOver" class="soft" title="Poprzednia wersja trafi do Kosza Windows. RAW się nie zmieni.">Nadpisz JPG</button></div></div>
   </aside>
 </div>
+<div id="many" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="manyTitle" hidden></div>
 <dialog id="confirm">
   <h2>Przenieść zdjęcia do Kosza?</h2>
   <p id="summary"></p>
@@ -169,11 +173,13 @@
   <p id="movesMore" class="dim"></p>
   <div class="actions"><button id="movesForget" class="soft" title="Oznaczenia tych zdjęć przepadną, a program nie zapyta o nie więcej">Nie przypisuj</button><button id="movesClose" class="soft" autofocus>Zamknij</button><button id="movesYes" class="main">Zaktualizuj</button></div>
 </dialog>
-<div id="busy" hidden><p id="busytext" class="panel"></p></div>
+<div id="busy" hidden><div class="panel"><p id="busytext"></p><button id="busyStop" class="soft" hidden>Przerwij</button></div></div>
 <script src="versions.js"></script>
 <script src="app.js"></script>
 <script src="crop.js"></script>
 <script src="light.js"></script>
+<script src="edits.js"></script>
+<script src="many.js"></script>
 <script src="import.js"></script>
 <script src="library.js"></script>
 </body>

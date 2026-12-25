@@ -201,6 +201,17 @@ async function browse(browser) {
   await page.click(go('layout:wall'));
   assert.equal(await page.locator('#library .k').count(), 8);
   await shot('os');
+  // usuwanie sesji wprost z karty: przyciski widać po najechaniu, a przed zmianą jest pytanie
+  const bins = '#library .k[data-id="100001"] .wipe';
+  await page.locator('#library .k[data-id="100001"]').scrollIntoViewIfNeeded();
+  await page.hover('#library .k[data-id="100001"]');
+  assert.equal(await page.locator(bins).evaluate(e => getComputedStyle(e).opacity), '1');
+  await shot('os-usuwanie');
+  await page.click(bins + ' [data-a="whole:100001"]');
+  await page.waitForSelector('#ask[open]');
+  assert.ok((await text('#askTitle')).startsWith('Usunąć') && await page.locator('#askYes').getAttribute('class') === 'warn');
+  await page.click('#askNo');
+  assert.equal(await page.locator('#library .k').count(), 8);
   assert.equal(await page.locator('#library .rail [data-m]').count(), 6);
   await page.click(go('month:2025-12'));
   assert.ok(await page.locator('#library .k[data-id="100006"]').isVisible());

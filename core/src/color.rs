@@ -4,12 +4,13 @@
 //! jedno odczytanie z tablicy, więc liczba włączonych poprawek nie wpływa na szybkość.
 use crate::analyze::shrink_rgb;
 use crate::light::{encoded, linear, luma, step};
+use crate::shelf::Shelf;
 use crate::store;
 use image::RgbImage;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// Style wbudowane, w kolejności na pasku. Pusty napis to zdjęcie bez stylu.
@@ -97,7 +98,7 @@ fn balance(c: [f32; 3], warm: f32, tint: f32) -> [f32; 3] {
     gains(c, ev.map(|v| v - y))
 }
 /// Kontrast wokół tonów trochę ciemniejszych od połowy. Końce skali się nie ruszają i nic się nie obcina.
-fn curve(v: f32, c: f32) -> f32 {
+pub(crate) fn curve(v: f32, c: f32) -> f32 {
     v + 1.5 * c * v * (1.0 - v) * (v - 0.45)
 }
 fn saturated(c: [f32; 3], s: f32) -> [f32; 3] {
@@ -152,6 +153,23 @@ fn luma3(c: [f32; 3]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
 
+/// Zabarwienie światła w EV: czerwieni nad niebieskim i purpury nad zielenią. `None`, gdy nie ma czego zmierzyć.
+pub(crate) fn cast(small: &RgbImage) -> Option<[f32; 2]> {
+    let (mut sum, mut warm, mut pink) = (0.0f32, 0.0f32, 0.0f32);
+    for p in small.pixels() {
+        let (top, low) = (p.0.iter().max().copied().unwrap_or(0), p.0.iter().min().copied().unwrap_or(0));
+        // o barwie światła mówią miejsca prawie szare, a nie trawa ani ubrania
+        let w = 1.0 - f32::from(top - low) / f32::from(top.max(1)) / 0.35;
+        if w > 0.0 && (0.15..0.92).contains(&luma(&p.0)) {
+            let [r, g, b] = p.0.map(|v| linear(f32::from(v.max(1)) / 255.0).log2());
+            sum += w;
+            warm += w * (r - b);
+            pink += w * ((r + b) / 2.0 - g);
+        }
+    }
+    (sum > 0.03 * small.pixels().len() as f32).then(|| [warm / sum.max(1.0), pink / sum.max(1.0)])
+}
+
 /// Barwa i kontrast, których brakuje zdjęciu. Lekkie zabarwienie bywa zamierzone, więc cofa tylko wyraźne, i to nie do końca.
 pub fn auto(img: &RgbImage) -> Color {
     if img.width() == 0 || img.height() == 0 {
@@ -159,27 +177,13 @@ pub fn auto(img: &RgbImage) -> Color {
     }
     let k = (256.0 / img.width().max(img.height()) as f32).min(1.0);
     let small = shrink_rgb(img, ((img.width() as f32 * k) as u32).max(1), ((img.height() as f32 * k) as u32).max(1));
-    let (mut sum, mut warm, mut pink) = (0.0f32, 0.0f32, 0.0f32);
-    let mut tones: Vec<f32> = Vec::with_capacity(small.pixels().len());
-    for p in small.pixels() {
-        let v = luma(&p.0);
-        tones.push(v);
-        let (top, low) = (p.0.iter().max().copied().unwrap_or(0), p.0.iter().min().copied().unwrap_or(0));
-        // o barwie światła mówią miejsca prawie szare, a nie trawa ani ubrania
-        let w = 1.0 - f32::from(top - low) / f32::from(top.max(1)) / 0.35;
-        if w > 0.0 && (0.15..0.92).contains(&v) {
-            let [r, g, b] = p.0.map(|v| linear(f32::from(v.max(1)) / 255.0).log2());
-            sum += w;
-            warm += w * (r - b);
-            pink += w * ((r + b) / 2.0 - g);
-        }
-    }
-    let known = sum > 0.03 * tones.len() as f32;
-    let undo = |cast: f32, ok: f32, unit: f32, most: f32| if known { (-cast.signum() * (cast.abs() - ok).max(0.0) * 0.6 / unit).clamp(-most, most) } else { 0.0 };
+    let [warm, pink] = cast(&small).unwrap_or_default();
+    let mut tones: Vec<f32> = small.pixels().map(|p| luma(&p.0)).collect();
+    let undo = |cast: f32, ok: f32, unit: f32, most: f32| (-cast.signum() * (cast.abs() - ok).max(0.0) * 0.6 / unit).clamp(-most, most);
     let mut at = |q: f32| { let i = ((tones.len() - 1) as f32 * q) as usize; *tones.select_nth_unstable_by(i, f32::total_cmp).1 };
     let range = at(0.98) - at(0.02);
     let round = |v: f32| if v.abs() < 0.03 { 0.0 } else { (v * 100.0).round() / 100.0 };
-    Color { warm: round(undo(warm / sum.max(1.0), 0.25, 0.8, 0.4)), tint: round(undo(pink / sum.max(1.0), 0.12, 0.64, 0.4)), contrast: round((0.72 - range).clamp(0.0, 0.4)), ..Color::default() }
+    Color { warm: round(undo(warm, 0.25, 0.8, 0.4)), tint: round(undo(pink, 0.12, 0.64, 0.4)), contrast: round((0.72 - range).clamp(0.0, 0.4)), ..Color::default() }
 }
 
 /// Punkty krzywej oraz początek i koniec jej zakresu.
@@ -330,21 +334,14 @@ impl Cube {
 /// Największy plik, który warto w ogóle czytać.
 const FILE: u64 = 24_000_000;
 
-/// Pliki LUT wczytane przez użytkownika. Kopie leżą w danych programu, więc oryginał można przenieść albo usunąć.
+/// Pliki LUT wczytane przez użytkownika.
 pub struct Luts {
-    dir: PathBuf,
+    shelf: Shelf,
     read: Mutex<HashMap<String, Arc<Cube>>>,
-    /// Ostatnio usunięty plik. Cofnięcie działa nawet po opróżnieniu Kosza.
-    gone: Mutex<Option<(String, Vec<u8>)>>,
 }
 
-/// Czy nazwa z kopii danych może być nazwą pliku. Nie może wskazać innego miejsca.
-pub(crate) fn is_name(n: &str) -> bool {
-    !n.is_empty() && n.chars().count() <= 120 && !n.starts_with(['.', ' ']) && !n.ends_with(['.', ' ']) && !n.contains(|c: char| c.is_control() || "/\\:*?\"<>|".contains(c))
-}
-pub(crate) fn files(dir: &Path) -> BTreeMap<String, PathBuf> {
-    store::files(dir).filter_map(|(n, e)| Some((n.strip_suffix(".cube")?.to_string(), e.path()))).collect()
-}
+pub(crate) const EXT: &str = "cube";
+
 fn text(path: &Path) -> Result<String, String> {
     let e = |e: std::io::Error| format!("Nie udało się odczytać pliku LUT: {e}");
     if std::fs::metadata(path).map_err(e)?.len() > FILE {
@@ -355,19 +352,16 @@ fn text(path: &Path) -> Result<String, String> {
 
 impl Luts {
     pub fn new(store: &store::Store) -> Self {
-        Self { dir: store.luts_dir(), read: Mutex::default(), gone: Mutex::default() }
+        Self { shelf: Shelf::new(store.luts_dir(), EXT, "stylu"), read: Mutex::default() }
     }
 
     /// Nazwy wczytanych plików, alfabetycznie.
     pub fn list(&self) -> Vec<String> {
-        let mut all: Vec<_> = files(&self.dir).into_keys().collect();
-        all.sort_by_key(|n| n.to_lowercase());
-        all
+        self.shelf.list()
     }
 
     pub fn get(&self, name: &str) -> Result<Arc<Cube>, String> {
-        // szukamy na liście, więc nazwa z interfejsu nie wskaże pliku spoza katalogu
-        let path = files(&self.dir).remove(name).ok_or_else(|| format!("Nie ma już stylu „{name}”."))?;
+        let path = self.shelf.path(name)?;
         if let Some(c) = crate::lock(&self.read).get(name) {
             return Ok(c.clone());
         }
@@ -388,43 +382,20 @@ impl Luts {
     /// Sprawdza plik i kopiuje go do danych programu. Ten sam plik wczytany drugi raz nie tworzy drugiego stylu.
     pub fn add(&self, path: &Path) -> Result<String, String> {
         let text = text(path)?;
-        let cube = Cube::parse(&text)?;
-        let base: String = path.file_stem().unwrap_or_default().to_string_lossy().chars().take(100).collect();
-        let base = Some(base.trim_matches(['.', ' '])).filter(|n| is_name(n)).unwrap_or("LUT");
-        let old = files(&self.dir);
-        if let Some(name) = old.iter().find(|(_, p)| std::fs::metadata(p).is_ok_and(|m| m.len() == text.len() as u64) && std::fs::read(p).is_ok_and(|b| b == text.as_bytes())).map(|(n, _)| n.clone()) {
-            return Ok(name);
-        }
-        let name = self.free(base);
-        store::write(&self.dir.join(format!("{name}.cube")), text.as_bytes()).map_err(|e| format!("Nie udało się zapisać stylu: {e}"))?;
-        crate::lock(&self.read).insert(name.clone(), Arc::new(cube));
-        Ok(name)
+        Cube::parse(&text)?;
+        self.shelf.add(&path.file_stem().unwrap_or_default().to_string_lossy(), "LUT", text.as_bytes())
     }
 
     /// Przenosi plik stylu do Kosza Windows. Do zamknięcia programu ostatnie usunięcie da się cofnąć.
     pub fn remove(&self, name: &str) -> Result<(), String> {
-        let path = files(&self.dir).remove(name).ok_or_else(|| format!("Nie ma już stylu „{name}”."))?;
-        let data = std::fs::read(&path).map_err(|e| format!("Nie udało się usunąć stylu: {e}"))?;
-        trash::delete(path).map_err(|e| format!("Nie udało się usunąć stylu: {e}"))?;
+        self.shelf.remove(name)?;
         crate::lock(&self.read).remove(name);
-        *crate::lock(&self.gone) = Some((name.into(), data));
         Ok(())
     }
 
-    /// Przywraca ostatnio usunięty styl i zwraca jego nazwę. Kopia w Koszu zostaje.
+    /// Przywraca ostatnio usunięty styl i zwraca jego nazwę.
     pub fn undo(&self, name: &str) -> Result<String, String> {
-        let mut gone = crate::lock(&self.gone);
-        let (name, data) = gone.as_ref().filter(|(n, _)| n == name).ok_or_else(|| format!("Stylu „{name}” nie da się już przywrócić. Poszukaj go w Koszu Windows."))?;
-        let name = self.free(name);
-        store::write(&self.dir.join(format!("{name}.cube")), data).map_err(|e| format!("Nie udało się przywrócić stylu: {e}"))?;
-        *gone = None;
-        Ok(name)
-    }
-
-    /// Podana nazwa albo, gdy jest zajęta, ta sama z numerem.
-    fn free(&self, base: &str) -> String {
-        let old: Vec<String> = files(&self.dir).into_keys().map(|n| n.to_lowercase()).collect();
-        std::iter::once(base.to_string()).chain((2..).map(|i| format!("{base} ({i})"))).find(|n| !old.contains(&n.to_lowercase())).unwrap_or_default()
+        self.shelf.undo(name)
     }
 
     /// Po wczytaniu kopii danych pod starą nazwą może być inny plik.
@@ -590,7 +561,7 @@ mod tests {
         let mine: Vec<_> = trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path() == path).collect();
         assert_eq!(mine.len(), 1);
         trash::os_limited::purge_all(mine).unwrap();
-        assert!(is_name("Kodak 2383 (D65)") && ["", "..", "a/b", "a\\b", "C:x", "x ", "a\n"].iter().all(|n| !is_name(n)));
+        assert!(crate::shelf::is_name("Kodak 2383 (D65)") && ["", "..", "a/b", "a\\b", "C:x", "x ", "a\n"].iter().all(|n| !crate::shelf::is_name(n)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

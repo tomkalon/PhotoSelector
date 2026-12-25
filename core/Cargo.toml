@@ -5,7 +5,7 @@ edition = "2024"
 license = "GPL-3.0-only"
 
 [dependencies]
-image = { version = "0.25.10", default-features = false, features = ["jpeg", "rayon"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "rayon"] }
 rayon = "1.12"
 tract-onnx = "0.23"
 serde = { version = "1", features = ["derive"] }

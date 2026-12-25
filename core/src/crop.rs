@@ -1,7 +1,6 @@
 //! Kadrowanie: wykrycie przechyłu, propozycja kadru i zapis przyciętej kopii JPG.
-use crate::analyze::{self, Gray, detail, gray, shrink_rgb};
+use crate::analyze::{Gray, detail, gray, shrink_rgb};
 use crate::faces::{self, Face, main_faces};
-use crate::meta;
 use image::RgbImage;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -667,28 +666,16 @@ fn cubic(t: f32) -> [f32; 4] {
 }
 
 /// Końcówki nazw zapisanych kopii. Po nich poznajemy, do której serii należą.
-const SUFFIX: &str = "_kadr";
+pub(crate) const SUFFIX: &str = "_kadr";
 pub(crate) const LIGHT_SUFFIX: &str = "_korekta";
+pub(crate) const SIGN_SUFFIX: &str = "_znak";
 
 /// Nazwa oryginału (bez rozszerzenia), jeśli `stem` to nazwa kopii zapisanej w programie.
 pub fn original(stem: &str) -> Option<&str> {
-    [SUFFIX, LIGHT_SUFFIX].iter().find_map(|s| {
+    [SUFFIX, LIGHT_SUFFIX, SIGN_SUFFIX].iter().find_map(|s| {
         let (base, n) = stem.rsplit_once(s)?;
         (!base.is_empty() && n.chars().all(|c| c.is_ascii_digit())).then_some(base)
     })
-}
-
-/// Zapisuje kadr obok oryginału jako nowy plik i zwraca jego ścieżkę. Oryginału nie zmienia.
-pub fn save(path: &Path, crop: &Crop) -> Result<PathBuf, String> {
-    if !meta::is_jpg(path) {
-        return Err("Kadrować można tylko JPG".into());
-    }
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let (img, icc) = analyze::upright(&bytes)?;
-    let out = cut(&img, crop)?;
-    drop(img);
-    let exif = meta::exif_for_copy(&bytes, out.width(), out.height());
-    beside(path, &analyze::encode_copy(&out, icc.as_deref(), exif.as_deref())?, SUFFIX)
 }
 
 /// Zapisuje kopię obok `path`, pod pierwszą wolną nazwą z końcówką `suffix`.
@@ -717,6 +704,7 @@ pub(crate) fn beside(path: &Path, data: &[u8], suffix: &str) -> Result<PathBuf, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analyze;
 
     /// Budynek z oknami: linie poziome i pionowe, obrócone o `deg`.
     fn building(deg: f32) -> RgbImage {
@@ -837,6 +825,7 @@ mod tests {
         assert_eq!(original("DSCF1_kadr"), Some("DSCF1"));
         assert_eq!(original("DSCF1_kadr12"), Some("DSCF1"));
         assert_eq!(original("DSCF1_korekta2"), Some("DSCF1"));
+        assert_eq!(original("DSCF1_korekta_znak3"), Some("DSCF1_korekta"));
         assert_eq!(original("DSCF1_kadr_korekta"), Some("DSCF1_kadr"));
         assert_eq!(original("DSCF1_korekta_kadr"), Some("DSCF1_korekta"));
         assert_eq!(original("DSCF1_kadry"), None);

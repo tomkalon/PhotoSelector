@@ -393,13 +393,12 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 #color-warm::-webkit-slider-runnable-track{background:linear-gradient(90deg,#4d8fd6,#55565c 50%,#e0a23c)}
 #color-tint::-webkit-slider-runnable-track{background:linear-gradient(90deg,#55a868,#55565c 50%,#c862a8)}
 #crop .last,#light .last{margin-top:auto;display:grid;gap:10px}
-#crop .last .twin{grid-template-columns:1fr 1.6fr}
-#crop .last .twin button{height:52px;border-radius:26px;font-size:16px}
+#crop .last .twin,#light .lead2{grid-template-columns:1fr 1.6fr}
+#crop .last .twin button,#light .lead2 .soft,#light .lead2 .main{height:52px;border-radius:26px;font-size:16px}#cropCopy{height:40px}
 @media(max-height:760px){#cropRoom{height:90px}#cropWhy{min-height:66px}#cropNote,#lightNote{display:none}#crop aside,#light aside{gap:9px}}
 #lightArea{position:relative;display:grid}
 #lightPhoto{width:100%;height:100%;min-height:0;object-fit:contain}
 #lightTag{position:absolute;left:40px;top:40px}
-#light #lightCopy{height:52px;border-radius:26px;font-size:16px}
 #light .lead label{font-size:17px}
 #light .tone{display:grid;gap:8px}
 #light .tone h3{font-size:inherit;font-weight:700}
@@ -412,6 +411,7 @@ input[type=range]{appearance:none;width:100%;height:28px;margin:-6px 0 0;backgro
 input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:linear-gradient(90deg,transparent calc(50% - 1px),#fff 0 calc(50% + 1px),transparent 0),#44464e}
 input[type=range]::-webkit-slider-thumb{appearance:none;width:24px;height:24px;margin-top:-8px;border-radius:50%;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.5)}
 
+input:is(#manyPower,#signSize,#signPower,#color-power)::-webkit-slider-runnable-track{background:#44464e}
 input[type=range]:focus-visible{outline:none}
 input[type=range]:focus-visible::-webkit-slider-thumb{outline:2px solid #fff;outline-offset:3px}
 #crop:focus,#light:focus{outline:none}
@@ -468,7 +468,7 @@ section{content-visibility:auto;contain-intrinsic-size:auto 230px}
 .empty p{font-size:16px}
 .empty button{margin-top:26px;height:56px;padding:0 30px;border-radius:28px;font-size:16px}
 #busy{position:fixed;inset:0;z-index:30;display:grid;place-items:center;background:rgba(10,11,13,.6)}
-#busytext{padding:18px 30px;border-radius:30px;font-size:16px;font-weight:600}
+#busy>div{display:flex;align-items:center;gap:20px;padding:12px 12px 12px 30px;border-radius:34px}#busytext{min-height:44px;padding:11px 18px 0 0;font-size:16px;font-weight:600}
 dialog{max-width:460px;color:inherit;border:0;background:#26272c;border-radius:28px;padding:30px;box-shadow:var(--line),0 40px 100px rgba(0,0,0,.6)}
 dialog::backdrop{background:rgba(10,11,13,.66)}
 dialog h2{font-size:22px;letter-spacing:-.02em;margin-bottom:12px}

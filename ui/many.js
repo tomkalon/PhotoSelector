@@ -1,0 +1,568 @@
+'use strict';
+/**
+ * Jedno okno dla wielu zdjęć naraz: dopasowanie do wzoru, kadrowanie i znak wodny.
+ * Niczego nie zapisuje na dysku, tylko zostawia poprawki do zatwierdzenia.
+ */
+const MANY = {
+  match: { title: 'Dopasuj do wzoru', icon: 'color', tip: 'Zdjęcia dostaną podobną jasność, barwę i styl jak wybrane zdjęcie', skip: '_korekta' },
+  crop: { title: 'Kadruj wiele', icon: 'crop', tip: 'Program dobierze kadr każdemu zdjęciu', skip: '_kadr' },
+  sign: { title: 'Znak wodny', icon: 'sign', tip: 'Dodaj logo albo podpis do wielu zdjęć', skip: '_znak' },
+};
+const PARTS = { light: ['Jasność', 'Ekspozycja, światła i cienie'], warm: ['Barwa światła', 'Cieplejsze i chłodniejsze zdjęcia będą podobne'], contrast: ['Kontrast', 'Różnica między jasnymi i ciemnymi miejscami'], style: ['Styl', 'Styl, nasycenie, klarowność i winieta wzoru'] };
+/** Kadry do wyboru dla wszystkich; „best” to ten, który program poleca dla danego zdjęcia. */
+const FRAMES = { best: 'Polecany', level: 'Wyprostowane', thirds: 'Trójpodział', golden: 'Złoty podział', center: 'Centralna', close: 'Bliżej', tall: 'Pion 4:5', wide: 'Szeroki 16:9' };
+const SIGN0 = { x: .97, y: .97, size: .22, power: .8 };
+/** Granica jasności tła, od której używamy znaku na jasne zdjęcia. */
+const BRIGHT = .56;
+let M = null;
+
+/* Wzór sesji: ścieżka zdjęcia i ustawienia, z którymi ma pasować reszta. */
+const readKept = (name, other) => { try { return JSON.parse(localStorage.getItem(name)) ?? other; } catch { return other; } };
+const writeKept = (name, v) => { try { localStorage.setItem(name, JSON.stringify(v)); } catch { /* bez zapisu działa do zamknięcia */ } };
+const placeKey = () => S.root.replace(/^\\\\\?\\/, '').replace(/[\\/]+$/, '').toLowerCase();
+const idOf = k => S.shots.find(x => x.jpg && key(x.id) === k)?.id ?? null;
+function patternOf() {
+  const p = readKept('patterns', {})[placeKey()], id = p && idOf(p.key);
+  return id == null ? null : { ...p, light: { ...FLAT, ...p.light }, color: { ...DULL, ...p.color }, name: S.shots[id].name, id };
+}
+function setPattern(id, look) {
+  const all = readKept('patterns', {});
+  delete all[placeKey()];
+  if (id != null) all[placeKey()] = { key: key(id), light: look?.light ?? { ...FLAT }, color: look?.color ?? { ...DULL } };
+  // najdawniej używane wzory przepadają, żeby zapis nie rósł bez końca
+  writeKept('patterns', Object.fromEntries(Object.entries(all).slice(-300)));
+}
+/** Nadpisany plik ma już wygląd wzoru w sobie, więc drugi raz się go nie dokłada. */
+function forgetLook(id) { if (patternOf()?.id === id) setPattern(id); }
+
+/** Po jednej wersji każdego zdjęcia. Kopia zrobiona już w ten sam sposób zostaje, a zdjęcie nie jest domyślnie zaznaczone. */
+function pickUnits(ids) {
+  const end = new RegExp(MANY[M.mode].skip + '\\d*$', 'i'), want = new Set(ids), out = [];
+  for (const u of S.series.flatMap(units)) {
+    if (!u.some(i => want.has(i))) continue;
+    const free = u.filter(i => S.shots[i].jpg && markOf(i) !== 'drop'), id = free.findLast(i => !end.test(S.shots[i].name));
+    if (id == null || M.mode === 'match' && u.includes(M.pattern?.id)) continue;
+    out.push({ id, had: free.some(i => end.test(S.shots[i].name)) });
+  }
+  return out;
+}
+const mine = e => M.mode === 'crop' ? hasCrop(e) : M.mode === 'sign' ? !!e?.sign : hasLook(e);
+const own = e => mine(e) && (M.mode === 'crop' ? !e.auto_crop : M.mode === 'match' ? !e.auto_look : false);
+const scopes = () => {
+  const s = M.from != null && S.series.find(g => g.includes(M.from)), picked = S.shots.map(x => x.id).filter(i => ['keep', 'edit'].includes(markOf(i)));
+  return [M.from != null && M.mode === 'sign' && ['one', 'To zdjęcie', [M.from]], s && s.length > 1 && ['series', 'Ta seria', s], picked.length && ['picked', 'Wybrane', picked, 'Zdjęcia oznaczone „Zostaje” i „Do edycji”'], ['all', 'Cała sesja', S.series.flat()]].filter(Boolean);
+};
+
+function openMany(mode, from = null) {
+  if (from != null && !S.shots[from]?.jpg) return;
+  const k = readKept('signs', {});
+  M = { mode, from, pattern: mode === 'match' ? patternOf() : null, parts: { light: true, warm: true, contrast: true, style: true }, power: 1, kind: 'best', kinds: new Map(), ideas: new Map(), looks: new Map(), grounds: new Map(), tones: new Map(), old: false, seq: 0, on: new Set(), touched: new Map(), list: [], tiles: new Map(), seen: new Set(), going: 0, said: '',
+    sign: { ...SIGN0, ...k.at }, day: k.day ?? null, night: k.night ?? null, slot: 'day', signs: null, pics: new Map(), text: null };
+  S.zoom = null;
+  M.scope = (from != null && mode === 'sign' ? 'one' : scopes().some(s => s[0] === 'picked') ? 'picked' : 'all');
+  $('many').hidden = false;
+  put($('many'), manyFrame());
+  M.watch = new IntersectionObserver(all => { for (const e of all) { const id = +e.target.dataset.id; e.isIntersecting ? M?.seen.add(id) : M?.seen.delete(id); } M && pump(); }, { root: $('manyGrid'), rootMargin: '200px' });
+  $('many').focus();
+  if (mode === 'sign') loadSigns();
+  gather();
+}
+function closeMany() {
+  M.watch.disconnect();
+  M.stageWatch?.disconnect();
+  for (const t of M.tiles.values()) if (t.src) URL.revokeObjectURL(t.src);
+  for (const p of M.pics.values()) URL.revokeObjectURL(p.src);
+  if (M.face) URL.revokeObjectURL(M.face);
+  M = null;
+  $('many').hidden = true;
+  put($('many'), '');
+  render();
+}
+const slide = (id, name, min, max, tip) => `<div class="slide" title="${tip}"><label for="${id}"><span>${name}</span><b id="${id}Text"></b></label><input id="${id}" type="range" min="${min}" max="${max}" step="0.01"></div>`;
+function manyFrame() {
+  const sign = M.mode === 'sign';
+  return `<aside class="panel"><div><h2 id="manyTitle">${MANY[M.mode].title}</h2></div>
+    <div id="manyScope" class="seg" role="group" aria-label="Które zdjęcia"></div>
+    <div id="manyLeft"></div>
+    ${M.mode === 'match' ? `<div id="manyParts"><h3>Co ma być podobne</h3>${Object.entries(PARTS).map(([k, [t, tip]]) => `<label title="${tip}"><span>${t}</span><input type="checkbox" data-part2="${k}"></label>`).join('')}</div>${slide('manyPower', 'Siła dopasowania', 0, 1, 'W lewo zdjęcia zmieniają się mniej')}<p class="dim">Każde zdjęcie dostaje własną poprawkę, tak aby razem wyglądały podobnie.</p>` : ''}
+    ${M.mode === 'crop' ? '<h3>Jaki kadr</h3><div id="manyKinds"></div><p class="dim">Zdjęcie, które nie ma takiego kadru, zostaje bez zmian.</p>' : ''}
+    ${sign ? `${slide('signSize', 'Wielkość', .04, 1, 'Możesz też przeciągnąć róg znaku na zdjęciu')}${slide('signPower', 'Krycie', .1, 1, 'W lewo znak jest bardziej przezroczysty')}<div id="signSpots" role="group" aria-label="Miejsce znaku">${['góra', 'środek', 'dół'].flatMap((v, y) => ['lewa', 'środek', 'prawa'].map((h, x) => `<button data-spot="${x} ${y}" aria-label="${v}, ${h}"></button>`)).join('')}</div>` : ''}
+    <div class="last"><p id="manySaid" role="status"></p><button id="manyClear" class="soft"></button>
+      <div class="twin"><button id="manyCancel" class="soft" title="Zamknij bez zmian (Esc)">Anuluj</button><button id="manyGo" class="main"></button></div></div></aside>
+    <section><div id="manyTop"><p id="manyHint" class="dim"></p>${sign ? '<div id="signTone" class="seg" role="group" aria-label="Znak na tym zdjęciu"></div>' : '<div id="manySee" class="seg" role="group" aria-label="Podgląd"><button data-old="1">Przed</button><button data-old="">Po</button></div>'}<div class="twin"><button class="soft" id="manyAll">Zaznacz wszystkie</button><button class="soft" id="manyNone">Odznacz</button></div><button id="manyReset" class="soft" title="Wróć do ustawień, z którymi otwiera się to okno">Wyzeruj</button></div>
+    ${sign ? '<div id="signStage"><div id="signPhoto"><img id="signImg" alt="Zdjęcie ze znakiem wodnym" draggable="false"><div id="signBox" title="Przeciągnij, żeby przesunąć znak"><img alt="" draggable="false"><b></b></div></div></div>' : ''}
+    <div id="manyGrid" class="${sign ? 'tape2' : ''}" tabindex="-1"></div></section>`;
+}
+/** Zdjęcia z wybranego zakresu i ich kafelki. */
+function gather() {
+  const s = scopes().find(s => s[0] === M.scope) ?? scopes().at(-1);
+  M.scope = s[0];
+  M.list = pickUnits(s[2]);
+  M.on = new Set(M.list.filter(({ id, had }) => M.touched.get(id) ?? (M.scope === 'one' || !had && !own(S.edits[id]))).map(x => x.id));
+  if (M.mode === 'sign' && !M.list.some(x => x.id === M.cur)) M.cur = M.list.find(x => x.id === M.from)?.id ?? M.list[0]?.id ?? null;
+  const grid = $('manyGrid');
+  M.watch.disconnect(); M.seen.clear();
+  grid.replaceChildren(...M.list.map(({ id, had }) => {
+    let t = M.tiles.get(id);
+    if (!t) {
+      const el = document.createElement('div');
+      el.className = 'mt'; el.dataset.id = id;
+      el.innerHTML = `<button class="pic" data-tile="${id}"><span class="shot"><img alt="" draggable="false" decoding="async"></span></button><button class="tick" data-tile="${id}" role="checkbox" aria-label="Zmień ${esc(S.shots[id].name)}">${icon('keep')}</button>${M.mode === 'crop' ? `<button class="other soft" data-next="${id}" title="Pokaż inny kadr tego zdjęcia">Inny kadr</button>` : ''}<p><b>${esc(S.shots[id].name)}</b><span class="dim"></span></p>`;
+      t = { el, had, key: '', src: null };
+      M.tiles.set(id, t);
+    }
+    return t.el;
+  }));
+  if (!M.list.length) grid.innerHTML = '<p class="dim none">W tym zakresie nie ma zdjęć JPG, które można zmienić.</p>';
+  for (const x of M.list) M.watch.observe(M.tiles.get(x.id).el);
+  if (M.mode === 'match') drawFace();
+  drawMany();
+  work();
+}
+
+/** To, co okno zrobi ze zdjęciem: `null` to jeszcze nie wiadomo, a `false` bez zmian. */
+function wanted(id) {
+  if (M.mode === 'match') { const l = M.looks.get(id); return l === undefined ? null : l && hasLook(l) ? l : false; }
+  if (M.mode === 'crop') {
+    const r = M.ideas.get(id); if (r === undefined) return null;
+    if (!r) return false;
+    const kind = M.kinds.get(id) ?? M.kind, i = r.list.find(i => i.kind === (kind === 'best' ? r.best : kind));
+    return i && i.kind !== 'keep' ? i : false;
+  }
+  const name = signFor(id);
+  return name === null ? null : name ? { name, ...M.sign } : false;
+}
+function editFor(id) {
+  const w = wanted(id), e = S.edits[id] ?? {};
+  if (!w) return null;
+  if (M.mode === 'match') return { ...e, light: w.light, color: w.color, auto_look: true };
+  if (M.mode === 'crop') return { ...e, crop: w.crop, auto_crop: true };
+  return { ...e, sign: w };
+}
+const words = id => {
+  const w = wanted(id), e = S.edits[id], t = M.tiles.get(id);
+  if (w === null) return 'dobieram…';
+  if (t.had && !M.on.has(id)) return { match: 'ma już korektę', crop: 'ma już kadr', sign: 'ma już kopię ze znakiem' }[M.mode];
+  if (own(e) && !M.on.has(id)) return M.mode === 'crop' ? 'ma już Twój kadr' : 'ma już Twoją korektę';
+  if (!w) return M.mode === 'sign' ? '' : 'bez zmian';
+  if (M.mode === 'match') return lookWords(w) || (w.color.style ? 'tylko styl' : 'drobna zmiana');
+  if (M.mode === 'crop') return [IDEAS[w.kind][0], turned2(w.crop.angle)].filter(Boolean).join(', ');
+  return M.day && M.night ? w.name === M.day ? 'znak dzienny' : 'znak nocny' : '';
+};
+const turned2 = a => Math.abs(a) >= .05 ? `obrót ${signed(a)}` : '';
+
+function drawMany() {
+  if (!M) return;
+  const list = M.list.map(x => x.id), on = list.filter(i => M.on.has(i)), wait = on.filter(i => wanted(i) === null).length, todo = on.filter(i => wanted(i)), back = on.filter(i => mine(S.edits[i]));
+  put($('manyScope'), scopes().map(([k, t, , tip]) => `<button data-scope="${k}" title="${tip ?? t}">${t}</button>`).join(''));
+  // jedna możliwość to żaden wybór
+  $('manyScope').hidden = $('manyScope').children.length < 2;
+  for (const b of $('manyScope').children) b.setAttribute('aria-pressed', b.dataset.scope === M.scope);
+  const choose = M.mode === 'match' && !M.pattern;
+  $('many').classList.toggle('choose', choose);
+  $('manyGo').textContent = wait && !choose ? `Dobieram: ${on.length - wait} z ${on.length}` : `Zastosuj do ${pl(todo.length, 'zdjęcia', 'zdjęć', 'zdjęć')}`;
+  $('manyGo').disabled = choose || !!wait || !todo.length || M.wait;
+  $('manyClear').hidden = !back.length;
+  $('manyClear').textContent = `${{ match: 'Cofnij korektę', crop: 'Usuń kadr', sign: 'Zdejmij znak' }[M.mode]} z zaznaczonych (${back.length})`;
+  $('manyClear').disabled = M.wait;
+  $('manySaid').textContent = M.said || (choose ? '' : 'Pliki na dysku się nie zmienią. Poprawki zatwierdzisz potem w „Poprawki”.');
+  $('manyHint').textContent = choose ? 'Kliknij zdjęcie, do którego mają pasować pozostałe.' : M.mode === 'sign' ? M.scope === 'one' ? 'Przeciągnij znak w dowolne miejsce. Róg zmienia wielkość.' : `Zaznaczone zdjęcia: ${on.length} z ${list.length}. Kliknij zdjęcie, żeby zobaczyć na nim znak.` : `Zaznaczone zdjęcia: ${on.length} z ${list.length}. Odznacz te, których nie chcesz zmieniać.`;
+  if (M.mode === 'match') {
+    for (const c of document.querySelectorAll('[data-part2]')) c.checked = M.parts[c.dataset.part2];
+    $('manyPower').value = M.power; $('manyPowerText').textContent = Math.round(M.power * 100) + '%';
+  }
+  if (M.mode === 'crop') {
+    put($('manyKinds'), Object.entries(FRAMES).map(([k, t]) => `<button class="h" data-kind="${k}">${t}</button>`).join(''));
+    for (const b of $('manyKinds').children) b.setAttribute('aria-pressed', b.dataset.kind === M.kind);
+  }
+  if (M.mode === 'sign') drawSign();
+  else for (const b of $('manySee').children) b.setAttribute('aria-pressed', !!b.dataset.old === M.old);
+  for (const id of list) drawTile(id);
+  pump();
+}
+/** Kadr na miniaturze: to samo zdjęcie obrócone i przycięte stylem. */
+function cropStyle(img, id, c) {
+  const W = fullAspect(id), pc = v => (v * 100).toFixed(2) + '%', q = c.w * W / c.h;
+  img.parentNode.style.setProperty('--q', q.toFixed(4));
+  Object.assign(img.style, { width: pc(1 / c.w), height: pc(1 / c.h), left: pc(.5 - c.x / c.w), top: pc(.5 - c.y / c.h), transform: `translate(-50%,-50%) rotate(${c.angle}deg)` });
+}
+const WHOLE = { angle: 0, x: 0, y: 0, w: 1, h: 1 };
+function drawTile(id) {
+  const t = M.tiles.get(id), on = M.on.has(id), img = t.el.querySelector('img');
+  t.el.classList.toggle('off', !on && !(M.mode === 'match' && !M.pattern));
+  t.el.classList.toggle('sel', M.mode === 'sign' && id === M.cur);
+  t.el.querySelector('.tick').setAttribute('aria-checked', on);
+  const said = t.el.querySelector('p span'), text = M.mode === 'match' && !M.pattern ? '' : words(id);
+  if (said.textContent !== text) said.textContent = text;
+  if (M.mode === 'crop') {
+    const w = wanted(id);
+    cropStyle(img, id, M.old || !on ? S.edits[id]?.crop ?? WHOLE : w ? w.crop : S.edits[id]?.crop ?? WHOLE);
+  }
+  if (M.mode === 'sign') {
+    let m = t.el.querySelector('.mark');
+    const w = on && wanted(id), pic = w && M.pics.get(w.name);
+    if (!pic) return m?.remove();
+    if (!m) { m = new Image(); m.className = 'mark'; m.alt = ''; t.el.querySelector('.shot').append(m); }
+    if (m.src !== pic.src) m.src = pic.src;
+    boxStyle(m, id, pic);
+  }
+}
+/** Miejsce znaku na zdjęciu, w częściach jego boków. Tak samo liczy je silnik (`Sign::place`). */
+function signPlace(id, pic, s = M.sign) {
+  const w = aspect(id), h = 1, k = Math.min(s.size * Math.sqrt(w * h) / pic.w, w / pic.w, h / pic.h), mw = pic.w * k, mh = pic.h * k;
+  return { x: s.x * (w - mw) / w, y: s.y * (h - mh) / h, w: mw / w, h: mh / h };
+}
+function boxStyle(el, id, pic) {
+  const b = signPlace(id, pic), pc = v => (v * 100).toFixed(3) + '%';
+  Object.assign(el.style, { left: pc(b.x), top: pc(b.y), width: pc(b.w), height: pc(b.h), opacity: M.sign.power });
+}
+
+/** Obrazy kafelków: tylko te na ekranie i najwyżej cztery naraz. */
+function pump() {
+  const kind = M.mode === 'crop' ? 'tthumb' : M.mode === 'sign' ? 'mthumb' : 'thumb';
+  for (const { id } of M.list) {
+    if (!M.seen.has(id)) continue;
+    const t = M.tiles.get(id), img = t.el.querySelector('img'), look = M.mode === 'match' && M.pattern && !M.old && M.on.has(id) && editFor(id);
+    if (M.mode !== 'crop') img.parentNode.style.setProperty('--q', aspect(id).toFixed(4));
+    if (!look) {
+      const src = url(M.mode === 'match' && M.old ? 'othumb' : kind, id);
+      t.key = '';
+      if (img.getAttribute('src') !== src) img.src = src;
+      continue;
+    }
+    const want = JSON.stringify(look);
+    if (t.key === want || t.wait === want || M.going >= 4) continue;
+    t.wait = want; M.going++;
+    const at = M;
+    invoke('edit_view', { turn: S.turn, id, edit: look }).then(async b => {
+      const src = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })), i = new Image();
+      i.src = src; await i.decode().catch(() => {});
+      if (M !== at || t.wait !== want || !M.on.has(id) || M.old) return URL.revokeObjectURL(src);
+      if (t.src) URL.revokeObjectURL(t.src);
+      t.src = src; t.key = want; img.src = src;
+    }).catch(e => { report('podgląd dopasowania: ' + e); t.key = want; if (M === at && !img.src) img.src = url('thumb', id); })
+      .finally(() => { if (M !== at) return; M.going--; if (t.wait === want) t.wait = null; pump(); });
+  }
+}
+/** Liczy w tle to, czego brakuje, najpierw dla zdjęć z ekranu. Nowe ustawienie zaczyna od początku. */
+async function work() {
+  const at = M, seq = ++M.seq, turn = S.turn, live = () => M === at && seq === at.seq && turn === S.turn;
+  const store = { match: M.looks, crop: M.ideas, sign: M.grounds }[M.mode];
+  if (M.mode === 'match' && !M.pattern || M.mode === 'sign' && !(M.day && M.night)) return drawMany();
+  const size = { match: 24, crop: 4, sign: 24 }[M.mode];
+  for (;;) {
+    await 0;
+    if (!live()) return;
+    const left = M.list.map(x => x.id).filter(i => store.get(i) === undefined).sort((a, b) => M.seen.has(b) - M.seen.has(a) || M.on.has(b) - M.on.has(a)).slice(0, size);
+    if (!left.length) return;
+    try {
+      const got = M.mode === 'match' ? await invoke('match_plan', { turn, id: M.pattern.id, look: { light: M.pattern.light, color: M.pattern.color }, ids: left, parts: { ...M.parts }, power: M.power })
+        : M.mode === 'sign' ? await invoke('sign_ground', { turn, ids: left })
+        : await Promise.all(left.map(id => invoke('crop_ideas', { turn, id, pattern: S.pattern }).catch(e => { report('propozycje kadru: ' + e); return null; })));
+      if (!live()) return;
+      left.forEach((id, i) => store.set(id, got[i] ?? null));
+    } catch (e) {
+      if (!live()) return;
+      report(MANY[M.mode].title + ': ' + e);
+      M.said = 'Nie udało się dobrać ustawień. ' + e;
+      for (const id of left) store.set(id, null);
+    }
+    drawMany();
+  }
+}
+/** Inne ustawienia dopasowania: stare wyniki zostają na ekranie, dopóki nie przyjdą nowe. */
+function replan() { clearTimeout(M.later); const at = M; M.later = setTimeout(() => { if (M !== at) return; M.looks.clear(); drawMany(); work(); }, 120); }
+
+async function applyMany() {
+  const ids = M.list.map(x => x.id).filter(i => M.on.has(i) && wanted(i)), changes = ids.map(id => [id, editFor(id)]), n = ids.length, { mode, scope } = M;
+  if (!n || M.wait) return;
+  M.wait = true; drawMany();
+  try {
+    if (mode === 'sign') keepSigns();
+    await applyEdits(changes, `${{ match: 'Dopasowano do wzoru', crop: 'Skadrowano', sign: 'Dodano znak wodny' }[mode]}: ${pl(n, 'zdjęcie', 'zdjęcia', 'zdjęć')}. Pliki na dysku są bez zmian, dopóki nie zatwierdzisz poprawek.`);
+    if (scope !== 'one') S.view = 'fix';
+    closeMany();
+  } catch (e) { report('poprawki wielu zdjęć: ' + e); if (M) { M.wait = false; M.said = String(e); drawMany(); } }
+}
+async function clearMany() {
+  const ids = M.list.map(x => x.id).filter(i => M.on.has(i) && mine(S.edits[i])), none = { match: { light: { ...FLAT }, color: { ...DULL }, auto_look: false }, crop: { crop: null, auto_crop: false }, sign: { sign: null } }[M.mode];
+  M.wait = true; drawMany();
+  try {
+    await applyEdits(ids.map(id => [id, { ...S.edits[id], ...none }]), `${{ match: 'Cofnięto korektę', crop: 'Usunięto kadr', sign: 'Zdjęto znak wodny' }[M.mode]}: ${pl(ids.length, 'zdjęcie', 'zdjęcia', 'zdjęć')}.`);
+    // miniatury i jasność tła mogły się zmienić
+    for (const id of ids) { M.tiles.get(id).key = ''; M.grounds.delete(id); }
+    M.said = S.note;
+  } catch (e) { M.said = String(e); }
+  M.wait = false;
+  drawMany(); work();
+}
+/** Ustawienia, z którymi otwiera się okno. */
+function resetMany() {
+  M.touched.clear(); M.said = '';
+  if (M.mode === 'match') Object.assign(M, { parts: { light: true, warm: true, contrast: true, style: true }, power: 1, old: false });
+  if (M.mode === 'crop') { M.kind = 'best'; M.kinds.clear(); M.old = false; }
+  if (M.mode === 'sign') { M.sign = { ...SIGN0 }; M.tones.clear(); }
+  if (M.mode === 'match') M.looks.clear();
+  gather();
+}
+
+/* Wzór w lewej kolumnie */
+async function drawFace() {
+  const p = M.pattern, at = M;
+  put($('manyLeft'), p ? `<div id="manyFace"><img alt="Wzór" draggable="false"></div><p><b>Wzór: ${esc(p.name)}</b><br><span class="dim">${esc(hasLook(p) ? fixWords({ light: p.light, color: p.color }) : 'Bez korekty, tak jak na dysku')}</span></p><div class="twin"><button id="faceFix" class="soft" title="Otwórz wzór w Korekcie">Popraw wzór</button><button id="faceDrop" class="soft" title="Potem wskażesz inne zdjęcie">Usuń wzór</button></div>` : '<div class="why"><h3>Najpierw wskaż wzór</h3><p class="dim">To zdjęcie, które ma już taki wygląd, jaki lubisz: jasność, barwę i styl.</p></div>');
+  if (!p) return;
+  try {
+    const b = await invoke('edit_view', { turn: S.turn, id: p.id, edit: { crop: S.edits[p.id]?.crop ?? null, light: p.light, color: p.color } });
+    if (M !== at || M.pattern !== p) return;
+    if (M.face) URL.revokeObjectURL(M.face);
+    M.face = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' }));
+    $('manyFace').firstElementChild.src = M.face;
+  } catch (e) { report('podgląd wzoru: ' + e); if (M === at && $('manyFace')) $('manyFace').firstElementChild.src = url('thumb', p.id); }
+}
+function choosePattern(id) {
+  const e = S.edits[id];
+  setPattern(id, hasLook(e) ? { light: e.light, color: e.color } : null);
+  M.pattern = patternOf(); M.looks.clear(); M.said = '';
+  gather();
+}
+
+/* Znak wodny */
+function keepSigns() { writeKept('signs', { day: M.day, night: M.night, at: M.sign }); }
+/** Znak dla zdjęcia: nazwa, '' gdy żaden nie jest wybrany, albo null, gdy nie znamy jeszcze jasności tła. */
+function signFor(id) {
+  const { day, night } = M;
+  if (!day || !night) return day || night || '';
+  const tone = M.tones.get(id); if (tone) return M[tone];
+  const g = M.grounds.get(id); if (g === undefined) return null;
+  if (!g) return night;
+  const pic = M.pics.get(day) ?? M.pics.get(night); if (!pic) return null;
+  const n = Math.sqrt(g.length), b = signPlace(id, pic), cells = (from, size) => [Math.min(n - 1, Math.floor(from * n)), Math.max(Math.floor(from * n) + 1, Math.min(n, Math.ceil((from + size) * n)))];
+  const [x0, x1] = cells(b.x, b.w), [y0, y1] = cells(b.y, b.h);
+  let sum = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) sum += g[y * n + x];
+  return sum / ((x1 - x0) * (y1 - y0)) / 255 > BRIGHT ? day : night;
+}
+async function loadSigns() {
+  const at = M;
+  try {
+    const names = await invoke('sign_list');
+    await Promise.all(names.filter(n => !at.pics.has(n)).map(async n => {
+      try {
+        const src = URL.createObjectURL(new Blob([await invoke('sign_file', { name: n })], { type: 'image/png' })), i = new Image();
+        i.src = src; await i.decode();
+        at.pics.set(n, { src, w: i.naturalWidth, h: i.naturalHeight });
+      } catch (e) { report('znak: ' + e); }
+    }));
+    if (M !== at) { for (const p of at.pics.values()) URL.revokeObjectURL(p.src); return; }
+    M.signs = names;
+    for (const k of ['day', 'night']) if (M[k] && !M.pics.has(M[k])) M[k] = null;
+  } catch (e) { if (M !== at) return; M.signs = []; M.said = String(e); }
+  drawMany(); work();
+}
+function drawSign() {
+  const id = M.cur, pic = n => n && M.pics.get(n);
+  if (!M.signs) put($('manyLeft'), '<p class="dim">Wczytuję znaki…</p>');
+  else put($('manyLeft'), `<div id="signSlots">${[['day', 'Na jasne zdjęcia'], ['night', 'Na ciemne zdjęcia']].map(([k, t]) => `<div><button data-slot="${k}" class="${k}" aria-pressed="${M.slot === k}" title="${t}. Kliknij, a potem wybierz znak z listy.">${pic(M[k]) ? `<img alt="${esc(M[k])}" src="${pic(M[k]).src}">` : icon('plus')}</button><span>${t}</span>${M[k] ? `<button class="x" data-empty="${k}" aria-label="Usuń z tego miejsca" title="Usuń z tego miejsca">${icon('drop')}</button>` : ''}</div>`).join('')}</div>
+    <p class="dim">${M.day && M.night ? 'Program wybiera znak według jasności miejsca pod nim.' : M.day || M.night ? 'Ten znak trafi na wszystkie zdjęcia. Drugi możesz dodać na zdjęcia o innym tle.' : 'Wybierz znak z listy, wczytaj logo albo wpisz podpis.'}</p>
+    ${M.signs.length ? `<div id="signList">${M.signs.filter(n => M.pics.has(n)).map(n => `<span><button data-sign="${esc(n)}" title="${esc(n)}"><img alt="${esc(n)}" src="${M.pics.get(n).src}"></button><button class="x" data-unsign="${esc(n)}" aria-label="Usuń znak ${esc(n)}" title="Usuń ten znak z programu">${icon('drop')}</button></span>`).join('')}</div>` : ''}
+    <div class="twin"><button id="signLoad" class="soft" title="Najlepiej PNG albo SVG z przezroczystym tłem">Wczytaj logo</button><button id="signText" class="soft" aria-expanded="${!!M.text}">Wpisz podpis</button></div>
+    ${M.gone ? `<div class="twin"><span class="dim">Znak jest w Koszu</span><button id="signUndo" class="soft">Cofnij</button></div>` : ''}
+    <form id="signForm"${M.text ? '' : ' hidden'}><input id="signWords" type="text" maxlength="60" spellcheck="false" placeholder="Np. © Jan Kowalski" aria-label="Treść podpisu"><div class="seg" role="group" aria-label="Krój pisma">${Object.entries(FACES).map(([k, [t, f]]) => `<button type="button" data-face="${k}" style="font:${f} 14px ${FACES[k][2]}">${t}</button>`).join('')}</div><button class="soft">Dodaj podpis</button></form>`);
+  for (const b of document.querySelectorAll('[data-sign]')) b.setAttribute('aria-pressed', b.dataset.sign === M[M.slot]);
+  for (const b of document.querySelectorAll('[data-face]')) b.setAttribute('aria-pressed', b.dataset.face === M.text?.face);
+  $('signSize').value = M.sign.size; $('signSizeText').textContent = Math.round(M.sign.size * 100) + '%';
+  $('signPower').value = M.sign.power; $('signPowerText').textContent = Math.round(M.sign.power * 100) + '%';
+  for (const b of $('signSpots').children) { const [x, y] = b.dataset.spot.split(' ').map(v => [.03, .5, .97][v]); b.setAttribute('aria-pressed', Math.abs(M.sign.x - x) < .015 && Math.abs(M.sign.y - y) < .015); }
+  const both = M.day && M.night;
+  put($('signTone'), [['', 'Auto', 'Według jasności tła'], ['day', 'Dzienny', 'Znak na jasne zdjęcia'], ['night', 'Nocny', 'Znak na ciemne zdjęcia']].map(([k, t, tip]) => `<button data-tone2="${k}" title="${tip}">${t}</button>`).join(''));
+  $('signTone').hidden = !both || id == null;
+  for (const b of $('signTone').children) b.setAttribute('aria-pressed', (M.tones.get(id) ?? '') === b.dataset.tone2);
+  $('manyAll').parentNode.hidden = M.scope === 'one';
+  $('manyGrid').hidden = M.scope === 'one';
+  $('signStage').hidden = id == null;
+  if (id == null) return;
+  const src = url('mview', id);
+  if ($('signImg').getAttribute('src') !== src) $('signImg').src = src;
+  if (!M.stageWatch) { M.stageWatch = new ResizeObserver(() => M && fitSign()); M.stageWatch.observe($('signStage')); }
+  fitSign();
+  const p = pic(signFor(id) || M.day || M.night), box = $('signBox');
+  box.hidden = !p;
+  if (p) { const i = box.firstElementChild; if (i.src !== p.src) i.src = p.src; boxStyle(box, id, p); box.style.opacity = ''; i.style.opacity = M.sign.power; }
+}
+/** Pole zdjęcia ma dokładnie jego kształt, więc położenie znaku liczy się od jego brzegów. */
+function fitSign() {
+  if (M.cur == null) return;
+  const st = $('signStage'), q = aspect(M.cur), h = Math.min(st.clientHeight, st.clientWidth / q);
+  Object.assign($('signPhoto').style, { width: h * q + 'px', height: h + 'px' });
+}
+/** Kroje, które ma każdy Windows, i krój programu. */
+const FACES = { plain: ['Prosty', '700', 'Manrope,sans-serif'], serif: ['Elegancki', '400', 'Georgia,serif'], script: ['Odręczny', '400', '"Segoe Script",cursive'] };
+/** Największy bok zapisanego znaku. Więcej niż trzeba nawet na szerokość zdjęcia z aparatu. */
+const SIDE = 2400;
+const bytesOf = async c => [...new Uint8Array(await (await new Promise((r, no) => c.toBlob(b => b ? r(b) : no(new Error('Nie udało się przygotować znaku.')), 'image/png'))).arrayBuffer())];
+/** Rysunek przycięty do tego, co widać: puste brzegi psułyby ustawianie znaku w rogu. */
+function trim(c) {
+  const g = c.getContext('2d'), { data } = g.getImageData(0, 0, c.width, c.height);
+  let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (data[(y * c.width + x) * 4 + 3] > 4) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = y; }
+  if (x1 < 0) throw new Error('Ten znak jest całkiem przezroczysty.');
+  const out = document.createElement('canvas');
+  out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
+  out.getContext('2d').drawImage(c, -x0, -y0);
+  return out;
+}
+async function addLogo(file) {
+  const at = M, src = URL.createObjectURL(file), i = new Image();
+  try {
+    i.src = src;
+    await i.decode().catch(() => { throw new Error('Tego pliku nie da się otworzyć jako obrazu.'); });
+    // rysunek wektorowy może nie podawać rozmiaru i da się go powiększyć bez straty
+    const w = i.naturalWidth || 1000, h = i.naturalHeight || 1000, svg = file.type === 'image/svg+xml', k = svg ? 1600 / Math.max(w, h) : Math.min(1, SIDE / Math.max(w, h)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
+    const name = await invoke('sign_add', { name: file.name.replace(/\.[^.]*$/, ''), data: await bytesOf(trim(c)) });
+    if (M !== at) return;
+    M[M.slot] = name; M.said = '';
+    // następny znak trafi w drugie, puste miejsce
+    const other = M.slot === 'day' ? 'night' : 'day'; if (!M[other]) M.slot = other;
+    keepSigns();
+  } catch (e) { report('logo: ' + e); if (M === at) M.said = String(e.message ?? e); } finally { URL.revokeObjectURL(src); }
+  if (M === at) loadSigns();
+}
+/** Podpis powstaje od razu w dwóch kolorach: ciemny na jasne zdjęcia i jasny na ciemne. */
+async function addText(text) {
+  const at = M, [, weight, face] = FACES[M.text.face], size = 160, font = `${weight} ${size}px ${face}`;
+  text = text.trim();
+  if (!text) return;
+  M.wait = true;
+  try {
+    await document.fonts.load(font, text).catch(() => {});
+    const make = async (color, name) => {
+      const c = document.createElement('canvas'), g = c.getContext('2d');
+      g.font = font;
+      c.width = Math.min(8000, Math.ceil(g.measureText(text).width) + size * 2); c.height = size * 3;
+      Object.assign(g, { font, fillStyle: color, textBaseline: 'middle' });
+      g.fillText(text, size, size * 1.5, c.width - size * 2);
+      return invoke('sign_add', { name, data: await bytesOf(trim(c)) });
+    };
+    const base = text.replace(/[/\\:*?"<>|]/g, ' ').replace(/^[. ]+/, '').slice(0, 60) || 'Podpis';
+    const day = await make('#15161a', base + ', ciemny'), night = await make('#ffffff', base + ', jasny');
+    if (M !== at) return;
+    Object.assign(M, { day, night, text: null, said: '' });
+    keepSigns();
+  } catch (e) { report('podpis: ' + e); if (M === at) M.said = String(e.message ?? e); }
+  if (M !== at) return;
+  M.wait = false;
+  loadSigns();
+}
+async function dropSign(name) {
+  const at = M;
+  M.wait = true;
+  try {
+    await invoke('sign_remove', { name });
+    if (M !== at) return;
+    M.gone = { name, slots: ['day', 'night'].filter(k => M[k] === name) };
+    for (const k of M.gone.slots) M[k] = null;
+    const p = M.pics.get(name); M.pics.delete(name); if (p) URL.revokeObjectURL(p.src);
+    keepSigns();
+  } catch (e) { if (M === at) M.said = String(e); }
+  if (M === at) { M.wait = false; loadSigns(); }
+}
+async function undoSign() {
+  const at = M, { name, slots } = M.gone;
+  M.wait = true;
+  try {
+    const back = await invoke('sign_undo', { name });
+    if (M !== at) return;
+    M.gone = null;
+    await loadSigns();
+    if (M !== at) return;
+    for (const k of slots) if (!M[k]) M[k] = back;
+    keepSigns();
+  } catch (e) { if (M === at) M.said = String(e); }
+  if (M === at) { M.wait = false; drawMany(); work(); }
+}
+/** Przesuwanie znaku i zmiana wielkości za róg. Środek zmiany wielkości to lewy górny róg znaku. */
+function dragSign(e) {
+  if (e.button || !M || M.wait || !e.target.closest('#signBox')) return;
+  e.preventDefault();
+  const box = $('signBox'), room = $('signPhoto').getBoundingClientRect(), pic = M.pics.get(signFor(M.cur) || M.day || M.night), at = M;
+  if (!pic) return;
+  const grip = e.target.tagName === 'B', p0 = signPlace(M.cur, pic), s0 = { ...M.sign }, x0 = e.clientX, y0 = e.clientY, hold = v => Math.max(0, Math.min(1, v)), part = (from, size) => size > .999 ? .5 : hold(from / (1 - size));
+  box.setPointerCapture(e.pointerId);
+  const move = e => {
+    if (M !== at) return;
+    const dx = (e.clientX - x0) / room.width, dy = (e.clientY - y0) / room.height;
+    if (grip) {
+      // znak rośnie od lewego górnego rogu, więc róg zostaje pod kursorem, dopóki jest miejsce
+      const k = Math.max(p0.w + dx, .01) / p0.w, most = Math.min((1 - p0.x) / p0.w, (1 - p0.y) / p0.h);
+      M.sign.size = Math.max(.04, Math.min(1, s0.size * Math.min(k, most)));
+      const p = signPlace(M.cur, pic);
+      M.sign.x = part(p0.x, p.w); M.sign.y = part(p0.y, p.h);
+    } else { M.sign.x = part(p0.x + dx, p0.w); M.sign.y = part(p0.y + dy, p0.h); }
+    M.slow ??= requestAnimationFrame(() => { if (M !== at) return; M.slow = null; drawMany(); });
+  };
+  const stop = () => { box.removeEventListener('pointermove', move); box.removeEventListener('pointerup', stop); box.removeEventListener('pointercancel', stop); };
+  box.addEventListener('pointermove', move); box.addEventListener('pointerup', stop); box.addEventListener('pointercancel', stop);
+}
+
+$('many').addEventListener('pointerdown', dragSign);
+$('many').addEventListener('submit', e => { e.preventDefault(); if (M && !M.wait) addText($('signWords').value); });
+$('many').addEventListener('input', e => {
+  if (!M || M.wait) return;
+  const { id } = e.target;
+  if (e.target.dataset.part2) { M.parts[e.target.dataset.part2] = e.target.checked; replan(); }
+  else if (id === 'manyPower') { M.power = +e.target.value; $('manyPowerText').textContent = Math.round(M.power * 100) + '%'; replan(); }
+  else if (id === 'signSize') { M.sign.size = +e.target.value; drawMany(); }
+  else if (id === 'signPower') { M.sign.power = +e.target.value; drawMany(); }
+});
+$('many').addEventListener('click', e => {
+  e.stopPropagation(); // zdarzenia głównego okna nie dotyczą tej strony
+  const b = e.target.closest('button'); if (!b || !M || M.wait) return;
+  if (e.detail) b.blur();
+  const d = b.dataset;
+  if (d.scope) { M.scope = d.scope; M.touched.clear(); gather(); }
+  else if (d.tile) {
+    const id = +d.tile;
+    if (M.mode === 'match' && !M.pattern) return choosePattern(id);
+    if (M.mode === 'sign' && b.className === 'pic') { M.cur = id; return drawMany(); }
+    const on = !M.on.has(id);
+    M.touched.set(id, on);
+    on ? M.on.add(id) : M.on.delete(id);
+    drawMany();
+  }
+  else if (d.next) {
+    const id = +d.next, r = M.ideas.get(id); if (!r) return;
+    // kolejne kadry tego zdjęcia, a po ostatnim znów pierwszy
+    const all = r.list.map(i => i.kind), now = wanted(id)?.kind ?? 'keep';
+    M.kinds.set(id, all[(all.indexOf(now) + 1) % all.length]);
+    M.on.add(id); M.touched.set(id, true);
+    drawMany();
+  }
+  else if ('old' in d) { M.old = !!d.old; drawMany(); }
+  else if (d.kind) { M.kind = d.kind; M.kinds.clear(); drawMany(); }
+  else if (d.spot) { const [x, y] = d.spot.split(' ').map(v => [.03, .5, .97][v]); Object.assign(M.sign, { x, y }); drawMany(); }
+  else if ('tone2' in d) { M.tones.set(M.cur, d.tone2); drawMany(); }
+  else if (d.slot) { M.slot = d.slot; drawMany(); }
+  else if (d.sign) { M[M.slot] = d.sign; keepSigns(); drawMany(); work(); }
+  else if (d.empty) { M[d.empty] = null; M.slot = d.empty; keepSigns(); drawMany(); }
+  else if (d.unsign) dropSign(d.unsign);
+  else if (d.face) { M.text.face = d.face; drawMany(); }
+  else if (b.id === 'signUndo') undoSign();
+  else if (b.id === 'signText') { M.text = M.text ? null : { face: 'plain' }; drawMany(); if (M.text) $('signWords').focus(); }
+  else if (b.id === 'signLoad') { const f = Object.assign(document.createElement('input'), { type: 'file', accept: '.png,.svg,.webp,.jpg,.jpeg' }); f.onchange = () => { if (f.files[0] && M) addLogo(f.files[0]); }; f.click(); }
+  else if (b.id === 'manyAll' || b.id === 'manyNone') { const on = b.id === 'manyAll'; for (const x of M.list) { M.touched.set(x.id, on); on ? M.on.add(x.id) : M.on.delete(x.id); } drawMany(); }
+  else if (b.id === 'manyReset') resetMany();
+  else if (b.id === 'manyClear') clearMany();
+  else if (b.id === 'manyGo') applyMany();
+  else if (b.id === 'manyCancel') closeMany();
+  else if (b.id === 'faceFix') { const { id } = M.pattern; const { light, color } = M.pattern; closeMany(); openLight(id, 'light', { light, color }); }
+  else if (b.id === 'faceDrop') { setPattern(null); M.pattern = null; M.looks.clear(); M.said = ''; gather(); }
+});
+document.addEventListener('keydown', e => {
+  if (!M || M.wait || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === 'Escape') { e.preventDefault(); return M.text ? (M.text = null, drawMany()) : closeMany(); }
+  // strzałki przesuwają znak o włos
+  const step = M.mode === 'sign' && !e.target.closest('input') && { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (step) { e.preventDefault(); for (const [i, k] of [[0, 'x'], [1, 'y']]) M.sign[k] = Math.max(0, Math.min(1, M.sign[k] + step[i] * .005)); drawMany(); }
+});

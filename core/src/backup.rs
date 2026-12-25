@@ -1,8 +1,10 @@
-//! Kopia danych programu w jednym pliku: ustawienia, oznaczenia, ulubione, wczytane style i lista folderów. Nigdy zdjęcia.
-use crate::color;
+//! Kopia danych programu w jednym pliku: ustawienia, oznaczenia, ulubione, wczytane style i znaki oraz lista folderów. Nigdy zdjęcia.
+use crate::edit::{self, Kepts};
 use crate::library::{Index, Saved};
 use crate::moves::Lost;
+use crate::shelf;
 use crate::store::{self, History, Marks, Store};
+use crate::{color, sign};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{Duration, UNIX_EPOCH};
@@ -48,6 +50,12 @@ pub struct Backup {
     /// Wczytane pliki LUT. Starsze kopie ich nie mają.
     #[serde(default)]
     luts: BTreeMap<String, String>,
+    /// Znaki wodne: pliki PNG zapisane szesnastkowo. Starsze kopie ich nie mają.
+    #[serde(default)]
+    signs: BTreeMap<String, String>,
+    /// Niezatwierdzone poprawki. Starsze kopie ich nie mają.
+    #[serde(default)]
+    edits: Kepts,
 }
 
 /// Tyle da się sprawdzić, zanim wiadomo, czy reszta pliku jest zrozumiała.
@@ -60,6 +68,14 @@ struct Head {
 /// Nazwa pliku oznaczeń bez końcówki. Kopia mogła powstać poza programem, więc nie może wskazać innego miejsca.
 fn is_page(name: &str) -> bool {
     name.len() == 16 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn hex(data: &[u8]) -> String {
+    data.iter().flat_map(|b| [b >> 4, b & 15]).map(|d| char::from_digit(d.into(), 16).unwrap_or('0')).collect()
+}
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let d = text.chars().map(|c| c.to_digit(16)).collect::<Option<Vec<_>>>()?;
+    d.len().is_multiple_of(2).then(|| d.as_chunks::<2>().0.iter().map(|[a, b]| (a << 4 | b) as u8).collect())
 }
 
 impl Backup {
@@ -78,7 +94,12 @@ impl Backup {
             // z dysku da się je odtworzyć, więc uszkodzone nie przeszkadzają
             index: store.read_file(INDEX).ok().flatten().unwrap_or_default(), scores: store.read_file(SCORES).ok().flatten().unwrap_or_default(),
             last: std::fs::read_to_string(store.path(LAST)).ok(),
-            luts: color::files(&store.luts_dir()).into_iter().map(|(n, p)| {
+            edits: store.edits()?.as_ref().clone(),
+            signs: shelf::files(&store.signs_dir(), sign::EXT).into_iter().map(|(n, p)| {
+                let data = std::fs::read(p).map_err(|e| format!("Nie udało się odczytać znaku „{n}”: {e}"))?;
+                Ok((n, hex(&data)))
+            }).collect::<Result<_, String>>()?,
+            luts: shelf::files(&store.luts_dir(), color::EXT).into_iter().map(|(n, p)| {
                 let text = std::fs::read(p).map_err(|e| format!("Nie udało się odczytać stylu „{n}”: {e}"))?;
                 Ok((n, String::from_utf8_lossy(&text).into_owned()))
             }).collect::<Result<_, String>>()?,
@@ -97,7 +118,7 @@ impl Backup {
             return Err("Tę kopię zapisała nowsza wersja programu. Najpierw zaktualizuj PhotoSelector.".into());
         }
         let b: Self = serde_json::from_slice(data).map_err(|e| format!("Plik z kopią jest uszkodzony: {e}"))?;
-        if !b.pages.keys().all(|n| is_page(n)) || !b.luts.keys().all(|n| color::is_name(n)) {
+        if !b.pages.keys().all(|n| is_page(n)) || !b.luts.keys().chain(b.signs.keys()).all(|n| shelf::is_name(n)) || !b.signs.values().all(|s| unhex(s).is_some()) {
             return Err("Plik z kopią jest uszkodzony.".into());
         }
         Ok(b)
@@ -118,15 +139,17 @@ impl Backup {
         let page = |id: &str| store.marks_dir().join(id).with_extension("json");
         let extra: Vec<_> = store::files(&store.marks_dir()).filter_map(|(n, _)| n.strip_suffix(".json").filter(|n| is_page(n) && !self.pages.contains_key(*n)).map(page)).collect();
         let mut files = vec![(store.path(SAVED), json(&self.library)?), (store.path(HISTORY), json(&self.history)?), (store.path(LOST), json(&self.lost)?),
-            (store.path(INDEX), json(&self.index)?), (store.path(SCORES), json(&self.scores)?)];
+            (store.path(INDEX), json(&self.index)?), (store.path(edit::FILE), json(&self.edits)?), (store.path(SCORES), json(&self.scores)?)];
         // zbędne pliki najpierw opróżniamy razem z resztą, a kasujemy dopiero po udanym zapisie całości
         files.extend(extra.iter().map(|p| (p.clone(), b"{}".to_vec())));
         for (id, p) in &self.pages {
             files.push((page(id), json(&p.marks)?));
         }
-        // stylów, których nie ma w kopii, nie usuwamy: nikomu nie przeszkadzają, a drugi raz można ich nie znaleźć
+        // stylów i znaków, których nie ma w kopii, nie usuwamy: nikomu nie przeszkadzają, a drugi raz można ich nie znaleźć
         files.extend(self.luts.iter().map(|(n, t)| (store.luts_dir().join(format!("{n}.cube")), t.clone().into_bytes())));
+        files.extend(self.signs.iter().map(|(n, t)| (store.signs_dir().join(format!("{n}.png")), unhex(t).unwrap_or_default())));
         store.commit(files)?;
+        store.forget_edits();
         for p in extra {
             let _ = std::fs::remove_file(p);
         }
@@ -166,6 +189,7 @@ mod tests {
         std::fs::File::options().write(true).open(from.marks_path(wide)).unwrap().set_modified(old).unwrap();
         from.change_history(|h| { h.insert("ujęcie".into(), Fate::Edit); }).unwrap();
         std::fs::write(from.luts_dir().join("Klisza.cube"), "LUT").unwrap();
+        std::fs::write(from.signs_dir().join("Logo.png"), [0u8, 7, 255]).unwrap();
         std::fs::write(to.luts_dir().join("Własny.cube"), "X").unwrap();
         let library = Saved { places: vec![wide.into()], main: Some(wide.into()), ..Default::default() };
         let settings = BTreeMap::from([("settings".to_string(), "{\"level\":2}".to_string())]);
@@ -180,6 +204,7 @@ mod tests {
         assert_eq!(to.history().unwrap()["ujęcie"], Fate::Edit);
         assert_eq!(std::fs::read_to_string(to.luts_dir().join("Klisza.cube")).unwrap(), "LUT");
         assert!(to.luts_dir().join("Własny.cube").exists());
+        assert_eq!(std::fs::read(to.signs_dir().join("Logo.png")).unwrap(), [0, 7, 255]);
         assert!(to.marks(Path::new("D:\\inne")).unwrap().is_empty() && !to.marks_path(Path::new("D:\\inne")).exists());
         assert!(matches!(to.marks(narrow).unwrap()["1.jpg"], SavedMark::Legacy(Mark::Keep)));
         assert_eq!(std::fs::metadata(to.marks_path(wide)).unwrap().modified().unwrap(), old);

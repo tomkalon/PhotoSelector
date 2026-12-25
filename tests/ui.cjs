@@ -361,22 +361,20 @@ async function extras(browser) {
       if (method === 'lut_undo') { if (window.fail) throw new Error('test cofania'); window.luts = [args.style]; return args.style; }
       if (method === 'light_view' && args.color.style === 'faded') { await new Promise(r => setTimeout(r, 60)); throw new Error('test zepsutego stylu'); }
       if (method === 'light_view') return new TextEncoder().encode('obraz').buffer;
-      if (method === 'save_light') {
-        if (window.fail) throw new Error('test zapisu światła');
-        if (args.over) { shots[args.id] = { ...shots[args.id], jpg: { ...shots[args.id].jpg, size: 7e6 } }; return { rel: shots[args.id].jpg.rel, shot: shots[args.id] }; }
-        throw new Error('kopię sprawdza kadrowanie');
-      }
-      if (method === 'version') return window.ver ?? '0.1.0';
-      if (method === 'check_update') return '0.2.0';
-      if (method === 'install_update') throw new Error('test aktualizacji');
-      if (method === 'save_crop') {
-        if (window.fail) throw new Error('test zapisu kadru');
+      if (method === 'set_edits') { if (window.fail) throw new Error('test zapisu poprawki'); return null; }
+      if (method === 'approve') {
+        if (window.fail) throw new Error('test zapisu zdjęcia');
+        const [id] = args.jobs[0];
+        if (args.over) { shots[id] = { ...shots[id], jpg: { ...shots[id].jpg, size: 7e6 } }; return [{ id, rel: shots[id].jpg.rel, shot: shots[id], error: null }]; }
         // kadr ma lepszą ocenę niż oryginał i trafia do jego serii
-        const id = shots.length, shot = { id, name: 'A0_kadr', camera: 'X', time: shots[0].time, copies: [], jpg: { rel: 'A0_kadr.JPG', size: 4e6 }, raw: null };
+        const n = shots.length, shot = { id: n, name: 'A0_kadr', camera: 'X', time: shots[0].time, copies: [], jpg: { rel: 'A0_kadr.JPG', size: 4e6 }, raw: null };
         info.push({ ...info[0], sharp: 95, total: 93.75 });
         window.grew = true;
-        return { rel: 'A0_kadr.JPG', shot };
+        return [{ id, rel: 'A0_kadr.JPG', shot, error: null }];
       }
+      if (method === 'version') return window.ver ?? '0.1.0';
+      if (method === 'check_update') { if (args?.asked && window.offline) throw 'Brak połączenia'; return window.newest ? null : '0.2.0'; }
+      if (method === 'install_update') throw new Error('test aktualizacji');
       if (method === 'fullscreen') return args.on;
     } } };
   });
@@ -503,10 +501,10 @@ async function extras(browser) {
   near(c.w, small.w, 1); assert.ok(c.h < small.h && c.ok);
   // „Bez zmian” zamyka okno i nic nie zapisuje
   await idea('keep').click();
-  assert.deepEqual([await text('#cropSave'), await text('#cropNote')], ['Zostaw, jak jest', 'Zdjęcie się nie zmieni i nie powstanie żadna kopia.']);
+  assert.deepEqual([await text('#cropSave'), await text('#cropNote')], ['Zostaw, jak jest', 'Zdjęcie się nie zmieni.']);
   await page.click('#cropSave');
   assert.ok(await page.locator('#crop').isHidden());
-  assert.equal((await calls('save_crop')).length, 0);
+  assert.equal((await calls('approve')).length + (await calls('set_edits')).length, 0);
   // spóźnione propozycje nie nadpisują ręcznej zmiany
   await page.evaluate(() => window.hold = true);
   await key('c');
@@ -543,12 +541,26 @@ async function extras(browser) {
   assert.equal((await calls('mark')).length, marks);
   await page.evaluate(() => window.fail = true);
   await page.click('#cropSave');
-  await page.waitForFunction(() => document.querySelector('#cropSaid').textContent.includes('test zapisu kadru'));
+  await page.waitForFunction(() => document.querySelector('#cropSaid').textContent.includes('test zapisu poprawki'));
   await page.evaluate(() => window.fail = false);
+  // „Zastosuj” zostawia kadr do zatwierdzenia: zdjęcie ma nowy kształt, a plik zostaje
   await page.click('#cropSave');
   await page.waitForSelector('#crop', { state: 'hidden' });
-  const sent = (await calls('save_crop')).at(-1);
-  assert.ok(sent.id === 0 && sent.turn === 1 && sent.crop.w <= 1 && sent.crop.h <= 1);
+  assert.equal((await calls('approve')).length, 0);
+  assert.ok((await text('#stage .badges')).includes('Z poprawką') && (await text('#message')).includes('czeka w „Poprawki”'));
+  assert.ok((await page.locator('.photo .full').getAttribute('src')).match(/\/view\/1\/0\?\d+$/));
+  assert.equal(await text('[data-view=fix] b'), '1');
+  // ponowne otwarcie zaczyna od tego kadru, a propozycje go nie ruszają
+  const waiting = await page.evaluate(() => S.edits[0].crop);
+  await key('c'); await idea('level').waitFor();
+  c = await crop();
+  near(c.w / 1, waiting.w * await page.evaluate(() => C.W), 2); assert.equal(await page.evaluate(() => C.ratio), '');
+  assert.ok((await page.locator('#cropPhoto').getAttribute('src')).includes('/tview/'));
+  await page.click('#cropCopy');
+  await page.waitForSelector('#crop', { state: 'hidden' });
+  const sent = (await calls('approve')).at(-1);
+  assert.ok(sent.jobs[0][0] === 0 && sent.turn === 1 && !sent.over && sent.jobs[0][1].crop.w <= 1 && sent.jobs[0][1].crop.h <= 1);
+  assert.deepEqual(await page.evaluate(() => S.edits), {});
   assert.ok((await text('#message')).includes('A0_kadr.JPG'));
   // kadr jest osobnym zdjęciem z oceną, od razu na ekranie
   assert.deepEqual(await page.evaluate(() => [S.shots.length, S.cur, S.shots[3].name, Math.round(score(3, 'total'))]), [4, 3, 'A0_kadr', 94]);
@@ -662,7 +674,7 @@ async function extras(browser) {
   await page.waitForFunction(() => !L.busy);
   await page.focus('#light');
   await page.keyboard.down(' ');
-  assert.ok((await page.locator('#lightPhoto').getAttribute('src')).includes('/view/1/0') && await page.locator('#lightTag').isVisible());
+  assert.ok((await page.locator('#lightPhoto').getAttribute('src')).includes('/cview/1/0') && await page.locator('#lightTag').isVisible());
   await page.keyboard.up(' ');
   assert.ok((await page.locator('#lightPhoto').getAttribute('src')).startsWith('blob:'));
   const kept = (await calls('mark')).length;
@@ -670,13 +682,13 @@ async function extras(browser) {
   assert.ok((await calls('mark')).length === kept && await page.locator('#crop').isHidden());
   await page.evaluate(() => window.fail = true);
   await page.click('#lightOver');
-  await page.waitForFunction(() => document.querySelector('#lightSaid').textContent.includes('test zapisu światła'));
+  await page.waitForFunction(() => document.querySelector('#lightSaid').textContent.includes('test zapisu zdjęcia'));
   await page.evaluate(() => window.fail = false);
   await page.click('#lightOver');
   await page.waitForSelector('#light', { state: 'hidden' });
-  const lit = (await calls('save_light')).at(-1);
-  assert.ok(lit.over && lit.id === 0 && lit.light.exposure === .8 && lit.color.style === 'mono' && lit.color.tint === .1);
-  assert.ok((await text('#message')).includes('w Koszu') && (await page.locator('.photo .full').getAttribute('src')).endsWith('/view/1/0?1'));
+  const { over, jobs: [[litId, lit]] } = (await calls('approve')).at(-1);
+  assert.ok(over && litId === 0 && lit.light.exposure === .8 && lit.color.style === 'mono' && lit.color.tint === .1);
+  assert.ok((await text('#message')).includes('w Koszu') && (await page.locator('.photo .full').getAttribute('src')).match(/\/view\/1\/0\?\d+$/));
   await key('l');
   await page.waitForFunction(() => L?.v.exposure === .5);
   await page.click('#lightZero');
@@ -705,9 +717,9 @@ async function extras(browser) {
   await page.evaluate(() => { window.slow = true; window.fail = true; });
   await key('l'); await key('b');
   await page.click('[data-look=film]'); await key('Enter');
-  await page.waitForFunction(() => document.querySelector('#colorAbout').textContent.includes('test zapisu światła'));
-  const both = (await calls('save_light')).at(-1);
-  assert.deepEqual([both.light.exposure, both.color.style, both.over], [.5, 'film', false]);
+  await page.waitForFunction(() => document.querySelector('#colorAbout').textContent.includes('test zapisu poprawki'));
+  const [, both] = (await calls('set_edits')).at(-1).changes[0];
+  assert.deepEqual([both.light.exposure, both.color.style], [.5, 'film']);
   await page.evaluate(() => { window.slow = false; window.fail = false; });
   await key('Escape');
   // powiadomienie o nowej wersji; nieudana aktualizacja niczego nie psuje
@@ -721,6 +733,19 @@ async function extras(browser) {
   assert.equal(await page.evaluate(() => localStorage.getItem('settings')), before2);
   await page.click('#later');
   assert.ok(await page.locator('#update').isHidden());
+  // sprawdzenie na życzenie zawsze coś odpowiada
+  await page.evaluate(() => { window.newest = true; });
+  await page.click('#more'); await page.click('#check');
+  await page.waitForFunction(() => document.querySelector('#checkSaid').textContent === 'Masz najnowszą wersję (0.1.0).');
+  await page.evaluate(() => { window.offline = true; });
+  await page.click('#check');
+  await page.waitForFunction(() => document.querySelector('#checkSaid').textContent.includes('Brak połączenia'));
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/sprawdz.png' });
+  await page.evaluate(() => { window.offline = window.newest = false; });
+  await page.click('#check');
+  await page.waitForSelector('#update');
+  assert.ok(await page.locator('#tools').isHidden());
+  await page.click('#later');
   // po aktualizacji jest o tym informacja, a przy wyłączonym sprawdzaniu nie ma zapytania
   await page.evaluate(() => { localStorage.setItem('version', '0.0.9'); S.updates = false; remember(); });
   await open();

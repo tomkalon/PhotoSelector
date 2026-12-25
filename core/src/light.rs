@@ -2,18 +2,12 @@
 //!
 //! Wzmocnienie punktu zależy od jasności jego okolicy, a nie samego punktu, więc szczegóły zachowują kontrast.
 //! Okolicę liczy szybki filtr prowadzony (He i Sun, „Fast Guided Filter”), który nie przechodzi przez krawędzie.
-use crate::analyze::{self, shrink_rgb, shrink_rgb_fast};
+use crate::analyze::{shrink_rgb, shrink_rgb_fast};
 use crate::color::{Baked, Grade};
-use crate::crop;
 use crate::faces::{self, Face, main_faces};
-use crate::meta;
-use crate::scan::FileRef;
-use crate::trashing;
 use image::RgbImage;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::io::Write;
-use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// Ekspozycja w EV (−2..2), pozostałe od −1 do 1. Same zera nie zmieniają ani jednego piksela.
@@ -79,7 +73,7 @@ fn change(l: &Light, v: f32) -> f32 {
     (y / x).log2() + 1.6 * l.shadows * dark + l.highlights * light
 }
 /// Jasność po korekcie, dla okolicy bez szczegółów.
-fn after(l: &Light, v: f32) -> f32 {
+pub(crate) fn after(l: &Light, v: f32) -> f32 {
     encoded((linear(v.max(0.002)) * change(l, v).exp2()).min(1.0))
 }
 
@@ -355,57 +349,6 @@ pub fn develop_with(img: &mut RgbImage, l: &Light, color: &Grade, map: Option<&A
             };
         }
     });
-}
-
-/// Poprawione zdjęcie w pełnej rozdzielczości jako gotowy plik JPG.
-fn render(path: &Path, l: &Light, color: &Grade) -> Result<Vec<u8>, String> {
-    if !meta::is_jpg(path) {
-        return Err("Poprawiać można tylko JPG".into());
-    }
-    if !l.valid() {
-        return Err("Nieprawidłowe ustawienia światła".into());
-    }
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let (mut img, icc) = analyze::upright(&bytes)?;
-    develop(&mut img, l, color);
-    let exif = meta::exif_for_copy(&bytes, img.width(), img.height());
-    analyze::encode_copy(&img, icc.as_deref(), exif.as_deref())
-}
-
-/// Zapisuje poprawioną kopię obok oryginału i zwraca jej ścieżkę. Oryginału nie zmienia.
-pub fn save(path: &Path, l: &Light, color: &Grade) -> Result<PathBuf, String> {
-    crop::beside(path, &render(path, l, color)?, crop::LIGHT_SUFFIX)
-}
-
-/// Zastępuje JPG poprawionym. Poprzednia wersja trafia do Kosza Windows, a gdy to niemożliwe, nic się nie zmienia.
-pub fn overwrite(root: &Path, file: &FileRef, l: &Light, color: &Grade) -> Result<(), String> {
-    let path = root.join(&file.rel);
-    let data = render(&path, l, color)?;
-    // nowy plik jest w całości na dysku, zanim ruszymy stary
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".nowy");
-    let ready = path.with_file_name(name);
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&ready).map_err(|e| format!("Nie udało się zapisać zdjęcia: {e}"))?;
-    let done = f.write_all(&data).and_then(|()| f.sync_all()).map_err(|e| format!("Nie udało się zapisać zdjęcia: {e}"));
-    drop(f);
-    let done = done.and_then(|()| {
-        // bez tej samej daty i aparatu JPG straciłby parę z RAW-em
-        let id = |p: &Path| meta::read(p).map(|m| (m.time, m.subsec, m.camera)).unwrap_or_default();
-        if id(&path) != id(&ready) {
-            return Err("Nie da się zachować danych EXIF tego pliku. Użyj „Zapisz kopię”.".into());
-        }
-        let r = trashing::to_bin(root, &[vec![file.clone()]])?;
-        r.failed.first().map_or(Ok(()), |e| Err(e.clone()))
-    });
-    if let Err(e) = done {
-        let _ = std::fs::remove_file(&ready);
-        return Err(e.replace("Niczego nie usunięto.", "Użyj „Zapisz kopię”."));
-    }
-    // miejsce jest wolne; gdyby ktoś zdążył je zająć, poprawiony plik zostaje pod nazwą tymczasową
-    if path.exists() {
-        return Err(format!("Plik {} pojawił się ponownie. Poprawiona wersja: {}", path.display(), ready.display()));
-    }
-    std::fs::rename(&ready, &path).map_err(|e| format!("Poprzednia wersja jest w Koszu, a poprawiona w pliku {}: {e}", ready.display()))
 }
 
 #[cfg(test)]

@@ -7,8 +7,8 @@ const mb = n => n >= 1e9 ? decimal(n / 1e9) + ' GB' : n >= 1e6 ? decimal(n / 1e6
 const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c);
 
 /** Zapamiętywane między uruchomieniami. Pojedyncza wartość spoza listy nie psuje pozostałych. */
-const DEFAULTS = { sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', zoom: ' ', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b' }, over: '', details: false, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
-const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
+const DEFAULTS = { sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', zoom: ' ', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w' }, over: '', details: false, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
 const key = id => (S.shots[id].jpg || S.shots[id].raw).rel;
 const markOf = id => S.marks[key(id)];
@@ -82,6 +82,8 @@ const ICONS = {
   zoom: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16.500 16.500 21 21M11 8v6M8 11h6', map: 'M4 8.500V6.500A2.500 2.500 0 0 1 6.500 4h2M15.500 4h2A2.500 2.500 0 0 1 20 6.500v2M20 15.500v2a2.500 2.500 0 0 1-2.500 2.500h-2M8.500 20h-2A2.500 2.500 0 0 1 4 17.500v-2M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   grid: 'M9 4v16M15 4v16M4 9h16M4 15h16', info: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 11.500V16M12 8v.010',
 };
+ICONS.sign = 'M6 20h12M12 4a3 3 0 0 0-3 3c0 2 1 3 1 5H7.500A2.500 2.500 0 0 0 5 14.500V16h14v-1.500a2.500 2.500 0 0 0-2.500-2.500H14c0-2 1-3 1-5a3 3 0 0 0-3-3z';
+ICONS.fix = 'M4 20 15 9M17 7l1.500-1.500M13.500 3v3M20.500 10h-3M18.500 14.500l-1-1M9 5l1 1';
 ICONS.link = 'M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1.200 1.200M14 10a4 4 0 0 0-5.700 0l-3 3A4 4 0 0 0 11 18.700l1.200-1.200';
 ICONS.pile = 'M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4';
 const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${ICONS[name]}"/></svg>`;
@@ -142,7 +144,10 @@ function selectVisible() {
 
 function put(el, html) { if (el._html !== html) { el._html = html; el.innerHTML = html; } }
 const thumb = id => S.info[id] ? `<img loading="lazy" decoding="async" alt="" src="${url('thumb', id)}">` : '<i></i>';
-const aspect = id => S.info[id] ? S.info[id].width / S.info[id].height : S.ratio[id] ?? 1.5;
+/** Proporcje całego zdjęcia i takie, jakie widać z kadrem, który czeka na zatwierdzenie. Zmierzone `ratio` dotyczy już obrazu z ekranu. */
+const cropShape = id => { const c = S.edits[id]?.crop; return c ? c.w / c.h : 1; };
+const fullAspect = id => S.info[id] ? S.info[id].width / S.info[id].height : S.ratio[id] ? S.ratio[id] / cropShape(id) : 1.5;
+const aspect = id => fullAspect(id) * cropShape(id);
 /** Najważniejsza uwaga do zdjęcia. O oczach ostrzegamy, nie oceniamy: spojrzenie w dół wygląda dla modelu tak samo. */
 function flag(id) {
   const a = S.info[id];
@@ -158,7 +163,7 @@ function card(id, { tied = false, kin = null, folded = false, quick = false, tal
   const m = markOf(id), name = S.shots[id].name;
   return { id, cls: `card${m === 'drop' ? ' drop' : ''}${id === S.cur ? ' sel' : ''}${aspect(id) < 1 !== tall ? ' whole' : ''}${kin && link ? folded ? ' pile' : ' kin' : ''}`,
     html: `<button class="open" data-pick="${id}" title="${esc(key(id))}" aria-label="${esc(name)}, ocena ${metric(id, S.sort)}${m ? ', ' + MARKS[m] : ''}">${thumb(id)}</button>
-    <div class="badges">${tag(m)}${kin && (!folded || quick) ? versionTag(id, kin) : ''}${tied && !m ? '<span class="tag tied">Równorzędne</span>' : ''}</div>
+    <div class="badges">${tag(m)}${fixTag(id)}${kin && (!folded || quick) ? versionTag(id, kin) : ''}${tied && !m ? '<span class="tag tied">Równorzędne</span>' : ''}</div>
     <div class="foot${quick ? '' : ' free'}"><b class="num">${metric(id, S.sort)}</b>${kin ? gained(id, kin) : ''}<span class="flag">${flag(id)}</span></div>
     ${kin && link ? folded ? pileButton(kin.length, `data-fold="${id}"`) + (quick ? '' : switchOf(kin, id)) : quick ? knot(`data-fold="${id}"`) : '' : ''}
     ${quick ? `<div class="quick">${quickButtons(id)}</div>` : ''}` };
@@ -235,7 +240,7 @@ const settings = ({ focal, aperture, exposure, iso } = {}) => [focal && Math.rou
 
 /** Linie wybranego wzorca i punkt, który program uznał za temat zdjęcia. */
 function guides(id) {
-  const at = GUIDES[S.pattern] ?? GUIDES.thirds, cols = [...at, 1].map((v, i) => v - (at[i - 1] ?? 0) + 'fr').join(' '), spot = S.info[id]?.spot;
+  const at = GUIDES[S.pattern] ?? GUIDES.thirds, cols = [...at, 1].map((v, i) => v - (at[i - 1] ?? 0) + 'fr').join(' '), spot = !S.edits[id]?.crop && S.info[id]?.spot;
   return `<div class="thirds" style="grid-template:${cols}/${cols}">${'<i></i>'.repeat((at.length + 1) ** 2)}</div>${spot ? `<div class="spot" style="left:${spot[0] * 100}%;top:${spot[1] * 100}%"></div>` : ''}`;
 }
 
@@ -245,7 +250,7 @@ function dress(stage, list) {
   stage.forEach((id, i) => {
     const el = box[i], x = S.shots[id], m = markOf(id), tools = el.querySelector('.tools'), kin = kinOf(id);
     put(el.querySelector('.cap'), `<b class="num">${metric(id, S.sort)}</b><span><b>${esc(x.name)}${flag(id) ? ` <span class="note">${flag(id)}</span>` : ''}</b>${S.sort === 'total' || S.sort === 'time' ? '' : `<span class="note">${labels[S.sort]}</span> `}${settings(x.settings) || esc(x.camera)}</span>`);
-    put(el.querySelector('.badges'), (stage.length > 1 ? `<span class="tag letter">${'AB'[i]}</span>` : '') + tag(m) + (kin && (stage.length > 1 || id !== kin[0]) ? versionTag(id, kin) : '')
+    put(el.querySelector('.badges'), (stage.length > 1 ? `<span class="tag letter">${'AB'[i]}</span>` : '') + tag(m) + fixTag(id) + (kin && (stage.length > 1 || id !== kin[0]) ? versionTag(id, kin) : '')
       + (list.length > 1 && top.includes(id) ? `<span class="tag">${top.length > 1 ? 'Równorzędne najlepsze' : 'Najlepsze w serii'}</span>` : '')
       + (x.warning ? `<span class="tag note" title="${esc(x.warning)}">Sprawdź pliki</span>` : ''));
     // dolny pasek dotyczy tylko zdjęcia A, więc w porównaniu każde ma własne przyciski
@@ -262,11 +267,11 @@ function dress(stage, list) {
       put(el.querySelector('.kinbar'), `<button class="h" data-fold="${id}" aria-label="${label}" title="${label}">${icon(folded ? 'pile' : 'link')}</button>${switchOf(kin, id)}`);
     } else own?.remove();
     const c = S.charts.get(id);
-    put(el.querySelector('.over'), S.over === 'grid' ? guides(id) : S.over === 'map' && c?.cols
+    put(el.querySelector('.over'), S.over === 'grid' ? guides(id) : S.over === 'map' && c?.cols && !S.edits[id]?.crop
       ? `<div class="map" style="grid-template:repeat(${c.map.length / c.cols},1fr)/repeat(${c.cols},1fr)">${c.map.map(v => `<i style="width:${Math.round(Math.max(0, (v - 30) / 70) ** 1.6 * 62)}%"></i>`).join('')}</div>` : '');
     if (i === stage.length - 1) {
       if (!tools) el.insertAdjacentHTML('beforeend', '<div class="bar tools" role="group" aria-label="Narzędzia podglądu"></div>');
-      put(el.querySelector('.tools'), [['zoom', `Powiększ 100% (${hint('zoom')})`, !!S.zoom], ['map', `Mapa ostrości: im większa kropka, tym ostrzej (${hint('map')})`, S.over === 'map'], ['grid', `Linie kompozycji (${hint('grid')})`, S.over === 'grid'], ['info', `Szczegóły oceny i pliki (${hint('info')})`, S.details], ...(x.jpg ? [['crop', `Kadruj JPG (${hint('crop')})`, false], ['light', `Popraw światło JPG (${hint('light')})`, false], ['color', `Styl i kolor JPG (${hint('color')})`, false]] : [])]
+      put(el.querySelector('.tools'), [['zoom', `Powiększ 100% (${hint('zoom')})`, !!S.zoom], ['map', `Mapa ostrości: im większa kropka, tym ostrzej (${hint('map')})`, S.over === 'map'], ['grid', `Linie kompozycji (${hint('grid')})`, S.over === 'grid'], ['info', `Szczegóły oceny i pliki (${hint('info')})`, S.details], ...(x.jpg ? [['crop', `Kadruj JPG (${hint('crop')})`, false], ['light', `Popraw światło JPG (${hint('light')})`, false], ['color', `Styl i kolor JPG (${hint('color')})`, false], ['sign', `Znak wodny (${hint('sign')})`, false]] : [])]
         .map(([k, label, on]) => `<button class="h" data-tool="${k}" aria-pressed="${on}" aria-label="${label}" title="${label}">${icon(k)}</button>`).join(''));
     } else tools?.remove();
   });
@@ -360,7 +365,14 @@ function renderDetails(ids, list) {
 
 const progress = () => S.info.filter(Boolean).length + Object.keys(S.failed).length;
 
-function note() { $('notice').hidden = !S.note; $('message').textContent = S.note; }
+/** Komunikat. `act` to przycisk obok niego: { note, label, run }, dopóki widać ten sam tekst. */
+function note() {
+  $('notice').hidden = !S.note; $('message').textContent = S.note;
+  const on = !!S.note && S.act?.note === S.note;
+  $('noteAct').hidden = !on;
+  if (on) $('noteAct').textContent = S.act.label;
+}
+function say(text, label, run) { S.note = text; S.act = label ? { note: text, label, run } : null; }
 function render() {
   note();
   $('updates').checked = S.updates; $('only').checked = S.only; $('pairs').checked = S.pairs; $('show').value = S.show;
@@ -371,10 +383,11 @@ function render() {
   // w katalogu z samymi RAW-ami brak JPG jest zwyczajny
   const raws = lone.gone.length || S.shots.some(x => x.jpg) ? lone.gone.length + lone.other.length : 0;
   if (S.view === 'raw' && !raws) S.view = 'one';
+  const fixes = fixed();
   const s = current(), work = S.view === 'one' || S.view === 'two', any = S.shots.length > 0;
   const tab = (v, name, t, more = '') => `<button class="h" data-view="${v}" aria-pressed="${S.view === v}" ${more}>${t}</button>`;
   put($('tabs'), [['one', 'Seria'], ['two', 'Porównaj'], ['all', 'Wszystkie']].map(([v, t]) => tab(v, t, icon(v) + t)).join(''));
-  put($('marks'), [...(raws ? [['raw', 'RAW bez JPG', 'raw', raws, '']] : []), ['edit', 'Do edycji', 'edit', edits.length, 'c-edit'], ['drop', 'Odrzucone', 'bin', drop.length, 'c-drop']]
+  put($('marks'), [...(raws ? [['raw', 'RAW bez JPG', 'raw', raws, '']] : []), ...(fixes.length || S.view === 'fix' ? [['fix', 'Poprawki', 'fix', fixes.length, 'c-keep']] : []), ['edit', 'Do edycji', 'edit', edits.length, 'c-edit'], ['drop', 'Odrzucone', 'bin', drop.length, 'c-drop']]
     .map(([v, t, i, n, c]) => tab(v, t, `<span class="${c}" style="display:flex">${icon(i)}</span><span class="name">${t}</span><b>${n}</b>`, `title="${t}" aria-label="${t}: ${n}"`)).join(''));
   $('folder').textContent = S.root.split(/[\\/]/).filter(Boolean).pop() ?? '';
   const types = [...new Set(S.shots.flatMap(x => [x.jpg, x.raw]).filter(Boolean).map(fileExt))].map(t => t === 'JPEG' ? 'JPG' : t);
@@ -392,7 +405,7 @@ function render() {
   }
   $('work').hidden = !work; $('page').hidden = work;
   $('work').classList.toggle('emptyWork', !any);
-  if (work) renderWork(s); else if (S.view === 'all') renderAll(); else if (S.view === 'raw') renderRaw(lone); else if (S.view === 'edit') renderEdit(edits); else renderDrop(drop);
+  if (work) renderWork(s); else if (S.view === 'all') renderAll(); else if (S.view === 'raw') renderRaw(lone); else if (S.view === 'edit') renderEdit(edits); else if (S.view === 'fix') renderFix(fixes); else renderDrop(drop);
   if (any && work) backdrop(S.cur);
   for (const name of ['pick', 'purge', 'restore']) {
     if ($(name)) $(name).disabled = pending.length > 0;
@@ -549,7 +562,8 @@ const head = (title, buttons = '') => `<div class="head"><h1>${title}</h1>${undo
 const foldButtons = () => [[true, 'Zwiń wszystko', 'pile'], [false, 'Rozwiń wszystko', 'link']].map(([on, t, i]) => `<button class="soft" data-foldall="${on ? 1 : ''}" title="${on ? 'Każde zdjęcie z kopiami jako jeden kafelek' : 'Oryginały i ich kopie obok siebie'}"${V.all === on && !V.except.size ? ' disabled' : ''}>${icon(i)}${t}</button>`).join('');
 function renderAll() {
   const some = shown().some(g => units(g).some(u => u.length > 1));
-  put($('page'), head('Wszystkie zdjęcia', some ? foldButtons() : '') + '<div class="all">' + (shown().map(g => `<section><h2>${esc(S.shots[g[0]].name)} <span class="dim">${pl(g.length, 'zdjęcie', 'zdjęcia', 'zdjęć')}${S.shots[g[0]].time == null ? '' : ', ' + hour(S.shots[g[0]].time)}</span></h2><div class="grid">${cards(g).map(u => u.length > 1 ? `<div class="join">${flat(u).join(knot(`data-fold="${u[0].id}"`))}</div>` : flat(u)[0]).join('')}</div></section>`).join('') || '<p class="dim">Brak zdjęć.</p>') + '</div>');
+  const jpg = shown().flat().some(i => S.shots[i].jpg);
+  put($('page'), head('Wszystkie zdjęcia', (jpg ? Object.entries(MANY).map(([k, m]) => `<button class="soft" data-many="${k}" title="${m.tip}">${icon(m.icon)}${m.title}</button>`).join('') : '') + (some ? foldButtons() : '')) + '<div class="all">' + (shown().map(g => `<section><h2>${esc(S.shots[g[0]].name)} <span class="dim">${pl(g.length, 'zdjęcie', 'zdjęcia', 'zdjęć')}${S.shots[g[0]].time == null ? '' : ', ' + hour(S.shots[g[0]].time)}</span></h2><div class="grid">${cards(g).map(u => u.length > 1 ? `<div class="join">${flat(u).join(knot(`data-fold="${u[0].id}"`))}</div>` : flat(u)[0]).join('')}</div></section>`).join('') || '<p class="dim">Brak zdjęć.</p>') + '</div>');
 }
 function renderDrop(ids) {
   const left = ids.filter(i => doomed(i).length < files(i).length).length;
@@ -610,7 +624,7 @@ function pan() {
   const k = devicePixelRatio, place = (box, img, f) => (img <= box ? (box - img) / 2 : -(img - box) * f) + 'px';
   const todo = [...document.querySelectorAll('.photo')].map(b => {
     const view = b.querySelector('.full'), exact = b.querySelector('.exact'), a = S.info[b.dataset.zoom];
-    const w = (exact.naturalWidth || a?.width || view.naturalWidth) / k, h = (exact.naturalHeight || a?.height || view.naturalHeight) / k;
+    const c = S.edits[b.dataset.zoom]?.crop, w = (exact.naturalWidth || a?.width * (c?.w ?? 1) || view.naturalWidth) / k, h = (exact.naturalHeight || a?.height * (c?.h ?? 1) || view.naturalHeight) / k;
     return { b, view, exact, css: { width: w + 'px', height: h + 'px', left: place(b.clientWidth, w, S.zoom.x), top: place(b.clientHeight, h, S.zoom.y) }, ready: exact.naturalWidth > 0, known: w > 0 };
   });
   for (const { b, view, exact, css, ready, known } of todo) {
@@ -742,6 +756,7 @@ function onward(s) {
 function toggle(tool) {
   if (tool === 'crop') return openCrop(S.view === 'two' ? shownLast() : S.cur);
   if (tool === 'light' || tool === 'color') return openLight(S.view === 'two' ? shownLast() : S.cur, tool);
+  if (tool === 'sign') return openMany('sign', S.view === 'two' ? shownLast() : S.cur);
   if (tool === 'zoom') S.zoom = S.zoom ? null : { x: .5, y: .5 };
   else if (tool === 'info') S.details = !S.details;
   else { S.over = S.over === tool ? '' : tool; S.zoom = null; }
@@ -777,7 +792,7 @@ function reset() {
   showOnly(S.show);
   refresh().catch(showError);
 }
-const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', zoom: 'powiększ', info: 'szczegóły', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło', color: 'styl i kolor' };
+const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', zoom: 'powiększ', info: 'szczegóły', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło', color: 'styl i kolor', sign: 'znak wodny' };
 const FIXED = { '← →': 'zdjęcie', '↑ ↓': 'seria', F11: 'pełny ekran' };
 const NAMES = { ' ': 'Spacja', delete: 'Del', enter: 'Enter', backspace: 'Backspace', insert: 'Ins', pageup: 'PgUp', pagedown: 'PgDn', home: 'Home', end: 'End' };
 const hint = action => NAMES[S.keys[action]] ?? S.keys[action].toUpperCase();
@@ -801,7 +816,7 @@ function assign(k) {
   }
   render();
 }
-function options(open) { S.asked = null; S.keyNote = ''; renderKeys(); $('tools').hidden = !open; $('more').setAttribute('aria-expanded', open); }
+function options(open) { if (open) $('checkSaid').hidden = true; S.asked = null; S.keyNote = ''; renderKeys(); $('tools').hidden = !open; $('more').setAttribute('aria-expanded', open); }
 function undo() {
   const h = S.hist.at(-1);
   if (h) change(h.before, h);
@@ -840,7 +855,7 @@ $('askNo').onclick = () => reply(false);
 $('ask').addEventListener('close', () => { if (!$('ask').open) reply(false); });
 
 /* Kopia danych: plik zapisuje i czyta program, a ustawienia interfejsu dokładamy stąd. */
-const KEPT_KEYS = ['settings', 'library', 'versions', 'importMake', 'importFormat'];
+const KEPT_KEYS = ['settings', 'library', 'versions', 'patterns', 'signs', 'importMake', 'importFormat'];
 const settingsNow = () => Object.fromEntries(KEPT_KEYS.map(k => [k, localStorage.getItem(k)]).filter(x => x[1] != null));
 const saved = async () => { while (pending.length) await new Promise(r => setTimeout(r, 50)); };
 async function saveCopy() {
@@ -891,7 +906,7 @@ async function load(path, note = '', { session = S.session, focus = null } = {})
     await busy('Wczytuję katalog i łączę pary JPG + RAW', async () => {
       const r = await invoke('open', { path, session });
       if (S.root !== r.root) S.view = 'one';
-      Object.assign(S, { session, root: r.root, turn: r.turn, shots: r.shots, info: [], failed: {}, series: [], marks: r.marks,
+      Object.assign(S, { session, root: r.root, turn: r.turn, shots: r.shots, info: [], failed: {}, series: [], marks: r.marks, edits: r.edits ?? {}, skip: new Set(),
         legacy: new Set(r.legacy), gone: new Set(r.gone), restorable: r.restorable, hist: [], cur: null, other: null, zoom: null, dirty: true, ratio: {}, charts: new Map() });
       S.note = [r.crashed && 'Poprzednio program nie zamknął się normalnie. Szczegóły są w dzienniku, w ustawieniach po prawej u góry.',
         note, S.pairs && r.gone?.length && `Są RAW-y do usuniętych wcześniej JPG: ${r.gone.length}. Znajdziesz je u góry okna, w „RAW bez JPG”.`,
@@ -950,6 +965,10 @@ document.addEventListener('click', e => {
   const d = b.dataset;
   if (b.id === 'pick' || b.id === 'toLibrary') openLibrary();
   else if (b.id === 'dismiss') { S.note = ''; render(); }
+  else if (b.id === 'noteAct') S.act?.run();
+  else if (b.id === 'check') askUpdate();
+  else if (d.many) openMany(d.many);
+  else if (d.fix) fixClick(d.fix, +d.id);
   else if ('undo' in d) undo();
   else if (b.id === 'more') options($('tools').hidden);
   else if (b.id === 'full') fullscreen(!S.full);
@@ -1025,7 +1044,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'F11') { e.preventDefault(); if (!e.repeat) fullscreen(!S.full); return; }
   if (S.lib) { if ($('busy').hidden) (IM.open ? camKey : libKey)(e); return; }
-  if (!$('crop').hidden || !$('light').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open || $('ask').open) return;
+  if (!$('crop').hidden || !$('light').hidden || !$('many').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open || $('ask').open) return;
   const k = e.key.toLowerCase();
   if (k === 'escape' && !$('tools').hidden) return options(false);
   if (k === 'escape' && S.details) return toggle('info');
@@ -1056,7 +1075,21 @@ render();
 /** Sprawdza w tle, czy na GitHubie jest nowsza wersja. Bez internetu nic się nie dzieje. */
 async function checkUpdate() {
   if (!S.updates) return;
-  const v = await invoke('check_update');
+  offer(await invoke('check_update'));
+}
+/** Sprawdzenie na życzenie, więc odpowiedź jest zawsze, także bez internetu. */
+async function askUpdate() {
+  const said = $('checkSaid');
+  $('check').disabled = true; said.hidden = false; said.textContent = 'Sprawdzam…';
+  try {
+    const v = await invoke('check_update', { asked: true });
+    said.textContent = v ? `Jest nowa wersja: ${v}.` : `Masz najnowszą wersję${S.version ? ` (${S.version})` : ''}.`;
+    if (v) options(false);
+    offer(v);
+  } catch (e) { said.textContent = 'Nie udało się sprawdzić. ' + e; }
+  $('check').disabled = false;
+}
+function offer(v) {
   if (!v) return;
   $('updateText').textContent = `Jest nowa wersja programu: ${v}. Oznaczenia i ustawienia zostaną bez zmian.`;
   $('update').hidden = false;

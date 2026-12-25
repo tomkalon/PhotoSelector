@@ -96,7 +96,8 @@ Krzyżyk i ptaszek na zdjęciach od razu odrzucają je lub zostawiają; na miejs
 lub naciśnij spację, aby porównać ten sam fragment w powiększeniu 100%.
 
 Narzędzia na dużym zdjęciu: powiększenie, mapa ostrości (im większa kropka, tym ostrzejszy fragment),
-linie kompozycji, kadrowanie oraz szczegóły (**I**) z pełnymi wynikami, listą plików i ścieżką ich folderu.
+linie kompozycji, kadrowanie, światło, kolor, znak wodny oraz szczegóły (**I**) z pełnymi wynikami, listą plików
+i ścieżką ich folderu.
 **Pokaż w folderze** otwiera go w Eksploratorze z zaznaczonym zdjęciem.
 
 Nad listą serii są ikony składowych oceny, sposób łączenia zdjęć w serie (ścisłe, zwykłe, luźne)
@@ -178,7 +179,7 @@ dysku zostają na liście. **Przywróć ostatnio usunięte** działa do zamknię
 ### Usuwanie samych RAW-ów
 
 **Usuń RAW-y** przy sesji w bibliotece przenosi do Kosza RAW-y tej jednej sesji, a JPG-i zostawia razem z oznaczeniami.
-Przycisk jest na scenie sesji i nad jej zdjęciami w widoku **Wszystkie zdjęcia**. Najpierw pojawia się pytanie z liczbą
+Przycisk jest na scenie sesji, na jej karcie na osi czasu i nad jej zdjęciami w widoku **Wszystkie zdjęcia**. Najpierw pojawia się pytanie z liczbą
 i rozmiarem plików. RAW-y zdjęć „Do edycji” i RAW-y bez JPG zostają zawsze. **Przywróć** cofa ostatnie usunięcie.
 
 ### Usuwanie całej sesji
@@ -204,11 +205,8 @@ się miejscem, w którym jest najwięcej szczegółów, więc może źle wskaza�
 
 Każdy kadr możesz poprawić: przesunąć ramkę, zmienić proporcje i obrót (strzałki ← → co 0,1°).
 
-**Zapisz kopię** (Enter) tworzy obok oryginału nowy plik z dopiskiem `_kadr`, z zachowanymi danymi
-EXIF i profilem kolorów. Oryginał się nie zmienia. Kadr od razu dostaje ocenę i pojawia się obok oryginału, w tej samej
-serii, z napisem **Kadr**. To osobne zdjęcie: usunięcie oryginału go nie usuwa i odwrotnie. Nie konkuruje
-z oryginałem o miano najlepszego, więc **Zostaw najlepsze** zawsze go zostawia, a przez niego nigdy nie
-odrzuci oryginału z RAW-em. Czerwony przycisk odrzuca całą serię razem z kadrami.
+**Zastosuj** (Enter) zostawia plik bez zmian, a kadr czeka na [zatwierdzenie](#poprawki-do-zatwierdzenia).
+**Zapisz od razu kopię** tworzy plik obok oryginału.
 
 Prostowanie działa ostrożnie: bez wyraźnych pionów lub horyzontu program zostawia zdjęcie bez obrotu.
 Zdjęć mających tylko RAW nie da się tu kadrować.
@@ -216,7 +214,7 @@ Zdjęć mających tylko RAW nie da się tu kadrować.
 ## Korekta JPG: światło i kolor
 
 Ikona ze słońcem na dużym zdjęciu (**L**) otwiera korektę na zakładce **Światło**, a ikona z trzema kołami (**B**)
-na zakładce **Kolor**. To jedno okno: obie zakładki zapisują się razem, w jednej kopii. **Auto** (**A**) i **Wyzeruj**
+na zakładce **Kolor**. To jedno okno: obie zakładki stosują się razem. **Auto** (**A**) i **Wyzeruj**
 dotyczą zakładki, którą widać, a przytrzymana **spacja** pokazuje oryginał.
 
 ### Światło
@@ -244,47 +242,69 @@ u góry zdjęcia (Ctrl+Z) przez kilka sekund pozwala go przywrócić. Wybieraj L
 - **Ciepło** i **Odcień** poprawiają barwę światła, na przykład żółtą od żarówek albo zieloną od świetlówek.
 - **Kontrast** nie obcina czerni ani bieli, a **Nasycenie** słabiej zmienia kolory, które już są mocne.
 - Pod **Więcej** są jeszcze **Klarowność** (wyraźniejsze albo miększe szczegóły) i **Winieta** (ciemniejsze albo
-  jaśniejsze rogi). Winieta układa się do zdjęcia w obecnym kształcie, więc najpierw zapisz kadr, a potem popraw kopię.
+  jaśniejsze rogi). Winieta układa się do gotowego kadru.
 
 **Auto** cofa tylko wyraźne zabarwienie i dodaje kontrastu mglistym zdjęciom. Dobrych zdjęć nie zmienia.
 
-### Zapis
+**Zastosuj** (Enter) zostawia plik bez zmian, a korekta czeka na zatwierdzenie. **Zapisz kopię** i **Nadpisz JPG**
+zapisują ją od razu.
 
-**Zapisz kopię** (Enter) tworzy obok oryginału nowy plik z dopiskiem `_kadr`, z zachowanymi danymi
-EXIF i profilem kolorów. Oryginał się nie zmienia. Kadr od razu dostaje ocenę i pojawia się obok oryginału, w tej samej
-serii, z napisem **Kadr**. To osobne zdjęcie: usunięcie oryginału go nie usuwa i odwrotnie. Nie konkuruje
+## Poprawki do zatwierdzenia
+
+Zdjęcie z zastosowaną poprawką ma napis **Z poprawką** i wszędzie w selekcji wygląda już po zmianie, ale plik na dysku
+jest nietknięty. Kadr, światło, kolor i znak wodny składają się w jedną poprawkę. Można ją zmieniać dowolnie długo,
+także po ponownym uruchomieniu programu. Ocena do czasu zapisu dotyczy zdjęcia sprzed poprawki.
+
+**Poprawki** u góry okna zbierają wszystkie takie zdjęcia. Najechanie na zdjęcie pokazuje oryginał.
+Zaznaczone zatwierdzisz razem:
+
+- **Zapisz jako kopie** tworzy obok oryginałów nowe pliki, a oryginałów nie zmienia.
+- **Nadpisz oryginały** zastępuje JPG-i po potwierdzeniu, a poprzednie wersje trafiają do Kosza Windows. Oznaczenia
+  i pary z RAW-ami zostają. Na dyskach bez Kosza działa tylko zapis kopii.
+
+**Cofnij poprawkę** przy zdjęciu i **Usuń wszystkie** wracają do wyglądu z pliku.
+
+Kopia dostaje dopisek `_kadr` (sam kadr), `_znak` (sam znak wodny) albo `_korekta` (reszta), a dane EXIF i profil
+kolorów zostają. To osobne zdjęcie z własną oceną: usunięcie oryginału go nie usuwa i odwrotnie. Nie konkuruje
 z oryginałem o miano najlepszego, więc **Zostaw najlepsze** zawsze go zostawia, a przez niego nigdy nie
-odrzuci oryginału z RAW-em. Czerwony przycisk odrzuca całą serię razem z kadrami.
+odrzuci oryginału z RAW-em. Czerwony przycisk odrzuca całą serię razem z kopiami.
 
-Prostowanie działa ostrożnie: bez wyraźnych pionów lub horyzontu program zostawia zdjęcie bez obrotu.
-Zdjęć mających tylko RAW nie da się tu kadrować.
-
-## Światło JPG
-
-Przycisk ze słońcem na dużym zdjęciu (**L**) otwiera prostą korektę. Program od razu proponuje ekspozycję,
-patrząc przede wszystkim na jasność twarzy, a dobrze naświetlone zdjęcie zostawia w spokoju.
-
-- **Ekspozycja** zmienia ciemne i średnie tony, a im bliżej bieli, tym słabiej, żeby nie powstawały nowe przepalenia.
-- **Światła** i **Cienie** mają po cztery warianty, a program pamięta wybór:
-  - **Zwykłe**: zmieniają się razem z ekspozycją.
-  - **Zostaw**: jasne albo ciemne miejsca zostają takie, jak były, a zmienia się reszta zdjęcia.
-  - **Auto**: program chroni światła przed przepaleniem, a z cieni wydobywa szczegóły.
-  - **Ręcznie**: pokazuje suwak.
-- **Nasycenie** słabiej zmienia kolory, które już są mocne.
-- **A** dobiera ekspozycję od nowa, a przytrzymana **spacja** pokazuje oryginał.
-
-**Zapisz kopię** (Enter) tworzy obok plik z dopiskiem `_korekta`, traktowany tak samo jak zapisany kadr.
-**Nadpisz JPG** zastępuje zdjęcie, a poprzednia wersja trafia do Kosza Windows. Oznaczenie i para z RAW-em zostają.
-Na dyskach bez Kosza działa tylko zapis kopii.
-
-Kopie i kadry są zapisywane w najwyższej jakości JPG, więc bywają około dwa razy większe od oryginału. Bieli bez
+Pliki są zapisywane w najwyższej jakości JPG, więc bywają około dwa razy większe od oryginału. Bieli bez
 szczegółów nie da się odzyskać z JPG. Do dużych zmian lepszy jest RAW.
+
+## Wiele zdjęć naraz
+
+Trzy przyciski są na stronie **Wszystkie** w selekcji. Każdy pokazuje od razu wynik na zdjęciach, pozwala odznaczyć
+te, których nie chcesz zmieniać, a potem tworzy poprawki do zatwierdzenia. **Wyzeruj** wraca do ustawień
+początkowych okna, a przycisk **z zaznaczonych** na dole zdejmuje to, co dodano wcześniej.
+
+### Dopasuj do wzoru
+
+Wybierz zdjęcie, które wygląda tak, jak chcesz. Pozostałe dostaną podobną jasność, barwę światła, kontrast i styl.
+Suwaki nie są kopiowane: program mierzy każde zdjęcie i dobiera mu własną poprawkę. **Siła dopasowania** osłabia zmianę,
+a **Co ma być podobne** wyłącza jej części.
+
+Wzór ustawisz też w korekcie: **Ustaw jako wzór**, a przy innym zdjęciu **Dopasuj do wzoru** i **Cofnij dopasowanie**.
+Każda sesja ma jeden wzór. **Usuń wzór** go zdejmuje, a gotowe poprawki zostają.
+
+### Kadruj wiele
+
+Program dobiera każdemu zdjęciu kadr polecany albo wybrany przez Ciebie, na przykład pion 4:5. Zdjęcie, które nie ma
+takiego kadru, zostaje bez zmian.
+
+### Znak wodny
+
+Znak dodasz do wielu zdjęć albo do jednego (**W** na dużym zdjęciu). **Wczytaj logo** przyjmuje PNG, SVG, WebP i JPG,
+a **Wpisz podpis** robi znak z tekstu. Znak przesuwasz na zdjęciu, a wielkość zmieniasz, ciągnąc za jego róg albo suwakiem.
+
+Są dwa miejsca na znak: **Na jasne zdjęcia** i **Na ciemne zdjęcia**. Gdy oba są zajęte, program wybiera według jasności
+miejsca pod znakiem. Dla pojedynczego zdjęcia można to zmienić przyciskami **Auto**, **Dzienny** i **Nocny**.
 
 ## Oryginał i jego kopie
 
-Kadry i korekty leżą obok swojego oryginału we wspólnej ramce, w selekcji i w bibliotece. Przy kopii widać,
+Zapisane kadry, korekty i kopie ze znakiem leżą obok swojego oryginału we wspólnej ramce, w selekcji i w bibliotece. Przy kopii widać,
 o ile punktów różni się od oryginału. Białe **ogniwo** zwija wersje w jeden kafelek z przełącznikiem
-„Oryginał | Kadr | Korekta”, a przycisk „2 wersje” rozkłada je z powrotem. Program pamięta, co jest zwinięte
+„Oryginał | Kadr | Korekta | Ze znakiem”, a przycisk „2 wersje” rozkłada je z powrotem. Program pamięta, co jest zwinięte
 i która wersja leży na wierzchu. Wszystko naraz zwiniesz i rozwiniesz w selekcji na stronie „Wszystkie”,
 a w bibliotece pod przyciskiem „Wersje”. Dotyczy to wszystkich sesji.
 
@@ -323,7 +343,8 @@ Wymaga Rusta i Visual Studio C++ Build Tools.
 Przy starcie program pyta GitHuba, czy jest nowsza wersja, i pokazuje pasek z przyciskiem **Aktualizuj**.
 Po kliknięciu pobiera plik, sprawdza jego sumę kontrolną, uruchamia nową wersję na próbę, podmienia program i sam
 uruchamia się ponownie. Gdy próba się nie uda, na przykład przez antywirusa, zostaje dotychczasowa wersja.
-Bez kliknięcia nic się nie zmienia. Sprawdzanie można wyłączyć w ustawieniach.
+Bez kliknięcia nic się nie zmienia. W ustawieniach można wyłączyć sprawdzanie przy starcie, a **Sprawdź aktualizacje**
+pyta od razu.
 
 Oznaczenia, oceny i ustawienia są poza plikiem programu i aktualizacja ich nie dotyka. Na wszelki wypadek
 kopia oznaczeń trafia wcześniej do `%LOCALAPPDATA%\pl.photoselector.app\backup\<wersja>`, a poprzedni program
@@ -340,8 +361,8 @@ Repozytorium z wydaniami wskazuje `REPO` w `app/src/update.rs`. Musi być public
 
 ## Kopia danych
 
-**Zapisz kopię** w ustawieniach tworzy jeden plik z ustawieniami, oznaczeniami, ulubionymi, historią, wczytanymi stylami LUT
-i listą folderów. Zdjęć w nim nie ma, są za to ścieżki do nich i nazwy plików. **Wczytaj kopię** zastępuje obecne dane tymi z pliku.
+**Zapisz kopię** w ustawieniach tworzy jeden plik z ustawieniami, oznaczeniami, ulubionymi, historią, wczytanymi stylami LUT,
+znakami wodnymi, niezatwierdzonymi poprawkami i listą folderów. Zdjęć w nim nie ma, są za to ścieżki do nich i nazwy plików. **Wczytaj kopię** zastępuje obecne dane tymi z pliku.
 Dotychczasowe dane program najpierw zapisuje do `%LOCALAPPDATA%\pl.photoselector.app\backup\przed-wczytaniem-kopii.json`,
 a ten plik też da się wczytać.
 
@@ -362,6 +383,7 @@ przerwany. Dziennik zawiera ścieżki do zdjęć i nie jest nigdzie wysyłany.
 - Inne kopie i obróbki tego samego ujęcia nigdy nie są usuwane razem z parą.
 - Biblioteka sama niczego nie przenosi ani nie zmienia. Pliki zmieniają miejsce tylko po użyciu **Dodaj do folderu**.
 - **Usuń RAW-y** nie rusza RAW-a, którego JPG zmienił się lub zniknął.
+- Poprawki nie zmieniają plików, dopóki ich nie zatwierdzisz. Przy nadpisaniu poprzednia wersja trafia do Kosza.
 - Usuwanie odbywa się wyłącznie przez Kosz. Na dyskach bez Kosza apka odmawia.
 - Przed przeniesieniem sprawdź ścieżki w zakładce **Odrzucone**. Tu też możesz przywrócić ostatnią partię z bieżącej sesji po otwarciu odpowiedniego katalogu. Gdy plik o danej nazwie już istnieje, przywracanie zostanie zatrzymane.
 - Nowe oznaczenia uwzględniają ścieżki, rozmiary i czasy modyfikacji plików ujęcia. Dogranie RAW-a do oznaczonego JPG rozszerza oznaczenie na oba pliki. Przy starszych oznaczeniach do usunięcia, zapisanych według samej ścieżki, aplikacja pokazuje ostrzeżenie.

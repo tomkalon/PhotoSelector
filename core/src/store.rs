@@ -152,6 +152,8 @@ pub struct Store {
     done: Condvar,
     /// Bajty zajęte przez podglądy.
     views: AtomicU64,
+    /// Niezatwierdzone poprawki, przeczytane przy pierwszym użyciu.
+    pub(crate) edits: Mutex<Option<Arc<crate::edit::Kepts>>>,
 }
 
 struct Claim<'a> {
@@ -203,7 +205,8 @@ impl Store {
         std::fs::create_dir_all(dir.join("cache").join(VERSION.to_string()))?;
         std::fs::create_dir_all(dir.join("marks"))?;
         std::fs::create_dir_all(dir.join("luts"))?;
-        Ok(Self { dir, busy: Mutex::default(), done: Condvar::new(), views: AtomicU64::new(0) })
+        std::fs::create_dir_all(dir.join("signs"))?;
+        Ok(Self { dir, busy: Mutex::default(), done: Condvar::new(), views: AtomicU64::new(0), edits: Mutex::default() })
     }
     fn cache(&self) -> PathBuf {
         self.dir.join("cache").join(VERSION.to_string())
@@ -337,8 +340,9 @@ impl Store {
     pub fn score(&self, stamp: &str) -> Option<f32> {
         std::fs::read(self.cache().join(stamp).with_extension("json")).ok().and_then(|b| serde_json::from_slice::<Analysis>(&b).ok()).map(|a| a.total)
     }
-    /// Miniatura i ocena idą za plikiem przeniesionym lub skopiowanym w inne miejsce.
+    /// Miniatura, ocena i poprawka idą za plikiem przeniesionym lub skopiowanym w inne miejsce.
     pub fn carry(&self, from: (&Path, u64), to: (&Path, u64), size: u64, copy: bool) {
+        self.carry_edit(from, to, size, copy);
         let key = |(p, mtime): (&Path, u64)| self.key(Path::new(""), &FileRef { rel: p.to_string_lossy().into_owned(), size, mtime });
         let (old, new) = (key(from), key(to));
         // miniatura przed oceną, bo ocena bez miniatury i tak byłaby liczona od nowa
@@ -362,30 +366,35 @@ impl Store {
             for (name, e) in files(&self.dir.join("marks")).filter(|(n, _)| n.ends_with(".json")) {
                 std::fs::copy(e.path(), to.join("marks").join(name))?;
             }
-            for file in ["history.json", "library.json"].iter().filter(|f| self.dir.join(f).exists()) {
+            for file in ["history.json", "library.json", crate::edit::FILE].iter().filter(|f| self.dir.join(f).exists()) {
                 std::fs::copy(self.dir.join(file), to.join(file))?;
             }
             Ok(())
         };
         copy().map(|()| to.clone()).map_err(|e| format!("Nie udało się zrobić kopii oznaczeń: {e}"))
     }
-    /// To samo razem ze stylami, które wczytanie kopii danych mogłoby zastąpić.
+    /// To samo razem ze stylami i znakami, które wczytanie kopii danych mogłoby zastąpić.
     pub fn backup_all(&self, version: &str) -> Result<PathBuf, String> {
         let to = self.backup(version)?;
         let copy = || -> std::io::Result<()> {
-            std::fs::create_dir_all(to.join("luts"))?;
-            for (name, e) in files(&self.luts_dir()).filter(|(n, _)| n.ends_with(".cube")) {
-                std::fs::copy(e.path(), to.join("luts").join(name))?;
+            for (dir, ext) in [("luts", crate::color::EXT), ("signs", crate::sign::EXT)] {
+                std::fs::create_dir_all(to.join(dir))?;
+                for path in crate::shelf::files(&self.dir.join(dir), ext).into_values() {
+                    std::fs::copy(&path, to.join(dir).join(path.file_name().unwrap_or_default()))?;
+                }
             }
             Ok(())
         };
-        copy().map(|()| to.clone()).map_err(|e| format!("Nie udało się zrobić kopii stylów: {e}"))
+        copy().map(|()| to.clone()).map_err(|e| format!("Nie udało się zrobić kopii stylów i znaków: {e}"))
     }
     pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
     }
     pub(crate) fn luts_dir(&self) -> PathBuf {
         self.dir.join("luts")
+    }
+    pub(crate) fn signs_dir(&self) -> PathBuf {
+        self.dir.join("signs")
     }
     pub(crate) fn marks_dir(&self) -> PathBuf {
         self.dir.join("marks")

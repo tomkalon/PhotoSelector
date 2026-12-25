@@ -3,14 +3,16 @@
 mod backup;
 mod camera;
 mod color;
+mod edits;
 mod library;
 mod log;
 mod shell;
+mod sign;
 mod update;
-use photoselector_core::{alike, analyze::{self, Analysis}, color::{Color, Luts}, crop::{self, Crop}, light::{self, Light, Tones, Scene}, lock, scan::{self, FileRef, Shot}, series, store::{self, Fate, Mark, Marks, Resolved, SavedMark, Store}, trashing::{self, Report}};
+use photoselector_core::{alike, analyze::{self, Analysis}, color::{Color, Luts}, crop::{self, Crop}, edit::Edit, light::{self, Light, Tones, Scene}, lock, scan::{self, FileRef, Shot}, series, sign::Signs, store::{self, Fate, Mark, Marks, Resolved, SavedMark, Store}, trashing::{self, Report}};
 use rayon::prelude::*;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,6 +25,8 @@ struct Project {
     failed: BTreeMap<usize, String>,
     marks: Marks,
     pairs: alike::Pairs,
+    /// Poprawki, których użytkownik jeszcze nie zatwierdził.
+    edits: HashMap<usize, Edit>,
 }
 
 struct App {
@@ -49,6 +53,8 @@ struct App {
     /// Zdjęcie otwarte w poprawianiu światła, już zdekodowane.
     lit: Mutex<Option<Arc<Lit>>>,
     luts: Luts,
+    signs: Signs,
+    edits: edits::Edits,
     /// Wybrana i sprawdzona kopia danych, która czeka na zgodę.
     backup: Mutex<Option<photoselector_core::backup::Backup>>,
     /// Nowsza wersja znaleziona przy starcie.
@@ -65,7 +71,7 @@ impl App {
         let view_pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, 6);
         let thumb_pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
-        Ok(App { views: Mutex::default(), thumbs: Mutex::default(), view_pool, thumb_pool, session, library: library::Library::new(&store), luts: Luts::new(&store), camera: Default::default(), store, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None), lit: Mutex::new(None), backup: Mutex::new(None) })
+        Ok(App { views: Mutex::default(), thumbs: Mutex::default(), view_pool, thumb_pool, session, library: library::Library::new(&store), luts: Luts::new(&store), signs: Signs::new(&store), edits: Default::default(), camera: Default::default(), store, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None), lit: Mutex::new(None), backup: Mutex::new(None) })
     }
     fn queue(&self, small: bool) -> &Mutex<Vec<Job>> {
         if small { &self.thumbs } else { &self.views }
@@ -74,6 +80,8 @@ impl App {
 
 struct Lit {
     file: FileRef,
+    /// Kadr, który czeka na zatwierdzenie. Światło i kolor dobieramy do tego, co z niego zostanie.
+    crop: Option<Crop>,
     root: PathBuf,
     img: photoselector_core::RgbImage,
     /// Mniejszy obraz na czas przesuwania suwaka.
@@ -99,6 +107,7 @@ struct Opened {
     shots: Arc<Vec<Shot>>,
     errors: Vec<String>,
     marks: BTreeMap<String, Mark>,
+    edits: HashMap<usize, Edit>,
     restorable: bool,
     legacy: Vec<String>,
     stale: usize,
@@ -177,6 +186,10 @@ fn open(path: String, session: Option<bool>, app: Shared) -> Result<Opened, Stri
         errors.insert(0, e);
         Default::default()
     });
+    let edits = edits::load(&app, &root, &shots).unwrap_or_else(|e| {
+        errors.insert(0, e);
+        Default::default()
+    });
     let shots = Arc::new(shots);
     let Resolved { marks, legacy, stale, grown, gone } = store::resolve(&shots, &mut saved, &history);
     let restorable = lock(&app.moved).as_ref().is_some_and(|m| m.root == root);
@@ -184,7 +197,7 @@ fn open(path: String, session: Option<bool>, app: Shared) -> Result<Opened, Stri
     {
         let mut p = lock(&app.project);
         turn = app.turn.fetch_add(1, Ordering::SeqCst) + 1;
-        *p = Some(Project { root: root.clone(), info: vec![None; shots.len()], shots: shots.clone(), failed: BTreeMap::new(), marks: saved, pairs: Default::default() });
+        *p = Some(Project { root: root.clone(), info: vec![None; shots.len()], shots: shots.clone(), failed: BTreeMap::new(), marks: saved, pairs: Default::default(), edits: edits.clone() });
     }
     app.store.set_last_root(&root);
     app.library.opened(&app, &root);
@@ -196,7 +209,7 @@ fn open(path: String, session: Option<bool>, app: Shared) -> Result<Opened, Stri
     let (a, list) = (app.inner().clone(), shots.clone());
     std::thread::spawn(move || run_analysis(&a, turn, &root, &list));
     let crashed = app.crashed.swap(false, Ordering::SeqCst);
-    Ok(Opened { root: path, turn, shots, errors, marks, restorable, legacy, stale, gone, grown, crashed })
+    Ok(Opened { root: path, turn, shots, errors, marks, edits, restorable, legacy, stale, gone, grown, crashed })
 }
 
 fn run_analysis(app: &App, turn: u64, root: &std::path::Path, shots: &[Shot]) {
@@ -443,16 +456,6 @@ struct Saved {
     shot: Shot,
 }
 
-/// Zapisuje kadr jako nowy plik obok oryginału, ocenia go i dopisuje do otwartego katalogu.
-#[tauri::command(async)]
-fn save_crop(turn: u64, id: usize, crop: Crop, app: Shared) -> Result<Saved, String> {
-    let _operation = lock(&app.operation);
-    let (root, file) = jpg(&app, turn, id)?;
-    let _task = log::task(format!("zapis kadru {}", root.join(&file.rel).display()));
-    let path = crop::save(&root.join(&file.rel), &crop)?;
-    append(&app, root, path)
-}
-
 /// Dopisuje zapisaną kopię do otwartego katalogu razem z oceną. Wołający trzyma blokadę `operation`.
 fn append(app: &App, root: PathBuf, path: PathBuf) -> Result<Saved, String> {
     let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().into_owned();
@@ -478,15 +481,17 @@ const QUICK: u32 = 1360;
 /// Podgląd i pomiar światła, liczone raz na zdjęcie.
 fn lit(app: &App, turn: u64, id: usize) -> Result<Arc<Lit>, String> {
     let (root, file) = jpg(app, turn, id)?;
+    let crop = edits::of(app, turn, id).and_then(|e| e.crop);
     let mut last = lock(&app.lit);
-    if let Some(l) = last.as_ref().filter(|l| l.root == root && l.file == file) {
+    if let Some(l) = last.as_ref().filter(|l| l.root == root && l.file == file && l.crop == crop) {
         return Ok(l.clone());
     }
     let noise = lock(&app.project).as_ref().and_then(|p| p.info.get(id)?.as_ref()?.noise);
     let (img, icc) = analyze::upright(&app.store.view(&root, &file)?.0)?;
     let img = analyze::screen(&img)?.unwrap_or(img);
+    let img = if let Some(c) = &crop { crop::cut(&img, c)? } else { img };
     let small = analyze::shrink_to(&img, QUICK)?.unwrap_or_else(|| img.clone());
-    let l = Arc::new(Lit { scene: Scene::new(&img, noise), around: light::Around::new(&img), file, root, img, small, icc });
+    let l = Arc::new(Lit { scene: Scene::new(&img, noise), around: light::Around::new(&img), file, crop, root, img, small, icc });
     *last = Some(l.clone());
     Ok(l)
 }
@@ -516,63 +521,24 @@ fn light_view(turn: u64, id: usize, light: Light, color: Color, quick: bool, app
     Ok(tauri::ipc::Response::new(analyze::encode_live(&img, l.icc.as_deref())?))
 }
 
-/// Zapisuje poprawione zdjęcie jako kopię albo w miejscu starego, które trafia do Kosza.
-#[tauri::command(async)]
-fn save_light(turn: u64, id: usize, light: Light, color: Color, over: bool, app: Shared) -> Result<Saved, String> {
-    let _operation = lock(&app.operation);
-    let grade = color::grade(&app, &light, &color)?;
-    let (root, file) = jpg(&app, turn, id)?;
-    let path = root.join(&file.rel);
-    let _task = log::task(format!("zapis korekty {}", path.display()));
-    if !over {
-        return append(&app, root, light::save(&path, &light, &grade)?);
-    }
-    // ocena w tle nie może później wpisać wyniku starego pliku
-    let before = lock(&app.project).as_ref().and_then(|p| p.info.get(id)?.clone()).ok_or("To zdjęcie nie ma jeszcze oceny. Spróbuj za chwilę.")?;
-    light::overwrite(&root, &file, &light, &grade).inspect_err(|e| log::write("BŁĄD", &format!("nadpisanie {}: {e}", path.display())))?;
-    log::write("KOREKTA", &format!("nadpisano {}, poprzednia wersja jest w Koszu", path.display()));
-    let (size, mtime) = scan::stat(&path).map_err(|e| format!("Zdjęcie jest zapisane, ale nie udało się go wczytać: {e}"))?;
-    let new = FileRef { size, mtime, ..file };
-    let rated = app.store.corrected(&root, &new, &before);
-    let mut p = lock(&app.project);
-    let p = p.as_mut().ok_or("Nie otwarto katalogu")?;
-    let old = p.shots[id].clone();
-    let shot = Shot { jpg: Some(new.clone()), ..old.clone() };
-    Arc::make_mut(&mut p.shots)[id] = shot.clone();
-    p.pairs.forget(id);
-    match rated {
-        Ok(a) => p.info[id] = Some(a),
-        Err(e) => {
-            log::write("BŁĄD", &format!("ocena {}: {e}", path.display()));
-            p.info[id] = None;
-            p.failed.insert(id, e);
-        }
-    }
-    // oznaczenie dotyczyło starego pliku, a zdjęcie jest to samo
-    if let Some(mark) = p.marks.get(&new.rel).and_then(|m| m.for_shot(&old)) {
-        p.marks.insert(new.rel.clone(), SavedMark::new(&shot, mark));
-        if let Err(e) = app.store.save_marks(&root, &p.marks, [&p.shots[id].source().rel]) {
-            log::write("BŁĄD", &format!("oznaczenie po nadpisaniu: {e}"));
-        }
-    }
-    Ok(Saved { rel: new.rel, shot })
-}
-
 #[tauri::command(async)]
 fn version() -> &'static str {
     update::VERSION
 }
 
-/// Numer nowszej wersji na GitHubie albo nic. Brak internetu to nie błąd, o którym trzeba mówić.
+/// Numer nowszej wersji na GitHubie albo nic. O braku internetu mówi tylko wtedy, gdy ktoś sam o to zapytał.
 #[tauri::command(async)]
-fn check_update(app: Shared) -> Option<String> {
-    let r = update::check().unwrap_or_else(|e| {
-        log::write("AKTUALIZACJA", &format!("nie udało się sprawdzić: {e}"));
-        None
-    });
+fn check_update(asked: Option<bool>, app: Shared) -> Result<Option<String>, String> {
+    let r = match update::check() {
+        Ok(r) => r,
+        Err(e) => {
+            log::write("AKTUALIZACJA", &format!("nie udało się sprawdzić: {e}"));
+            return if asked == Some(true) { Err(e) } else { Ok(None) };
+        }
+    };
     let version = r.as_ref().map(|r| r.version.clone());
     *lock(&app.release) = r;
-    version
+    Ok(version)
 }
 
 /// Pobiera nową wersję, robi kopię oznaczeń, podmienia plik programu i zamyka okno. Nowe otworzy się samo.
@@ -629,7 +595,8 @@ fn show_log() -> Result<usize, String> {
     shell::reveal(&[dir.join("photoselector.log")])
 }
 
-/// `/<rodzaj>/<tura>/<numer>`, rodzaj to `thumb`, `view` (rozmiar ekranu) lub `full`.
+/// `/<rodzaj>/<tura>/<numer>`, rodzaj to `thumb`, `view` (rozmiar ekranu) lub `full`, z poprawką, która czeka na zatwierdzenie.
+/// Przedrostki `o`, `c`, `t` i `m` opisuje `edits::part`.
 /// Z literą `l` na początku to zdjęcia z biblioteki, a zamiast tury jest numer uruchomienia.
 /// Z literą `d` to pliki pobrane z aparatu, a zamiast tury jest numer kolejki.
 fn locate<'a>(app: &App, path: &'a str) -> Option<(&'a str, PathBuf, FileRef)> {
@@ -652,6 +619,9 @@ fn image(app: &App, path: &str) -> Option<Vec<u8>> {
         return app.camera.import.thumb(at.parse().ok()?).map(|b| b.to_vec());
     }
     let (kind, root, file) = locate(app, path)?;
+    let mut at = path.trim_start_matches('/').split('/').skip(1);
+    let edit = if kind.starts_with(['l', 'd']) { None } else { edits::of(app, at.next()?.parse().ok()?, at.next()?.parse().ok()?) };
+    let (kind, edit) = edits::part(kind, edit);
     let path = root.join(&file.rel);
     let _task = log::task(format!("obraz {kind} {}", path.display()));
     let r = match kind {
@@ -666,6 +636,10 @@ fn image(app: &App, path: &str) -> Option<Vec<u8>> {
         "full" | "lfull" => analyze::full(&path),
         _ => return None,
     };
+    let r = r.and_then(|b| match edit {
+        Some(e) => edits::show(app, &b, e, kind == "full"),
+        None => Ok(b),
+    });
     r.map_err(|e| log::write("BŁĄD", &format!("obraz {kind} {}: {e}", path.display()))).ok()
 }
 
@@ -716,7 +690,7 @@ fn main() {
             rayon::spawn(move || {
                 // gotowy obraz to tylko odczyt pliku; na utworzenie nowego czeka się w kolejce
                 let small = path.starts_with("/lthumb/") || path.starts_with("/dthumb/");
-                let make = (small || ["/view/", "/lview/", "/dview/"].iter().any(|k| path.starts_with(k))) && locate(&app, &path).is_some_and(|(_, root, f)| if small { !app.store.thumb(&root, &f).exists() } else { !app.store.has_view(&root, &f) });
+                let make = (small || ["/view/", "/oview/", "/cview/", "/mview/", "/tview/", "/lview/", "/dview/"].iter().any(|k| path.starts_with(k))) && locate(&app, &path).is_some_and(|(_, root, f)| if small { !app.store.thumb(&root, &f).exists() } else { !app.store.has_view(&root, &f) });
                 let state = app.clone();
                 let job = move |wanted: bool| {
                     // awaria dekodera ma dać brak obrazu, a nie zapytanie bez odpowiedzi
@@ -748,7 +722,7 @@ fn main() {
                 });
             });
         })
-        .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, crop_ideas, save_crop, light_plan, light_view, save_light, color::color_styles, color::color_sheet, color::color_plan, color::lut_load, color::lut_remove, color::lut_undo, fullscreen, version, check_update, install_update, release_page, report, show_log,
+        .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, crop_ideas, light_plan, light_view, edits::set_edits, edits::edit_view, edits::match_plan, edits::approve, edits::approve_state, edits::approve_stop, edits::approve_check, sign::sign_list, sign::sign_file, sign::sign_add, sign::sign_remove, sign::sign_undo, sign::sign_ground, color::color_styles, color::color_sheet, color::color_plan, color::lut_load, color::lut_remove, color::lut_undo, fullscreen, version, check_update, install_update, release_page, report, show_log,
             library::library, library::library_refresh, library::library_add, library::library_main, library::library_remove, library::library_heart, library::library_star, library::library_shot, library::library_reveal, library::library_adopt, library::library_forget,
             library::transfer_check, library::transfer, library::transfer_undo, library::transfer_close, library::library_purge, library::library_purge_raws, library::library_session, library::library_purge_session, library::library_restore, library::library_undrop,
             backup::backup_save, backup::backup_open, backup::backup_load,

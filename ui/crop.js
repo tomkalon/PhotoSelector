@@ -84,10 +84,12 @@ function draw() {
   $('cropPick').textContent = C.pick ? IDEAS[C.pick][0] : C.touched ? 'Twój kadr' : C.ideas ? 'Dobrany kadr' : 'Propozycje';
   $('cropBest').hidden = !C.pick || C.pick !== C.best;
   $('cropSaid').textContent = C.said;
-  $('cropNote').textContent = whole() ? 'Zdjęcie się nie zmieni i nie powstanie żadna kopia.' : C.note;
+  const old = hasCrop(S.edits[C.id]);
+  $('cropNote').textContent = whole() ? old ? 'Zdjęcie wróci do całego kadru.' : 'Zdjęcie się nie zmieni.' : C.note;
   $('cropSave').disabled = C.wait;
-  $('cropSave').textContent = whole() ? 'Zostaw, jak jest' : 'Zapisz kopię';
-  $('cropSave').title = whole() ? 'Zamknij bez zapisu (Enter)' : 'Zapisz (Enter)';
+  $('cropCopy').disabled = C.wait || whole();
+  $('cropSave').textContent = whole() ? old ? 'Usuń kadr' : 'Zostaw, jak jest' : 'Zastosuj';
+  $('cropSave').title = whole() ? 'Zamknij (Enter)' : 'Zostaw kadr do zatwierdzenia (Enter)';
   put($('cropIdeas'), strip());
   for (const b of $('cropIdeas').children) { b.setAttribute('aria-pressed', !!C.pick && b.dataset.idea === C.pick); b.disabled = !C.ideas; }
 }
@@ -96,7 +98,7 @@ function strip() {
   const { W, H } = C, pc = v => (v * 100).toFixed(2) + '%';
   // zanim przyjdą propozycje, puste pola trzymają miejsce
   const list = C.ideas ?? Array.from({ length: 7 }, () => ({ r: { w: W, h: H } }));
-  return list.map(({ kind, r }) => `<button${kind ? ` data-idea="${kind}" aria-label="${IDEAS[kind][0]}${kind === C.best ? ', polecany' : ''}"` : ' aria-hidden="true"'} style="--q:${(r.w / r.h).toFixed(4)}"><span class="shot${kind && kind === C.best ? ' best' : ''}">${kind ? `<img alt="" draggable="false" src="${url('thumb', C.id)}" style="width:${pc(W / r.w)};height:${pc(H / r.h)};left:${pc(.5 - r.x / r.w)};top:${pc(.5 - r.y / r.h)};transform:translate(-50%,-50%) rotate(${r.a}deg)">` : ''}</span>${kind ? IDEAS[kind][0] : '&nbsp;'}</button>`).join('');
+  return list.map(({ kind, r }) => `<button${kind ? ` data-idea="${kind}" aria-label="${IDEAS[kind][0]}${kind === C.best ? ', polecany' : ''}"` : ' aria-hidden="true"'} style="--q:${(r.w / r.h).toFixed(4)}"><span class="shot${kind && kind === C.best ? ' best' : ''}">${kind ? `<img alt="" draggable="false" src="${url('tthumb', C.id)}" style="width:${pc(W / r.w)};height:${pc(H / r.h)};left:${pc(.5 - r.x / r.w)};top:${pc(.5 - r.y / r.h)};transform:translate(-50%,-50%) rotate(${r.a}deg)">` : ''}</span>${kind ? IDEAS[kind][0] : '&nbsp;'}</button>`).join('');
 }
 const placed = ({ angle: a, x, y, w, h }) => settle({ a, x: x * C.W, y: y * C.H, w: w * C.W, h: h * C.H });
 const turned = a => a ? `Wyprostowano o ${decimal(Math.abs(a))}°.` : '';
@@ -155,37 +157,41 @@ async function auto() {
 }
 
 function openCrop(id) {
-  const x = S.shots[id], a = S.info[id], k = aspect(id);
+  const x = S.shots[id], a = S.info[id], k = fullAspect(id), old = S.edits[id]?.crop;
   if (!x?.jpg) return;
   // bez oceny nie znamy rozmiaru w pikselach, ale proporcje wystarczą
   C = { id, W: a?.width ?? 6000 * Math.min(1, k), H: a?.height ?? 6000 / Math.max(1, 1 / k) / k, ratio: '', tall: k < 1, said: '', seq: 0, touched: false, note: '', ideas: null, best: '', pick: '', faces: 0 };
   C.r = largest(0); base();
   S.zoom = null;
-  $('cropPhoto').src = $('cropResult').firstElementChild.src = url('view', id);
+  $('cropPhoto').src = $('cropResult').firstElementChild.src = url('tview', id);
   $('cropName').textContent = x.name;
-  const old = S.shots.filter(s => !s.raw && s.time === x.time && s.name.startsWith(x.name + '_kadr') && /^\d*$/.test(s.name.slice(x.name.length + 5))).length;
-  C.note = 'Kopia trafi do folderu ze zdjęciem, a oryginał zostanie bez zmian.' + (old ? ` Zapisane wcześniej: ${pl(old, 'kadr', 'kadry', 'kadrów')}.` : '');
+  const copies = S.shots.filter(s => !s.raw && s.time === x.time && s.name.startsWith(x.name + '_kadr') && /^\d*$/.test(s.name.slice(x.name.length + 5))).length;
+  C.note = '„Zastosuj” zostawia plik bez zmian. Kadr poczeka na zatwierdzenie w „Poprawki”.' + (copies ? ` Zapisane wcześniej: ${pl(copies, 'kadr', 'kadry', 'kadrów')}.` : '');
   $('crop').hidden = false;
   $('crop').focus();
   $('cropIdeas').scrollLeft = 0;
   propose();
+  if (old) {
+    // kadr wybrany wcześniej jest ważniejszy niż propozycja
+    C.seq++;
+    const w = old.w * C.W, h = old.h * C.H, q = Math.max(w / h, h / w), near = v => Math.abs(q / v - 1) < .01;
+    C.tall = w < h;
+    C.ratio = near(Math.max(C.W / C.H, C.H / C.W)) ? '' : RATIOS.find(([v]) => +v && near(+v))?.[0] ?? 'free';
+    C.said = 'To kadr, który czeka na zatwierdzenie.';
+    set(placed(old));
+  }
 }
 function closeCrop() { C = null; $('crop').hidden = true; render(); }
-async function saveCrop() {
+/** `copy`: od razu zapisuje osobny plik, bez czekania na zatwierdzenie. */
+async function saveCrop(copy = false) {
   if (C.wait) return;
-  if (whole()) return closeCrop();
-  const { r, W, H, id } = C, turn = S.turn;
+  const { r, W, H, id } = C, old = S.edits[id], full = whole();
+  if (full && (copy || !hasCrop(old))) return closeCrop();
   C.wait = true; draw();
+  const edit = { ...old, crop: full ? null : { angle: r.a, x: r.x / W, y: r.y / H, w: r.w / W, h: r.h / H }, auto_crop: false };
   try {
-    await busy('Zapisuję i oceniam kadr', async () => {
-      const { rel, shot } = await invoke('save_crop', { turn, id, crop: { angle: r.a, x: r.x / W, y: r.y / H, w: r.w / W, h: r.h / H } });
-      S.shots.push(shot);
-      // pokazujemy kadr z oceną, a w porównaniu obok niego oryginał
-      S.cur = shot.id; S.other = id;
-      topVersion(shot.id);
-      S.note = `Zapisano kadr obok oryginału: ${rel}`;
-      await refresh();
-    });
+    if (copy) await saveOne(id, edit, false);
+    else await applyEdits([[id, edit]], full ? `Zdjęcie ${S.shots[id].name} jest znów w całości.` : `Kadr zdjęcia ${S.shots[id].name} czeka w „Poprawki”. Plik na dysku jest bez zmian.`);
     closeCrop();
   } catch (e) {
     report('zapis kadru: ' + e);
@@ -239,13 +245,14 @@ $('crop').addEventListener('click', e => {
   else if ('ratio' in b.dataset) { C.ratio = b.dataset.ratio; C.said = ''; shape(); }
   else if (b.id === 'cropSwap') { C.tall = !C.tall; shape(); }
   else if (b.id === 'cropSave') saveCrop();
+  else if (b.id === 'cropCopy') saveCrop(true);
   else if (b.id === 'cropCancel') closeCrop();
 });
 $('cropAngle').addEventListener('input', e => { C.seq++; rotate(+e.target.value); });
 $('cropAngle').addEventListener('dblclick', () => { C.seq++; rotate(0); });
 document.addEventListener('keydown', e => {
   if (!C || C.wait || e.ctrlKey || e.altKey || e.metaKey) return;
-  const k = e.key.toLowerCase(), act = { escape: closeCrop, enter: saveCrop, a: () => choose(C.best), arrowleft: () => rotate(C.r.a - .1), arrowright: () => rotate(C.r.a + .1) }[k];
+  const k = e.key.toLowerCase(), act = { escape: closeCrop, enter: () => saveCrop(), a: () => choose(C.best), arrowleft: () => rotate(C.r.a - .1), arrowright: () => rotate(C.r.a + .1) }[k];
   // przycisk i suwak same obsługują swoje klawisze
   if (!act || k === 'enter' && e.target.closest('button') || k.startsWith('arrow') && e.target.id === 'cropAngle') return;
   if (k !== 'escape' && k !== 'a') C.seq++;

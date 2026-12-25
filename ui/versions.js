@@ -1,6 +1,6 @@
 'use strict';
 /*
- * Wersje jednego zdjęcia: oryginał i zapisane z niego kadry oraz korekty. Wspólne dla biblioteki i selekcji.
+ * Wersje jednego zdjęcia: oryginał i zapisane z niego kadry, korekty oraz kopie ze znakiem wodnym. Wspólne dla biblioteki i selekcji.
  * Rozłożone leżą obok siebie w jednej ramce, a zwinięte są jednym kafelkiem z przełącznikiem.
  * `all`: czy domyślnie zwijać, `except`: zdjęcia ustawione odwrotnie, `shown`: wersja na wierzchu wybrana ręcznie.
  */
@@ -17,7 +17,7 @@ const keepVersions = () => {
   try { localStorage.setItem('versions', JSON.stringify({ all: V.all, except: last(V.except), shown: last(V.shown) })); } catch { /* bez zapisu działa do zamknięcia */ }
 };
 
-const COPY = /^(.+)_(kadr|korekta)\d*$/i;
+const COPY = /^(.+)_(kadr|korekta|znak)\d*$/i;
 /** Kopie z listy i ich oryginały: Map(kopia → oryginał). Kopia kopii też należy do pierwszego zdjęcia. */
 function origins(list) {
   const out = new Map(), names = new Map(), copies = list.filter(x => !x.raw && COPY.test(x.name));
@@ -56,12 +56,13 @@ function showVersion(key, x) { V.shown.delete(key); V.shown.set(key, x.name); ke
 /** Wersja na wierzchu: wybrana ręcznie, a bez wyboru ostatnia nieodrzucona. */
 const front = (kin, key, dropped) => kin.find(x => x.name === V.shown.get(key)) ?? kin.findLast(x => !dropped(x)) ?? kin.at(-1);
 
+const KINDS = { kadr: 'Kadr', korekta: 'Korekta', znak: 'Ze znakiem' };
 /** „Oryginał”, „Kadr”, „Korekta 2”. */
 function versionName(kin, x) {
   const kind = y => !y.raw && COPY.exec(y.name)?.[2].toLowerCase(), k = kind(x);
   if (!k) return 'Oryginał';
   const same = kin.filter(y => kind(y) === k), n = same.indexOf(x);
-  return (k === 'kadr' ? 'Kadr' : 'Korekta') + (n ? ' ' + (n + 1) : '');
+  return KINDS[k] + (n ? ' ' + (n + 1) : '');
 }
 const versionsWord = n => pl(n, 'wersja', 'wersje', 'wersji');
 /** Różnica punktów względem oryginału. */
