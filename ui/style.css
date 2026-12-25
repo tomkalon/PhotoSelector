@@ -380,6 +380,8 @@ input[type=range]:focus-visible::-webkit-slider-thumb{outline:2px solid #fff;out
 /* Szczegóły */
 #side{position:absolute;z-index:10;right:20px;top:0;bottom:94px;width:360px;overflow-y:auto;overflow-wrap:anywhere;padding:22px;border-radius:26px;display:flex;flex-direction:column;gap:18px;scrollbar-width:thin}
 #side>div+div{padding-top:16px;border-top:1px solid rgba(255,255,255,.12)}
+#side .where{margin-top:8px;font-size:13px;color:#c9ccd2;user-select:text}
+#side [data-show]{width:100%;margin:10px 0}
 #side h2{font-size:16px;margin-bottom:6px}
 #side .title{display:flex;align-items:center;justify-content:space-between}
 #side .title h2{font-size:20px;margin:0}

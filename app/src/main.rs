@@ -372,24 +372,24 @@ fn restore(turn: u64, app: Shared) -> Result<(usize, Option<String>), String> {
     Ok((n, app.store.save_marks(&p.root, &p.marks, &keys).err().or(forget)))
 }
 
-/// Pełne ścieżki RAW-ów podanych ujęć, a gdy RAW-a nie ma, JPG-ów. Interfejs podaje tylko numery.
-fn paths(app: &App, turn: u64, ids: &[usize]) -> Result<Vec<PathBuf>, String> {
+/// Pełne ścieżki podanych ujęć: z `raw` RAW-y, a gdy RAW-a nie ma, JPG-i; bez `raw` pliki, które widać. Interfejs podaje tylko numery.
+fn paths(app: &App, turn: u64, ids: &[usize], raw: bool) -> Result<Vec<PathBuf>, String> {
     let p = lock(&app.project);
     let p = p.as_ref().filter(|_| app.turn.load(Ordering::SeqCst) == turn).ok_or("Katalog jest właśnie wczytywany ponownie")?;
     ids.iter().map(|i| {
         let s = p.shots.get(*i).ok_or("Nieznane zdjęcie")?;
-        Ok(p.root.join(&s.raw.as_ref().unwrap_or(s.source()).rel))
+        Ok(p.root.join(&s.raw.as_ref().filter(|_| raw).unwrap_or(s.source()).rel))
     }).collect()
 }
 
 #[tauri::command(async)]
-fn reveal(turn: u64, ids: Vec<usize>, app: Shared) -> Result<usize, String> {
-    shell::reveal(&paths(&app, turn, &ids)?)
+fn reveal(turn: u64, ids: Vec<usize>, raw: bool, app: Shared) -> Result<usize, String> {
+    shell::reveal(&paths(&app, turn, &ids, raw)?)
 }
 
 #[tauri::command(async)]
 fn edit(turn: u64, id: usize, app: Shared) -> Result<(), String> {
-    paths(&app, turn, &[id])?.first().map_or(Ok(()), |p| shell::open(p))
+    paths(&app, turn, &[id], true)?.first().map_or(Ok(()), |p| shell::open(p))
 }
 
 /// Propozycja kadru, liczona z podglądu dopiero po otwarciu kadrowania.

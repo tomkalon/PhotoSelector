@@ -262,7 +262,13 @@ async function late(browser) {
   assert.ok((await page.locator('#side').textContent()).includes('Twarze ostre.'));
   await page.keyboard.press('ArrowRight');
   assert.ok((await page.locator('#side').textContent()).includes('2 z 3 twarzy'));
-  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/faces.png' });
+  // pełna ścieżka folderu i Eksplorator z zaznaczonym JPG, bez zmiany oznaczeń
+  assert.deepEqual(await page.locator('#side .where').allTextContents(), ['C:\\Zdjęcia\\JPG', 'C:\\Zdjęcia\\RAW']);
+  assert.ok((await page.locator('#side').textContent()).includes('DSCF2001.JPG'));
+  assert.deepEqual(await page.evaluate(() => { const old = S.root, jpg = S.shots[0].jpg; S.root = 'D:\\'; S.shots[0].jpg = { rel: 'a.JPG', size: 1 }; const r = placesOf(0).map(x => x[0]); S.root = old; S.shots[0].jpg = jpg; return r; }), ['D:\\', 'D:\\RAW']);
+  await page.click('#side [data-show]');
+  assert.deepEqual((await calls('reveal')).at(-1), { turn: 1, ids: [1], raw: false });
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) { await page.locator('#side [data-show]').scrollIntoViewIfNeeded(); await page.screenshot({ path: 'target/faces.png' }); }
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
   assert.ok((await page.locator('.scores').textContent()).includes('Liczy się: ostrość 75%, ekspozycja 25%.'));
@@ -291,7 +297,7 @@ async function late(browser) {
   await page.click('[data-open="3"]');
   await page.click('#revealAll');
   assert.deepEqual((await calls('edit')).map(a => a.id), [3]);
-  assert.deepEqual((await calls('reveal')).map(a => a.ids), [[3, 6]]);
+  assert.deepEqual((await calls('reveal')).slice(1).map(a => [a.ids, a.raw]), [[[3, 6], true]]);
   // błąd widać na ekranie i w dzienniku
   await page.evaluate(() => window.failReveal = true);
   await page.click('[data-reveal="6"]');

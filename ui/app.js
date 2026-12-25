@@ -13,6 +13,15 @@ const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.sho
 const key = id => (S.shots[id].jpg || S.shots[id].raw).rel;
 const markOf = id => S.marks[key(id)];
 const MARKS = { drop: 'Odrzucone', keep: 'Zostaje', edit: 'Do edycji' };
+/** Pliki ujęcia według folderów: [pełna ścieżka folderu, pliki]. */
+function placesOf(id) {
+  const by = new Map();
+  for (const f of files(id)) {
+    const at = f.rel.lastIndexOf('\\'), dir = at < 0 ? S.root : S.root.replace(/\\$/, '') + '\\' + f.rel.slice(0, at);
+    by.set(dir, [...by.get(dir) ?? [], { ...f, name: f.rel.slice(at + 1) }]);
+  }
+  return [...by];
+}
 const files = id => [S.shots[id].jpg, S.shots[id].raw].filter(Boolean);
 /** Pliki, które trafią do Kosza. RAW zostaje tylko wtedy, gdy wyłączono usuwanie par. Tak samo liczy `Shot::doomed`. */
 const doomed = id => S.pairs || !S.shots[id].jpg ? files(id) : [S.shots[id].jpg];
@@ -339,7 +348,8 @@ function renderDetails(ids, list) {
   ${compare ? `<h2 class="second">Ocena zdjęcia B</h2><p>${esc(why(ids[1], list))}</p>` : ''}</div>
   <div><h2>${compare ? 'Pliki zdjęcia A' : 'Pliki tego ujęcia'}</h2>
   <p class="dim">${[x.camera, a && `${a.width} × ${a.height}`].filter(Boolean).map(esc).join(', ')}</p>
-  ${files(S.cur).map(f => `<div class="row"><span>${esc(f.rel)}</span><span>${mb(f.size)}</span></div>`).join('')}
+  ${placesOf(S.cur).map(([dir, list]) => `<p class="where">${esc(dir)}</p>${list.map(f => `<div class="row"><span>${esc(f.name)}</span><span>${mb(f.size)}</span></div>`).join('')}`).join('')}
+  <button class="soft" data-show="${S.cur}" title="Otwórz ten folder w Eksploratorze z zaznaczonym zdjęciem">Pokaż w folderze</button>
   <p class="dim">${x.jpg && x.raw ? 'Oznaczenie obejmuje oba pliki.' : x.jpg ? 'Bez pliku RAW.' : 'Podgląd z RAW-a, bez JPG.'}</p>${x.warning ? `<p class="note">${esc(x.warning)}</p>` : ''}</div>
   ${x.copies.length ? `<div><h2>Inne wersje</h2>${x.copies.map(c => `<div class="row"><span>${esc(c)}</span></div>`).join('')}<p class="dim">Te pliki zostaną na dysku.</p></div>` : ''}`);
   $('help').open = !!S.help;
@@ -684,9 +694,9 @@ function dropLonely(kind) {
   change(lonely()[kind].filter(i => !markOf(i)).map(i => [i, 'drop']));
   render();
 }
-async function reveal(ids) {
+async function reveal(ids, raw = true) {
   try {
-    const skipped = await invoke('reveal', { turn: S.turn, ids });
+    const skipped = await invoke('reveal', { turn: S.turn, ids, raw });
     if (skipped) { S.note = `Pliki są w wielu folderach. Nie otwarto jeszcze ${skipped}.`; render(); }
   } catch (e) { showError(e); }
 }
@@ -967,6 +977,7 @@ document.addEventListener('click', e => {
   else if (d.edit) toEdit(+d.edit);
   else if (d.open) invoke('edit', { turn: S.turn, id: +d.open }).catch(showError);
   else if (d.reveal) reveal([+d.reveal]);
+  else if (d.show) reveal([+d.show], false);
   else if (d.lonely) dropLonely(d.lonely);
   else if (b.id === 'revealAll') reveal(marked('edit').filter(i => S.shots[i].raw));
   else if (b.id === 'copySave') saveCopy();

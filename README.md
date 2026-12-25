@@ -96,7 +96,8 @@ Krzyżyk i ptaszek na zdjęciach od razu odrzucają je lub zostawiają; na miejs
 lub naciśnij spację, aby porównać ten sam fragment w powiększeniu 100%.
 
 Narzędzia na dużym zdjęciu: powiększenie, mapa ostrości (im większa kropka, tym ostrzejszy fragment),
-linie kompozycji, kadrowanie oraz szczegóły z pełnymi wynikami i listą plików.
+linie kompozycji, kadrowanie oraz szczegóły (**I**) z pełnymi wynikami, listą plików i ścieżką ich folderu.
+**Pokaż w folderze** otwiera go w Eksploratorze z zaznaczonym zdjęciem.
 
 Nad listą serii są ikony składowych oceny, sposób łączenia zdjęć w serie (ścisłe, zwykłe, luźne)
 i kolejność. Nazwa ikony pojawia się po najechaniu. Skróty klawiszowe, filtr serii i dziennik są
