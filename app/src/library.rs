@@ -1177,6 +1177,135 @@ fn purge_raws(app: &App, ids: &[u32]) -> Result<trashing::Report, String> {
     Ok(rep)
 }
 
+/// Co zniknie z dysku razem z sesją i o czym trzeba przed tym powiedzieć.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Whole {
+    shots: usize,
+    files: usize,
+    size: u64,
+    keep: usize,
+    edit: usize,
+    fav: usize,
+    /// Pliki, które nie są zdjęciami z tej sesji. Zostają.
+    others: usize,
+    /// Osobne sesje w podfolderach. Też zostają.
+    inner: usize,
+    /// Folder zniknie, bo nic w nim nie zostanie.
+    folder: bool,
+    /// W Koszu brakuje miejsca, więc Windows skasuje z niego na stałe najstarsze pliki.
+    crowded: bool,
+}
+
+/// Tyle wpisów w folderze najwyżej przeglądamy, bo sesją może być też główny folder dysku.
+const LOOK: usize = 50_000;
+
+/// Pliki, które idą do Kosza razem albo wcale.
+type Groups = Vec<Vec<FileRef>>;
+
+/// Sesja i jej pliki do usunięcia: pary, kopie i pliki XMP. Najpierw sprawdza, czy w ogóle wolno ją ruszyć.
+fn whole(app: &App, id: u32) -> Result<(Whole, PathBuf, Vec<Shot>, Groups), String> {
+    if app.library.working() {
+        return Err("Poczekaj na koniec przenoszenia zdjęć.".into());
+    }
+    if app.camera.working() {
+        return Err("Najpierw zakończ połączenie z aparatem.".into());
+    }
+    let v = lock(&app.library.view).clone();
+    let at = v.sessions.iter().position(|s| s.id == id).ok_or("Nie ma już tej sesji")?;
+    let Shown { root, shots, .. } = &v.sessions[at];
+    let place = &v.data.places[v.data.sessions[at].place];
+    if place.gone || moves::vanished(root) {
+        return Err("Nie ma już folderu z tą sesją".into());
+    }
+    if place.offline || !root.is_dir() {
+        return Err("Dysk z tą sesją jest odłączony".into());
+    }
+    let mut seen = HashSet::new();
+    let mut groups = Groups::new();
+    let extra = |path: &Path| -> Option<FileRef> {
+        let (size, mtime) = scan::stat(path).ok()?;
+        Some(FileRef { rel: path.strip_prefix(root).ok()?.to_string_lossy().into_owned(), size, mtime })
+    };
+    for s in shots {
+        // rozmiar i data z listy, żeby plik zmieniony od czasu wczytania został na miejscu
+        let own = s.files().flat_map(|f| std::iter::once(f.clone()).chain(transfer::sidecars(&root.join(&f.rel)).into_iter().filter_map(|p| extra(&p)))).collect();
+        let copies = s.copies.iter().map(|rel| root.join(rel)).map(|p| std::iter::once(p.clone()).chain(transfer::sidecars(&p)).filter_map(|p| extra(&p)).collect());
+        for group in std::iter::once::<Vec<FileRef>>(own).chain(copies) {
+            groups.push(group.into_iter().filter(|f| seen.insert(library::low(&root.join(&f.rel)))).collect());
+        }
+    }
+    groups.retain(|g| !g.is_empty());
+    let nested: HashSet<String> = v.sessions.iter().filter(|s| s.id != id && s.root.starts_with(root)).map(|s| library::low(&s.root)).collect();
+    let others = walkdir::WalkDir::new(root).into_iter().filter_entry(|e| e.depth() == 0 || !nested.contains(&library::low(e.path()))).take(LOOK).flatten()
+        .filter(|e| !e.file_type().is_dir() && !seen.contains(&library::low(e.path()))).count();
+    let size = groups.iter().flatten().map(|f| f.size).sum();
+    let rows = || v.data.shots.iter().filter(|r| r.2 == at);
+    let marked = |m| rows().filter(|r| r.7 == Some(m)).count();
+    let w = Whole {
+        shots: shots.len(), files: groups.iter().map(Vec::len).sum(), size, keep: marked(Mark::Keep), edit: marked(Mark::Edit), fav: rows().filter(|r| r.8).count(),
+        others, inner: nested.len(), folder: others == 0 && nested.is_empty() && !fixed(&v, root), crowded: trashing::crowded(root, size)?,
+    };
+    Ok((w, root.clone(), shots.clone(), groups))
+}
+/// Folder z listy biblioteki i katalog główny zostają nawet puste. Tak samo foldery, w których leżą.
+fn fixed(v: &View, dir: &Path) -> bool {
+    v.data.places.iter().map(|p| &p.path).chain(&v.data.main).any(|p| Path::new(&library::low(p)).starts_with(library::low(dir)))
+}
+
+/// Dane do pytania przed usunięciem sesji. Niczego nie zmienia.
+#[tauri::command(async)]
+pub fn library_session(id: u32, app: Shared) -> Result<Whole, String> {
+    Ok(whole(&app, id)?.0)
+}
+
+/// Przenosi do Kosza wszystkie zdjęcia sesji. `files` i `size` to liczby, na które zgodził się użytkownik.
+#[tauri::command(async)]
+pub fn library_purge_session(id: u32, files: usize, size: u64, app: Shared) -> Result<trashing::Report, String> {
+    let rep = purge_session(&app, id, files, size)?;
+    refresh(app.inner());
+    Ok(rep)
+}
+
+fn purge_session(app: &App, id: u32, files: usize, size: u64) -> Result<trashing::Report, String> {
+    let _operation = lock(&app.operation);
+    let (w, root, shots, groups) = whole(app, id)?;
+    if (w.files, w.size) != (files, size) {
+        return Err("Sesja zmieniła się w międzyczasie. Niczego nie usunięto.".into());
+    }
+    let _task = log::task(format!("przenoszenie do Kosza całej sesji {}, plików {files}", root.display()));
+    let mut rep = trashing::to_bin_all(&[(&root, &groups)])?;
+    if !rep.moved.is_empty() {
+        let moved: HashSet<PathBuf> = rep.moved.iter().map(PathBuf::from).collect();
+        let gone: Vec<String> = shots.iter().filter(|s| s.jpg.as_ref().is_some_and(|f| moved.contains(&root.join(&f.rel)))).filter_map(Shot::identity).collect();
+        // Oznaczenia zostają zapisane przy ścieżkach, więc wrócą ze zdjęciami także po przywróceniu ich w Koszu Windows.
+        *lock(&app.library.binned) = (!rep.items.is_empty()).then(|| Binned { items: std::mem::take(&mut rep.items), raws: false, shots: vec![], gone: gone.clone() });
+        if let Err(e) = app.store.change_history(|h| h.extend(gone.into_iter().map(|i| (i, Fate::Gone)))) {
+            rep.warnings.push(e);
+        }
+        sweep(&root, &moved, |dir| fixed(&lock(&app.library.view), dir));
+        unlist(app, &moved);
+    }
+    tell(&rep);
+    Ok(rep)
+}
+
+/// Sprząta po sesji puste foldery. `remove_dir` nigdy nie usuwa folderu, w którym coś jest.
+fn sweep(root: &Path, moved: &HashSet<PathBuf>, stays: impl Fn(&Path) -> bool) {
+    let emptied: HashSet<&Path> = moved.iter().filter_map(|p| p.parent()).collect();
+    // gdy nie zostało nic poza folderami, znikają też te, które były puste od początku
+    let bare = walkdir::WalkDir::new(root).into_iter().take(LOOK).all(|e| e.is_ok_and(|e| e.file_type().is_dir()));
+    let dirs: Vec<PathBuf> = if bare {
+        walkdir::WalkDir::new(root).contents_first(true).into_iter().flatten().map(|e| e.into_path()).collect()
+    } else {
+        let mut dirs: Vec<PathBuf> = emptied.into_iter().filter(|d| *d != root).map(Path::to_path_buf).collect();
+        dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+        dirs
+    };
+    for dir in dirs.iter().filter(|d| !stays(d)) {
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
 /// Przywraca ostatnio wyrzucone z biblioteki pliki i ich oznaczenia.
 #[tauri::command(async)]
 pub fn library_restore(app: Shared) -> Result<(usize, Option<String>), String> {
@@ -1336,6 +1465,70 @@ mod tests {
         std::fs::remove_file(&jpg).unwrap();
         let rep = purge_raws(&app, &shown(Some(Mark::Keep))).unwrap();
         assert!(rep.moved.is_empty() && rep.failed.len() == 1 && place.join("a").join("x.raf").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Cała sesja znika razem z kopiami i XMP, a wraca z oznaczeniami. Cudze pliki i inne sesje zostają.
+    #[test]
+    fn a_whole_session_goes_to_the_bin_and_comes_back() {
+        let dir = std::env::temp_dir().join(format!("photoselector-ses-{}-{}", std::process::id(), now()));
+        let place = dir.join("zdjecia");
+        let write = |rel: &str, second: u8| {
+            let path = place.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, if rel.ends_with("xmp") || rel.ends_with("mp4") { b"x".to_vec() } else { photo(rel.ends_with("raf"), second) }).unwrap();
+        };
+        let own = ["las/JPG/1.jpg", "las/RAW/1.raf", "las/RAW/1.xmp", "las/JPG/1.jpg.xmp", "las/Kopia/1.jpg", "las/JPG/1_korekta.jpg", "las/JPG/2.jpg"];
+        for f in own {
+            write(f, if f.ends_with("2.jpg") { 2 } else { 1 });
+        }
+        write("inna/3.jpg", 3);
+        std::fs::create_dir_all(place.join("las/Pusty")).unwrap();
+        let app = App::new(store::Store::new(dir.join("dane")).unwrap(), 1, false).unwrap();
+        app.library.change(&app, |s| { s.add(&place); }).unwrap();
+        app.library.scan(&app);
+        let id = |name: &str| lock(&app.library.view).sessions.iter().find(|s| s.root.ends_with(name)).map(|s| s.id);
+        let there = || own.iter().filter(|f| place.join(f).exists()).count();
+        let pair = ["las/JPG/1.jpg", "las/RAW/1.raf"].map(|f| place.join(f.replace('/', "\\")));
+        app.store.place_marks(&place.join("las"), &[(pair[0].clone(), Some(placed(Mark::Edit, &pair)))]).unwrap();
+        app.library.build(&app);
+        let las = id("las").unwrap();
+        let w = whole(&app, las).unwrap().0;
+        assert_eq!((w.shots, w.files, w.keep, w.edit, w.others, w.inner, w.folder), (3, 7, 0, 1, 0, 0, true));
+        // bez zgody na te same liczby nic się nie dzieje
+        assert!(purge_session(&app, las, 6, w.size).is_err() && purge_session(&app, las, 7, w.size + 1).is_err() && there() == 7);
+
+        let rep = purge_session(&app, las, w.files, w.size).unwrap();
+        assert!(rep.moved.len() == 7 && rep.failed.is_empty() && rep.warnings.is_empty(), "{rep:?}");
+        assert!(!place.join("las").exists() && place.join("inna/3.jpg").exists() && id("las").is_none());
+        assert_eq!(unbin(&app).unwrap(), (7, None));
+        app.library.scan(&app);
+        assert_eq!((there(), id("las")), (7, Some(las)));
+        assert_eq!(whole(&app, las).unwrap().0, w);
+
+        // film i sesja w podfolderze zostają, więc folder też
+        write("las/film.mp4", 0);
+        write("las/Wybrane/4.jpg", 4);
+        app.library.scan(&app);
+        let w = whole(&app, las).unwrap().0;
+        assert_eq!((w.files, w.others, w.inner, w.folder), (7, 1, 1, false));
+        // plik zmieniony od czasu wczytania listy też
+        std::fs::write(place.join("las/JPG/2.jpg"), b"nowsze").unwrap();
+        let rep = purge_session(&app, las, w.files, w.size).unwrap();
+        assert_eq!((rep.moved.len(), rep.failed.len(), there()), (6, 1, 1));
+        assert!(place.join("las/film.mp4").exists() && place.join("las/Wybrane/4.jpg").exists() && place.join("las/JPG/2.jpg").exists() && !place.join("las/RAW").exists());
+        assert_eq!(unbin(&app).unwrap(), (6, None));
+        assert_eq!(there(), 7);
+
+        // zdjęcia wprost w folderze biblioteki: sam folder zostaje
+        write("5.jpg", 5);
+        app.library.scan(&app);
+        let top = lock(&app.library.view).sessions.iter().find(|s| s.root == place).unwrap().id;
+        let w = whole(&app, top).unwrap().0;
+        assert_eq!((w.files, w.inner, w.folder), (1, 3, false));
+        purge_session(&app, top, 1, w.size).unwrap();
+        assert!(!place.join("5.jpg").exists() && place.join("inna/3.jpg").exists() && there() == 7);
+        assert_eq!(unbin(&app).unwrap(), (1, None));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

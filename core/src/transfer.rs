@@ -132,14 +132,19 @@ fn parts(root: &Path, shot: &Shot) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = Vec::new();
     for f in shot.files() {
         let path = root.join(&f.rel);
-        let named = path.with_file_name(format!("{}.xmp", path.file_name().unwrap_or_default().to_string_lossy()));
-        for p in [path.clone(), path.with_extension("xmp"), named] {
-            if (p == path || p.is_file()) && !all.contains(&p) {
+        for p in std::iter::once(path.clone()).chain(sidecars(&path)) {
+            if !all.contains(&p) {
                 all.push(p);
             }
         }
     }
     all
+}
+
+/// Istniejące pliki XMP zdjęcia: `1.xmp` i `1.raf.xmp`.
+pub fn sidecars(path: &Path) -> Vec<PathBuf> {
+    let named = path.with_file_name(format!("{}.xmp", path.file_name().unwrap_or_default().to_string_lossy()));
+    [path.with_extension("xmp"), named].into_iter().filter(|p| p.is_file()).collect()
 }
 
 /// Przenosi lub kopiuje jedno ujęcie. Gdy nazwa jest zajęta przez inne zdjęcie, wszystkie pliki dostają ten sam dopisek.

@@ -750,7 +750,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, crop_ideas, save_crop, light_plan, light_view, save_light, color::color_styles, color::color_sheet, color::color_plan, color::lut_load, color::lut_remove, color::lut_undo, fullscreen, version, check_update, install_update, release_page, report, show_log,
             library::library, library::library_refresh, library::library_add, library::library_main, library::library_remove, library::library_heart, library::library_star, library::library_shot, library::library_reveal, library::library_adopt, library::library_forget,
-            library::transfer_check, library::transfer, library::transfer_undo, library::transfer_close, library::library_purge, library::library_purge_raws, library::library_restore, library::library_undrop,
+            library::transfer_check, library::transfer, library::transfer_undo, library::transfer_close, library::library_purge, library::library_purge_raws, library::library_session, library::library_purge_session, library::library_restore, library::library_undrop,
             backup::backup_save, backup::backup_open, backup::backup_load,
             camera::camera, camera::camera_makes, camera::camera_connect, camera::camera_choose, camera::camera_leave, camera::camera_halt, camera::camera_resume, camera::camera_fetch])
         .build(tauri::generate_context!());

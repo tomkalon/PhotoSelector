@@ -196,7 +196,7 @@ function slot() {
     const size = [...B.picked].reduce((n, id) => n + B.byId.get(id).size, 0);
     return `<div class="bar slot" role="group" aria-label="Zaznaczone zdjęcia"><span class="txt"><b>Zaznaczono ${B.picked.size}</b><span>${mb(size)}</span></span>${B.view !== 'sessions' && B.shown.some(p => !B.picked.has(p.id)) ? '<button class="h" data-a="all">Zaznacz wszystkie</button>' : ''}<button class="h" data-a="none">Odznacz</button>${B.view === 'drops' ? `<button class="main" data-a="undrop">${icon('undo')}Cofnij odrzucenie</button></div>` : `<button class="main" data-a="into"${j && !j.ended ? ' disabled title="Poczekaj na koniec poprzedniego przenoszenia"' : ''}>${icon('add')}Dodaj do folderu</button></div>`}`;
   }
-  if (!j) return !B.sent ? '' : `<div class="bar slot" role="status"><span class="txt">W Koszu Windows: ${rawsWord(B.sent.n)}, ${mb(B.sent.size)}</span>${B.restorable ? '<button class="h" data-a="unbin">Przywróć</button>' : ''}<button class="h ic" ${act('closesent', 'Ukryj')}>${icon('drop')}</button></div>`;
+  if (!j) return !B.sent ? '' : `<div class="bar slot" role="status"><span class="txt">${esc(B.sent.text)}</span>${B.restorable ? `<button class="h" data-a="unbin">${B.sent.back}</button>` : ''}<button class="h ic" ${act('closesent', 'Ukryj')}>${icon('drop')}</button></div>`;
   const n = j.done - j.failed, bad = j.failed ? ` <em title="${esc(j.error)}">Nie udało się: ${j.failed}. ${esc(j.error)}</em>` : '';
   const text = !j.ended ? `${j.undo ? 'Cofam' : j.move ? 'Przenoszenie' : 'Kopiowanie'}${j.undo ? '' : ` do „${esc(j.name)}”`}: ${j.done} z ${j.total}`
     : j.undo ? j.failed ? 'Nie wszystko udało się cofnąć.' : j.move ? 'Cofnięto. Zdjęcia są tam, gdzie były.' : 'Cofnięto. Kopie są w Koszu Windows.'
@@ -267,7 +267,7 @@ function wall() {
 function stage(s) {
   return `<p class="eye">${eyebrow(s)}</p><h1>${esc(s.name)}</h1><p class="sub">${s.date}${s.cam ? ', ' + esc(s.cam) : ''}, ${pl(s.photos.length, 'ujęcie', 'ujęcia', 'ujęć')} ${s.types}</p>
     <div class="how">${segs(s)}<span class="two"><span>Przejrzane ${s.done} z ${s.photos.length}</span><span>${s.left ? 'Zostało ' + s.left : 'Gotowe'}</span></span></div>
-    <div class="acts"><button class="main" data-a="enter:${s.id}"${s.offline ? ' disabled' : ''}>${action(s)}${icon('next')}</button><button class="bar solo" data-a="see:${s.id}">${icon('tiles')}Zobacz zdjęcia</button>${rawsOf(s) ? `<button class="bar solo" data-a="raws:${s.id}" title="Przenieś RAW-y tej sesji do Kosza. JPG-i zostaną">${icon('bin')}Usuń RAW-y</button>` : ''}${starButton(s, 'bar round heart')}</div>`;
+    <div class="acts"><button class="main" data-a="enter:${s.id}"${s.offline ? ' disabled' : ''}>${action(s)}${icon('next')}</button><button class="bar solo" data-a="see:${s.id}">${icon('tiles')}Zobacz zdjęcia</button>${rawsOf(s) ? `<button class="bar solo" data-a="raws:${s.id}" title="Przenieś RAW-y tej sesji do Kosza. JPG-i zostaną">${icon('raw')}Usuń RAW-y</button>` : ''}${s.offline ? '' : `<button class="bar solo" data-a="whole:${s.id}" title="Przenieś całą sesję do Kosza">${icon('bin')}Usuń sesję</button>`}${starButton(s, 'bar round heart')}</div>`;
 }
 /** Zdjęcie na całe okno. Kolejne adresy to coraz ostrzejsze wersje. */
 function curtain(box, id, urls) {
@@ -329,7 +329,8 @@ const cell = (p, r, x) => `<span class="ph" data-p="${p.id}" style="left:${x.toF
 function groupHead(g) {
   const full = g.photos.every(p => B.picked.has(p.id)), many = `<button class="many" data-a="many:${g.s.id}">${full ? 'Odznacz sesję' : 'Zaznacz sesję'}</button>`;
   const raws = B.view === 'photos' && rawsOf(g.s) ? `<button class="many" data-a="raws:${g.s.id}" title="Przenieś RAW-y tej sesji do Kosza. JPG-i zostaną">Usuń RAW-y</button>` : '';
-  return B.view === 'favs' ? `<h2>${esc(g.s.name)}</h2><p>${g.s.date}</p><p>${esc(g.s.cam)}</p><p>${photosWord(g.photos.filter(p => p.fav).length)}</p>${many}` : `<h2>${g.s.date}<span>${esc([g.s.name, g.s.cam].filter(Boolean).join(', '))}</span></h2>${many}${raws}`;
+  const whole = B.view === 'photos' && !g.s.offline ? `<button class="many" data-a="whole:${g.s.id}" title="Przenieś całą sesję do Kosza">Usuń sesję</button>` : '';
+  return B.view === 'favs' ? `<h2>${esc(g.s.name)}</h2><p>${g.s.date}</p><p>${esc(g.s.cam)}</p><p>${photosWord(g.photos.filter(p => p.fav).length)}</p>${many}` : `<h2>${g.s.date}<span>${esc([g.s.name, g.s.cam].filter(Boolean).join(', '))}</span></h2>${many}${raws}${whole}`;
 }
 function fill() {
   if (B.view === 'sessions') return;
@@ -561,7 +562,29 @@ async function dropRaws(s) {
     `„${s.name}”: do Kosza Windows trafi ${rawsWord(go.length)}, ${mb(size).replace(' ', '\u00a0')}.`, 'JPG-i zostaną razem z oznaczeniami i ulubionymi.', kept && `Bez zmian zostaną też ${kept}.`].filter(Boolean) })) return;
   try {
     const r = await busy('Przenoszę RAW-y do Kosza', () => invoke('library_purge_raws', { ids })), n = r.moved.length;
-    B.sent = n ? { n, size: n === go.length ? size : Math.round(size * n / go.length) } : null;
+    B.sent = n ? { text: `W Koszu Windows: ${rawsWord(n)}, ${mb(n === go.length ? size : Math.round(size * n / go.length))}`, back: 'Przywróć' } : null;
+    S.note = [r.failed.length && `Pominięto: ${r.failed.length}. ${r.failed[0]}`, r.warnings[0]].filter(Boolean).join(' ');
+    note();
+  } catch (e) { showError(e); }
+  await again();
+}
+
+/* Cała sesja */
+async function dropSession(s) {
+  if (!s || s.offline) return;
+  const w = await busy('Sprawdzam sesję', () => invoke('library_session', { id: s.id })), shots = n => pl(n, 'ujęcie', 'ujęcia', 'ujęć');
+  const dear = [w.keep && `„Zostaje” (${w.keep})`, w.edit && `„Do edycji” (${w.edit})`, w.fav && `ulubione (${w.fav})`].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' i $1');
+  const rest = [w.others && `inne pliki z tego folderu (${w.others})`, w.inner && `sesje w podfolderach (${w.inner})`].filter(Boolean).join(' i ');
+  if (!await ask({ title: 'Usunąć całą sesję?', yes: 'Przenieś sesję do Kosza', warn: true, text: [
+    `„${s.name}”: do Kosza Windows trafi ${shots(w.shots)}, ${mb(w.size).replace(' ', '\u00a0')}. To wszystkie JPG-i i RAW-y tej sesji razem z zapisanymi kopiami i plikami XMP.`,
+    dear && { hot: `Są tu zdjęcia, które wybrano: ${dear}. Też trafią do Kosza.` },
+    w.crowded && { hot: 'W Koszu brakuje miejsca. Windows usunie z niego na stałe najstarsze pliki.' },
+    rest ? `Zostaną: ${rest}.` : w.folder && 'Pusty folder zniknie.',
+    'Dopóki program jest otwarty, sesję przywróci „Cofnij”. Później można ją przywrócić z Kosza Windows.'].filter(Boolean) })) return;
+  try {
+    const r = await busy('Przenoszę sesję do Kosza', () => invoke('library_purge_session', { id: s.id, files: w.files, size: w.size })), n = r.moved.length;
+    B.sent = n ? { text: r.failed.length ? `W Koszu Windows: ${pl(n, 'plik', 'pliki', 'plików')} z sesji „${s.name}”` : `Sesja „${s.name}” jest w Koszu Windows`, back: 'Cofnij' } : null;
+    if (n) for (const p of s.photos) B.picked.delete(p.id);
     S.note = [r.failed.length && `Pominięto: ${r.failed.length}. ${r.failed[0]}`, r.warnings[0]].filter(Boolean).join(' ');
     note();
   } catch (e) { showError(e); }
@@ -645,6 +668,7 @@ const ACTS = {
   unbin: () => { unbinAll(); return false; },
   undrop: () => { undrop([...B.picked]); return false; },
   raws: id => { dropRaws(session(id)).catch(showError); return false; },
+  whole: id => { dropSession(session(id)).catch(showError); return false; },
   closesent: () => { B.sent = null; },
   layout: v => { B.layout = v; keepLook(); },
   rail: v => { B.rail = v; keepLook(); },

@@ -181,6 +181,16 @@ dysku zostają na liście. **Przywróć ostatnio usunięte** działa do zamknię
 Przycisk jest na scenie sesji i nad jej zdjęciami w widoku **Wszystkie zdjęcia**. Najpierw pojawia się pytanie z liczbą
 i rozmiarem plików. RAW-y zdjęć „Do edycji” i RAW-y bez JPG zostają zawsze. **Przywróć** cofa ostatnie usunięcie.
 
+### Usuwanie całej sesji
+
+**Usuń sesję** jest obok **Usuń RAW-y** i przenosi do Kosza wszystkie zdjęcia sesji: JPG-i, RAW-y, zapisane kopie i pliki XMP.
+Najpierw pojawia się pytanie z liczbą ujęć i rozmiarem. Ostrzega osobno, gdy w sesji są zdjęcia „Zostaje”, „Do edycji”
+albo ulubione i gdy w Koszu brakuje miejsca, bo wtedy Windows usuwa z niego na stałe najstarsze pliki.
+
+- Inne pliki, na przykład filmy, i sesje w podfolderach zostają. Folder znika tylko wtedy, gdy jest pusty.
+- **Cofnij** przywraca sesję razem z oznaczeniami. Działa do zamknięcia programu, a później zostaje Kosz Windows.
+- Gdy dysk nie ma Kosza, Kosz jest wyłączony albo sesja się w nim nie mieści, program niczego nie usuwa i mówi dlaczego.
+
 ## Kadrowanie JPG
 
 Przycisk kadrowania na dużym zdjęciu (**C**) otwiera podgląd: obrócone zdjęcie, jasny prostokąt

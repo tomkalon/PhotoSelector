@@ -57,6 +57,14 @@ function fake({ kind }) {
       case 'library_adopt': { const n = moved.shots; moved = null; rev++; return n; }
       case 'library_forget': moved = null; return;
       case 'library_purge': { const own = args.ids.map(id => shots[id - 1]); if (own.some(x => x[7] !== 'drop')) throw 'Lista zmieniła się w międzyczasie. Niczego nie zmieniono.'; window.bin = own.map(x => [x, [...x]]); own.forEach(x => { x[7] = null; x[2] = 0; x[11] = 0; }); window.gone = own; for (const x of own) shots[x[0] - 1] = null; rev++; return { moved: own.flatMap(x => args.raw ? ['a.jpg', 'a.raf'] : ['a.jpg']), failed: [], warnings: [] }; }
+      case 'library_session': case 'library_purge_session': {
+        const at = sessions.findIndex(s => s.id === args.id), own = shots.filter(x => x && x[2] === at); if (at < 0) throw 'Nie ma już tej sesji';
+        const count = m => own.filter(x => x[7] === m).length, w = { shots: own.length, files: own.length * 2, size: own.reduce((n, x) => n + x[10], 0), keep: count('keep'), edit: count('edit'), fav: own.filter(x => x[8]).length, others: 0, inner: 0, folder: true, crowded: false, ...window.whole };
+        if (method === 'library_session') return w;
+        if (args.files !== w.files || args.size !== w.size) throw 'Sesja zmieniła się w międzyczasie. Niczego nie usunięto.';
+        window.bin = own.map(x => [x, [...x]]); window.binned = w.files; for (const x of own) shots[x[0] - 1] = null; rev++;
+        return { moved: own.flatMap(() => ['a.jpg', 'a.raf']), failed: [], warnings: [] };
+      }
       case 'library_restore': { for (const [, old] of window.bin) shots[old[0] - 1] = old; const n = window.binned ?? window.bin.length * 2; window.bin = window.binned = null; rev++; return [n, null]; }
       case 'library_undrop': args.ids.forEach(id => shots[id - 1][7] = null); rev++; return;
       case 'transfer_check': { if (args.order.name === 'Portrety') throw 'Taki folder już tu jest. Wybierz go w zakładce „Istniejący folder”.'; const skip = args.order.target == null ? 0 : args.order.ids.filter(id => sessions[shots[id - 1][2]].id === args.order.target).length; return { go: args.order.ids.length - skip, skip, need: args.order.move ? 0 : 4e7 * args.order.ids.length, free: 5e11 }; }
@@ -780,11 +788,44 @@ async function settings(browser) {
     await page.waitForSelector(go('raws:100001'));
     await shot(`raw-${l}-${w}`);
     assert.ok(await page.locator(go('raws:100001')).evaluate(e => { const a = e.getBoundingClientRect(), b = e.parentNode.querySelector('[data-a^=many]').getBoundingClientRect(); return a.right <= innerWidth && (a.left >= b.right || a.top >= b.bottom - 9); }));
+    assert.ok(await page.locator(go('whole:100001')).evaluate(e => { const a = e.getBoundingClientRect(), b = e.previousElementSibling.getBoundingClientRect(), h = e.parentNode.querySelector('h2').getBoundingClientRect(); return a.right <= innerWidth && a.left >= b.right && h.right <= e.parentNode.querySelector('.many').getBoundingClientRect().left; }), `nagłówek ${l} ${w}`);
     await at(() => { B.view = 'sessions'; renderLib(); });
     if (l === 'scene') { await shot('raw-scena-' + w); assert.ok(await page.locator('#library .acts').evaluate(e => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth)); }
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await at(() => { B.layout = 'scene'; renderLib(); });
+
+  // cała sesja: najpierw ostrzeżenie, potem Kosz i „Cofnij”
+  const last = async m => (await calls(m)).at(-1), whole = go('whole:100001');
+  await at(() => { ACTS.sel(100001); renderLib(); });
+  await page.click(whole);
+  const warned = await asked(), own = await at(() => { const p = B.sessions.find(s => s.id === 100001).photos, n = f => p.filter(f).length; return [p.length, n(x => x.mark === 'keep'), n(x => x.mark === 'edit'), n(x => x.fav)]; });
+  assert.ok(warned.includes('Urodziny Zosi') && warned.includes(`${own[0]} uję`) && warned.includes(`„Zostaje” (${own[1]}), „Do edycji” (${own[2]}) i ulubione (${own[3]})`) && warned.includes('Pusty folder zniknie'), warned);
+  assert.deepEqual([await page.locator('#askText .hot').count(), await at(() => document.activeElement.id)], [1, 'askNo']);
+  await shot('sesja-pytanie');
+  // Enter na otwartym pytaniu to „Anuluj”, tak samo Esc
+  await key('Enter'); await page.waitForSelector('#ask:not([open])', { state: 'attached' });
+  await page.click(whole); await asked(); await key('Escape'); await page.waitForSelector('#ask:not([open])', { state: 'attached' });
+  assert.equal(await last('library_purge_session'), undefined);
+  await at(() => { window.whole = { crowded: true, others: 3, inner: 2, folder: false }; });
+  await page.click(whole);
+  const more = await asked();
+  assert.ok(more.includes('na stałe najstarsze') && more.includes('Zostaną: inne pliki z tego folderu (3) i sesje w podfolderach (2)') && !more.includes('Pusty folder'), more);
+  await shot('sesja-ostrzezenia');
+  // sesja zmieniona, gdy pytanie było otwarte, zostaje
+  await at(() => { window.whole = { size: 1 }; });
+  await page.click('#askYes'); await page.waitForFunction(() => document.querySelector('#message').textContent.includes('Sesja zmieniła się'));
+  assert.ok(await at(() => B.sessions.some(s => s.id === 100001)));
+  await page.click('#dismiss');
+  await at(() => { window.whole = null; });
+  await page.click(whole); await asked(); await page.click('#askYes');
+  await page.waitForFunction(() => !B.sessions.some(s => s.id === 100001));
+  assert.ok((await text('#library .slot')).startsWith('Sesja „Urodziny Zosi” jest w Koszu Windows'));
+  await page.evaluate(() => { B.restorable = true; renderLib(); }); await shot('sesja-usunieta');
+  assert.ok((await text('#library .slot')).includes('Cofnij'));
+  await page.click(go('unbin'));
+  await page.waitForFunction(() => B.sessions.some(s => s.id === 100001));
+  assert.equal(await at(() => B.sessions.find(s => s.id === 100001).photos.length), own[0]);
 
   // katalog główny jest domyślnym miejscem nowych sesji
   const main = 'D:\\Foto';

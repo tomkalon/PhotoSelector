@@ -68,6 +68,7 @@ const format = o => { const f = new Intl.DateTimeFormat('pl-PL', { timeZone: 'UT
 const hour = format({ hour: '2-digit', minute: '2-digit' }), day = format({ day: 'numeric', month: 'long', year: 'numeric' });
 
 const ICONS = {
+  alert: 'M12 4.500 20.500 19h-17zM12 10v4M12 16.500v.010',
   one: 'M4 5h10v14H4zM17 5h3v6h-3zM17 14h3v5h-3z', two: 'M4 5h7v14H4zM13 5h7v14h-7z', all: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   drop: 'M6.500 6.500l11 11M17.500 6.500l-11 11', keep: 'M5 12.500l4.500 4.500L19 7.500', edit: 'M4.500 19.500l.900-4L16 4.900a1.900 1.900 0 0 1 2.700 0l.400.400a1.900 1.900 0 0 1 0 2.700L8.500 18.600zM14 7l3 3',
   bin: 'M5 7h14M10 4h4M7 7l.700 11.200A2 2 0 0 0 9.700 20h4.600a2 2 0 0 0 2-1.800L17 7', raw: 'M6 3.500h8l4.500 4.500v12.500H6zM14 3.500V8h4.500M9.500 12.500l5 5M14.500 12.500l-5 5',
@@ -824,11 +825,11 @@ async function busy(text, f) {
   $('busytext').textContent = text; $('busy').hidden = false;
   try { return await f(); } finally { $('busy').hidden = true; }
 }
-/** Pytanie przed zmianą, której nie da się łatwo cofnąć. Zwraca zgodę; Esc i „Anuluj” to odmowa. */
+/** Pytanie przed zmianą, której nie da się łatwo cofnąć. `{ hot }` w tekście to ostrzeżenie. Zwraca zgodę; Esc i „Anuluj” to odmowa. */
 let answer = null;
 function ask({ title, text, yes, warn }) {
   $('askTitle').textContent = title;
-  $('askText').innerHTML = text.map((t, i) => `<p${i ? ' class="dim"' : ''}>${esc(t)}</p>`).join('');
+  $('askText').innerHTML = text.map((t, i) => t.hot ? `<p class="hot">${icon('alert')}<span>${esc(t.hot)}</span></p>` : `<p${i ? ' class="dim"' : ''}>${esc(t)}</p>`).join('');
   $('askYes').textContent = yes; $('askYes').className = warn ? 'warn' : 'main';
   $('ask').showModal();
   return new Promise(r => answer = r);

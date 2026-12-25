@@ -15,19 +15,67 @@ pub struct Report {
     pub warnings: Vec<String>,
 }
 
+/// Dysk, na którym leży folder, o ile ma Kosz.
 #[cfg(windows)]
-fn has_bin(root: &Path) -> bool {
+fn volume(root: &Path) -> Option<[u16; 512]> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumePathNameW};
     const FIXED: u32 = 3;
     let w: Vec<u16> = root.as_os_str().encode_wide().chain([0]).collect();
     let mut vol = [0u16; 512];
     // SAFETY: oba bufory są poprawne i zakończone zerem, długość odpowiada rozmiarowi `vol`.
-    unsafe { GetVolumePathNameW(w.as_ptr(), vol.as_mut_ptr(), vol.len() as u32) != 0 && GetDriveTypeW(vol.as_ptr()) == FIXED }
+    unsafe { GetVolumePathNameW(w.as_ptr(), vol.as_mut_ptr(), vol.len() as u32) != 0 && GetDriveTypeW(vol.as_ptr()) == FIXED }.then_some(vol)
+}
+#[cfg(windows)]
+fn has_bin(root: &Path) -> bool {
+    volume(root).is_some()
 }
 #[cfg(not(windows))]
 fn has_bin(_: &Path) -> bool {
     true
+}
+
+/// Ile bajtów jest w Koszu na tym dysku, ile się tam mieści i czy Windows ma go omijać.
+#[cfg(windows)]
+fn bin_state(root: &Path) -> (u64, Option<u64>, bool) {
+    use windows_sys::Win32::{Storage::FileSystem::GetVolumeNameForVolumeMountPointW, System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW}, UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW}};
+    let Some(vol) = volume(root) else { return (0, None, false) };
+    let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, i64Size: 0, i64NumItems: 0 };
+    let mut name = [0u16; 64];
+    // SAFETY: `vol` jest zakończone zerem, `info` ma ustawiony rozmiar, a długość odpowiada rozmiarowi `name`.
+    let (known, named) = unsafe { (SHQueryRecycleBinW(vol.as_ptr(), &mut info) == 0, GetVolumeNameForVolumeMountPointW(vol.as_ptr(), name.as_mut_ptr(), name.len() as u32) != 0) };
+    let used = if known { info.i64Size.max(0) as u64 } else { 0 };
+    let name = String::from_utf16_lossy(&name);
+    let (Some(a), Some(b)) = (name.find('{').filter(|_| named), name.find('}')) else { return (used, None, false) };
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let key = wide(&format!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume\\{}", &name[a..=b]));
+    let read = |what: &str| {
+        let (what, mut value, mut size) = (wide(what), 0u32, 4u32);
+        // SAFETY: nazwy są zakończone zerem, a bufor ma cztery bajty, tyle co żądany typ DWORD.
+        (unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), what.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&raw mut value).cast(), &mut size) } == 0).then_some(value)
+    };
+    (used, read("MaxCapacity").map(|mb| u64::from(mb) << 20), read("NukeOnDelete") == Some(1))
+}
+#[cfg(not(windows))]
+fn bin_state(_: &Path) -> (u64, Option<u64>, bool) {
+    (0, None, false)
+}
+
+/// Czy tyle bajtów zmieści się w Koszu. `true`: zmieści się, ale Windows skasuje z niego na stałe najstarsze pliki.
+pub fn crowded(root: &Path, size: u64) -> Result<bool, String> {
+    if !has_bin(&std::path::absolute(root).map_err(|e| e.to_string())?) {
+        return Err(NO_BIN.into());
+    }
+    fits(size, bin_state(root))
+}
+fn fits(size: u64, (used, max, off): (u64, Option<u64>, bool)) -> Result<bool, String> {
+    let gb = |n: u64| format!("{:.1} GB", n as f64 / 1e9).replace('.', ",");
+    match max {
+        _ if off => Err("W ustawieniach Kosza Windows wybrano dla tego dysku usuwanie plików od razu na stałe. Niczego nie usunięto.".into()),
+        Some(max) if size > max => Err(format!("Te zdjęcia zajmują {}, a Kosz na tym dysku mieści {}. Niczego nie usunięto. Możesz powiększyć Kosz w jego właściwościach.", gb(size), gb(max))),
+        Some(max) => Ok(used.saturating_add(size) > max),
+        None => Ok(false),
+    }
 }
 
 fn path_key(path: &Path) -> String {
@@ -121,6 +169,33 @@ pub fn restore(items: &[trash::TrashItem]) -> Result<usize, String> {
             return Err(format!("Plik {} już istnieje. Nie nadpisano go.", path.display()));
         }
     }
-    trash::os_limited::restore_all(items.iter().cloned()).map_err(|e| format!("Sprawdź stan plików w Koszu: {e}"))?;
+    // Windows nie odtworzy folderu, który zniknął razem z plikami
+    let mut made = vec![];
+    for dir in items.iter().map(|i| i.original_parent.as_path()).collect::<HashSet<_>>() {
+        let new: Vec<_> = dir.ancestors().take_while(|p| !p.exists()).collect();
+        std::fs::create_dir_all(dir).map_err(|e| format!("Nie udało się odtworzyć folderu {}: {e}", dir.display()))?;
+        made.extend(new);
+    }
+    trash::os_limited::restore_all(items.iter().cloned()).map_err(|e| {
+        // znikną tylko foldery, które zostały puste
+        made.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+        made.iter().for_each(|p| { let _ = std::fs::remove_dir(p); });
+        format!("Sprawdź stan plików w Koszu: {e}")
+    })?;
     Ok(items.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bin_must_have_room() {
+        assert_eq!(fits(10, (0, None, false)), Ok(false));
+        assert_eq!((fits(10, (90, Some(100), false)), fits(10, (91, Some(100), false)), fits(100, (100, Some(100), false))), (Ok(false), Ok(true), Ok(true)));
+        assert!(fits(101, (0, Some(100), false)).unwrap_err().contains("mieści"));
+        assert!(fits(1, (0, Some(100), true)).unwrap_err().contains("na stałe"));
+        // na dysku systemowym Kosz jest zawsze, a jego rozmiar da się odczytać
+        assert_eq!(crowded(&std::env::temp_dir(), 0).map(|_| ()), Ok(()));
+    }
 }

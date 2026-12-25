@@ -474,6 +474,9 @@ dialog::backdrop{background:rgba(10,11,13,.66)}
 dialog h2{font-size:22px;letter-spacing:-.02em;margin-bottom:12px}
 dialog p+p{margin-top:6px}
 #ask{width:460px}
+#ask .hot{display:flex;gap:12px;margin:14px 0;padding:13px 16px;border-radius:16px;background:rgba(255,196,92,.13);color:#ffd88f;font-weight:600}
+#ask .hot svg{flex:none;width:21px;height:21px}
+#ask .hot+.hot{margin-top:-6px}
 #ask :is(h2,p){overflow-wrap:anywhere}
 #copy{display:grid;gap:10px}
 .actions{display:flex;gap:10px;justify-content:flex-end;margin-top:26px}
