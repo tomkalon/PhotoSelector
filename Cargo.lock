@@ -2898,7 +2898,7 @@ dependencies = [
 
 [[package]]
 name = "photoselector"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "photoselector-camera",
  "photoselector-core",

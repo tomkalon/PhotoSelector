@@ -13,9 +13,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Set-Location $PSScriptRoot
 $tools = Join-Path $PSScriptRoot 'target\tools'
-# pliki tymczasowe testów też zostają w projekcie
-$env:TEMP = $env:TMP = Join-Path $PSScriptRoot 'target\tmp'
-New-Item -ItemType Directory -Force $tools, $env:TEMP | Out-Null
+New-Item -ItemType Directory -Force $tools | Out-Null
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { $env:PATH += ";$env:USERPROFILE\.cargo\bin" }
 
 function Get-Tool($name, $url, $sha, $check) {
