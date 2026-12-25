@@ -7,7 +7,7 @@ const mb = n => n >= 1e9 ? decimal(n / 1e9) + ' GB' : n >= 1e6 ? decimal(n / 1e6
 const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c);
 
 /** Zapamiętywane między uruchomieniami. Pojedyncza wartość spoza listy nie psuje pozostałych. */
-const DEFAULTS = { sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', solo: 'f' }, over: '', details: false, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+const DEFAULTS = { sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', solo: 'f' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
 const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
 const key = id => (S.shots[id].jpg || S.shots[id].raw).rel;
@@ -232,7 +232,8 @@ function why(id, list) {
 }
 
 /** Tylko obraz i puste warstwy: oznaczenie zdjęcia nie może wczytywać go od nowa. */
-const figure = id => `<figure><div class="photo" data-zoom="${id}" title="Kliknij, aby przełączyć powiększenie 100%">
+const figure = (id, i, all) => all.length > 1 ? `<div class="half"><div class="sig"></div>${photo(id)}<div class="acts"></div></div>` : photo(id);
+const photo = id => `<figure><div class="photo" data-zoom="${id}" title="Kliknij, aby przełączyć powiększenie 100%">
   ${S.info[id] ? `<img class="low" alt="" src="${url('thumb', id)}">` : ''}
   <img class="full" alt="${esc(S.shots[id].name)}" src="${url('view', id)}">
   <span class="unavailable">Brak pełnego podglądu</span><span class="state"></span>
@@ -247,36 +248,39 @@ function guides(id) {
   return `<div class="thirds" style="grid-template:${cols}/${cols}">${'<i></i>'.repeat((at.length + 1) ** 2)}</div>${spot ? `<div class="spot" style="left:${spot[0] * 100}%;top:${spot[1] * 100}%"></div>` : ''}`;
 }
 
-/** Napisy, narzędzia i nakładki na dużych zdjęciach. */
+const toolButton = ([k, label, on], id) => `<button class="h" data-tool="${k}"${id == null ? '' : ` data-id="${id}"`}${on == null ? '' : ` aria-pressed="${on}"`} aria-label="${label}" title="${label}">${icon(k)}</button>`;
+const viewTools = two => [['solo', `${S.solo ? 'Wróć do okna' : two ? 'Same zdjęcia na całym ekranie' : 'Samo zdjęcie na całym ekranie'} (${hint('solo')})`, !!S.solo], ['zoom', `Powiększ 100% (${hint('zoom')})`, !!S.zoom], ['map', `Mapa ostrości: im większa kropka, tym ostrzej (${hint('map')})`, S.over === 'map'], ['grid', `Linie kompozycji (${hint('grid')})`, S.over === 'grid'], ['info', `${two ? 'Nazwy zdjęć' : 'Napisy na zdjęciach'} (${hint('info')})`, S.caps]];
+/** `l`: litera zdjęcia w porównaniu. Klawisze działają na A, więc przy B ich nie podajemy. */
+const fixTools = (id, l = '') => S.shots[id].jpg ? [['crop', 'Kadruj JPG'], ['light', 'Popraw światło JPG'], ['color', 'Styl i kolor JPG'], ['sign', 'Znak wodny']].map(([k, t]) => [k, t + (l && `, zdjęcie ${l}`) + (l === 'B' ? '' : ` (${hint(k)})`)]) : [];
+
+/** Napisy, narzędzia i nakładki na dużych zdjęciach. W porównaniu zdjęcia są czyste, a wszystko leży obok nich. */
 function dress(stage, list) {
-  const top = leaders(list), box = [...document.querySelectorAll('#stage .photo')];
+  const top = leaders(list), box = [...document.querySelectorAll('#stage .photo')], two = stage.length > 1;
+  const said = (id, kin) => fixTag(id) + (kin && (two || id !== kin[0]) ? versionTag(id, kin) : '') + signTag(id, kin && (two || id !== kin[0]) && SAYS_SIGN.test(S.shots[id].name))
+    + (list.length > 1 && top.includes(id) ? `<span class="tag">${top.length > 1 ? 'Równorzędne najlepsze' : 'Najlepsze w serii'}</span>` : '')
+    + (S.shots[id].warning ? `<span class="tag note" title="${esc(S.shots[id].warning)}">Sprawdź pliki</span>` : '');
   stage.forEach((id, i) => {
-    const el = box[i], x = S.shots[id], m = markOf(id), tools = el.querySelector('.tools'), kin = kinOf(id);
+    const el = box[i], x = S.shots[id], m = markOf(id), kin = kinOf(id), c = S.charts.get(id);
+    put(el.querySelector('.over'), S.over === 'grid' ? guides(id) : S.over === 'map' && c?.cols && !S.edits[id]?.crop
+      ? `<div class="map" style="grid-template:repeat(${c.map.length / c.cols},1fr)/repeat(${c.cols},1fr)">${c.map.map(v => `<i style="width:${Math.round(Math.max(0, (v - 30) / 70) ** 1.6 * 62)}%"></i>`).join('')}</div>` : '');
+    if (two) {
+      const l = 'AB'[i], half = el.closest('.half');
+      put(half.querySelector('.sig'), `<i>${l}</i>` + (S.caps ? `<b title="${esc(x.name)}">${esc(x.name)}</b>${said(id, kin)}${flag(id) ? `<span class="note">${flag(id)}</span>` : ''}` : ''));
+      put(half.querySelector('.acts'), `<div class="bar" role="group" aria-label="Decyzja o zdjęciu ${l}">${[['drop', 'Odrzuć'], ['edit', 'Do edycji'], ['keep', 'Zostaw']].map(([k, t]) => `<button class="h k-${k}" data-${k}="${id}" aria-pressed="${m === k}" aria-label="${t} ${esc(x.name)}" title="${t} ${l}${i ? '' : ` (${hint(k)})`}">${icon(k)}</button>`).join('')}</div>`
+        + (x.jpg ? `<div class="bar" role="group" aria-label="Poprawki zdjęcia ${l}">${fixTools(id, l).map(b => toolButton(b, id)).join('')}</div>` : ''));
+      return;
+    }
     put(el.querySelector('.cap'), `<b class="num">${metric(id, S.sort)}</b><span><b>${esc(x.name)}${flag(id) ? ` <span class="note">${flag(id)}</span>` : ''}</b>${S.sort === 'total' || S.sort === 'time' ? '' : `<span class="note">${labels[S.sort]}</span> `}${settings(x.settings) || esc(x.camera)}</span>`);
-    put(el.querySelector('.badges'), (stage.length > 1 ? `<span class="tag letter">${'AB'[i]}</span>` : '') + tag(m) + fixTag(id) + (kin && (stage.length > 1 || id !== kin[0]) ? versionTag(id, kin) : '') + signTag(id, kin && (stage.length > 1 || id !== kin[0]) && SAYS_SIGN.test(x.name))
-      + (list.length > 1 && top.includes(id) ? `<span class="tag">${top.length > 1 ? 'Równorzędne najlepsze' : 'Najlepsze w serii'}</span>` : '')
-      + (x.warning ? `<span class="tag note" title="${esc(x.warning)}">Sprawdź pliki</span>` : ''));
-    // dolny pasek dotyczy tylko zdjęcia A, więc w porównaniu każde ma własne przyciski
-    const quick = el.querySelector('.quick');
-    if (stage.length > 1) {
-      if (!quick) el.insertAdjacentHTML('beforeend', '<div class="quick"></div>');
-      put(el.querySelector('.quick'), quickButtons(id));
-    } else quick?.remove();
+    put(el.querySelector('.badges'), tag(m) + said(id, kin));
     // wersje na dużym zdjęciu: ogniwo zwija albo rozkłada, obok przełącznik
     const own = el.querySelector('.kinbar');
-    if (kin && stage.length < 2) {
+    if (kin) {
       if (!own) el.insertAdjacentHTML('beforeend', '<div class="bar kinbar"></div>');
       const folded = isFolded(keyOf(kin)), label = folded ? 'Rozłóż wersje obok siebie' : 'Zwiń wersje w jeden kafelek';
       put(el.querySelector('.kinbar'), `<button class="h" data-fold="${id}" aria-label="${label}" title="${label}">${icon(folded ? 'pile' : 'link')}</button>${switchOf(kin, id)}`);
     } else own?.remove();
-    const c = S.charts.get(id);
-    put(el.querySelector('.over'), S.over === 'grid' ? guides(id) : S.over === 'map' && c?.cols && !S.edits[id]?.crop
-      ? `<div class="map" style="grid-template:repeat(${c.map.length / c.cols},1fr)/repeat(${c.cols},1fr)">${c.map.map(v => `<i style="width:${Math.round(Math.max(0, (v - 30) / 70) ** 1.6 * 62)}%"></i>`).join('')}</div>` : '');
-    if (i === stage.length - 1) {
-      if (!tools) el.insertAdjacentHTML('beforeend', '<div class="bar tools" role="group" aria-label="Narzędzia podglądu"></div>');
-      put(el.querySelector('.tools'), [['solo', `${S.solo ? 'Wróć do okna' : 'Samo zdjęcie na całym ekranie'} (${hint('solo')})`, !!S.solo], ['zoom', `Powiększ 100% (${hint('zoom')})`, !!S.zoom], ['map', `Mapa ostrości: im większa kropka, tym ostrzej (${hint('map')})`, S.over === 'map'], ['grid', `Linie kompozycji (${hint('grid')})`, S.over === 'grid'], ['info', `Informacje o pliku i dokładne pomiary (${hint('info')})`, S.details], ...(x.jpg ? [['crop', `Kadruj JPG (${hint('crop')})`, false], ['light', `Popraw światło JPG (${hint('light')})`, false], ['color', `Styl i kolor JPG (${hint('color')})`, false], ['sign', `Znak wodny (${hint('sign')})`, false]] : [])]
-        .map(([k, label, on]) => `<button class="h" data-tool="${k}" aria-pressed="${on}" aria-label="${label}" title="${label}">${icon(k)}</button>`).join(''));
-    } else tools?.remove();
+    if (!el.querySelector('.tools')) el.insertAdjacentHTML('beforeend', '<div class="bar tools" role="group" aria-label="Narzędzia podglądu"></div>');
+    put(el.querySelector('.tools'), [...viewTools(), ...fixTools(id)].map(b => toolButton(b)).join(''));
   });
 }
 
@@ -292,16 +296,6 @@ const scales = ids => {
   return [['Ostrość', 'sharp'], ['Twarze', 'face'], ['Ekspozycja', 'expo'], ['Czystość', 'clarity'], ['Kadr', 'frame'], ['Kompozycja', 'comp']].filter(x => used.has(x[1]));
 };
 
-/** Ocena w skrócie. Pozostałe pomiary i pliki są w informacjach o zdjęciu. */
-function renderScore(ids, list) {
-  if (ids.length > 1) {
-    const [a, b] = ids;
-    return put($('score'), `<div class="versus">${ring(a)}<div class="bars">${scales(ids).map(([t, by]) => `<div><b>${metric(a, by)}</b>${well(a, by)}<span>${t}</span>${well(b, by)}<b>${metric(b, by)}</b></div>`).join('')}</div>${ring(b)}<div class="both"><p>${esc(why(a, list))}</p><p>${esc(why(b, list))}</p></div></div>`);
-  }
-  const id = ids[0], h = S.charts.get(id)?.hist, text = why(id, list);
-  put($('score'), `<div class="rate"><div class="top">${ring(id)}<div class="bars">${scales(ids).map(([t, by]) => `<div><span>${t}</span>${well(id, by)}<b>${metric(id, by)}</b></div>`).join('')}</div></div>
-    <div class="why"><p title="${esc(text)}">${esc(text)}</p>${h?.length ? `<svg role="img" aria-label="Histogram jasności" viewBox="0 0 252 100" preserveAspectRatio="none"><defs><linearGradient id="hist"><stop stop-color="#7d8490"/><stop offset="1" stop-color="#fff"/></linearGradient></defs><path fill="url(#hist)" d="M0 100${h.map((v, i) => `L${i * 4} ${100 - v}`).join('')}L252 100Z"/></svg>` : ''}</div></div>`);
-}
 /** Dociąga wykresy zdjęć z ekranu. */
 function needCharts(ids) {
   const turn = S.turn;
@@ -314,61 +308,6 @@ function needCharts(ids) {
       if (c && $('stage') && (S.cur === id || S.other === id)) render();
     }).catch(e => report('wykresy: ' + e));
   }
-}
-
-function renderDetails(ids, list) {
-  $('side').hidden = !S.details;
-  if (!S.details) return;
-  const x = S.shots[S.cur], a = S.info[S.cur], compare = ids.length > 1;
-  const cells = fn => ids.map((id, i) => `<span class="val">${fn(id, i)}</span>`).join('');
-  const row = (title, fn) => `<div class="measure"><span>${title}</span>${cells(fn)}</div>`;
-  const bar = (label, by) => row(label, id => {
-    const v = score(id, by);
-    return `<b>${metric(id, by)}</b>${v == null ? '' : `<meter min="0" max="100" value="${v}" aria-label="${label}"></meter>`}`;
-  });
-  const percent = v => v == null ? '–' : (v > 0 && v < .0005 ? '<0,1' : decimal(v * 100)) + '%';
-  const fallback = S.use.clarity && ids.some(i => S.info[i] && S.info[i].clarity == null);
-  const faces = ids.some(i => S.info[i]?.face != null);
-  // punkty z panelu oceny powtarzamy tylko wtedy, gdy ich nie widać
-  const near = !S.solo && $('score').querySelector('.bars').getBoundingClientRect().right <= $('side').getBoundingClientRect().left, seen = near ? scales(ids).map(x => x[1]) : [];
-  const bars = [['Ostrość', 'sharp'], ['Twarze', 'face'], ['Ekspozycja', 'expo'], ['Czystość', 'clarity'], ['Kadr', 'frame'], ['Kompozycja', 'comp']].filter(([, by]) => !seen.includes(by) && (by !== 'face' || faces));
-  const facts = [['Data', x.time != null && `${day(x.time)}, ${hour(x.time)}`], ['Aparat', x.camera], ['Obiektyw', x.lens], ['Ustawienia', settings(x.settings)], ['Wymiary', a && `${a.width} × ${a.height}`]].filter(f => f[1]);
-  const names = { sharp: 'ostrość', face: 'twarze', expo: 'ekspozycja', clarity: 'czystość', frame: 'kadr', comp: 'kompozycja' };
-  const formula = ids.map((id, i) => {
-    const p = S.info[id] ? parts(S.info[id]) : [];
-    return p.length ? `${compare ? 'AB'[i] + ': ' : 'Liczy się: '}${p.map(x => `${names[x[0]]} ${Math.round(x[1] / weigh(p) * 100)}%`).join(', ')}.` : '';
-  }).filter(Boolean).join('<br>');
-  put($('side'), `<div class="title"><h2>${compare ? 'Porównanie' : esc(x.name)}</h2><button class="soft" data-tool="info">Zamknij</button></div>
-  <div class="facts">${compare ? '<h2>Zdjęcie A</h2>' : ''}
-  ${facts.map(([t, v]) => `<div class="row"><span>${t}</span><span>${esc(v)}</span></div>`).join('')}
-  ${placesOf(S.cur).map(([dir, list]) => `<p class="where">${esc(dir)}</p>${list.map(f => `<div class="row"><span>${esc(f.name)}</span><span>${mb(f.size)}</span></div>`).join('')}`).join('')}
-  <button class="soft" data-show="${S.cur}" title="Otwórz ten folder w Eksploratorze z zaznaczonym zdjęciem">Pokaż w folderze</button>
-  <p class="dim">${x.jpg && x.raw ? 'Oznaczenie obejmuje oba pliki.' : x.jpg ? 'Bez pliku RAW.' : 'Podgląd z RAW-a, bez JPG.'}</p>${x.warning ? `<p class="note">${esc(x.warning)}</p>` : ''}</div>
-  <div><h2>${compare ? 'Ocena zdjęcia A' : 'Dlaczego taka ocena'}</h2><p>${esc(why(S.cur, list))}</p>
-  ${compare ? `<h2 class="second">Ocena zdjęcia B</h2><p>${esc(why(ids[1], list))}</p>` : ''}</div>
-  <div class="scores${compare ? ' pair' : ''}">
-    <h2>${near ? 'Pomiary poza oceną' : 'Ocena'}</h2>
-    ${compare ? row('', (_, i) => `<b>${i ? 'B' : 'A'}</b>`) : ''}
-    ${near ? '' : `<div class="measure total"><span>Ocena łączna</span>${cells(id => metric(id, 'total'))}</div>`}
-    ${bars.map(([t, by]) => bar(t, by)).join('')}
-    <div class="readings">
-      ${row('Szum σ ↓', id => metric(id, 'noise'))}
-      ${row('Prześwietlenia', id => percent(S.info[id]?.blown))}
-      ${row('Głęboka czerń', id => percent(S.info[id]?.crushed))}
-    </div>
-    ${fallback ? '<p class="note">Brak dość jednolitych fragmentów do oceny szumu, więc nie wchodzi on do oceny.</p>' : ''}
-    <p class="dim formula">${formula}</p>
-    <details id="help"><summary>Jak czytać oceny?</summary>
-      <p>Im więcej punktów, tym lepiej. Ostrość zależy od detali w kontrastowych częściach kadru. Ekspozycja ma 100, gdy zdjęcia nie trzeba rozjaśniać ani przyciemniać. Liczy się głównie jasność twarzy oraz przepalenia i czernie.</p>
-      <p>Twarze to średnia ostrość głównych osób. Gdy program je znajdzie, liczą się bardziej niż ostre tło. Zamknięte oczy są tylko ostrzeżeniem i nie zmieniają punktów.</p>
-      <p>Szum σ to przybliżony poziom wahań jasności w skali 0–255. Mniej znaczy lepiej. Czystość przelicza go na punkty (σ 0 → 100, σ 6 → 50).</p>
-      <p>Kadr traci punkty za twarze ucięte lub przy samym brzegu, twarze bardzo nisko i za przechył. Kompozycja mierzy, jak blisko linii wzorca leży temat: główne osoby, a bez nich miejsce skupiające szczegóły. To podpowiedź, nie zasada.</p>
-      <p>Analizujemy JPG lub podgląd z RAW-a. Kompresja, odszumianie, faktura i ziarno wpływają na wynik.</p>
-    </details>
-  </div>
-  ${x.copies.length ? `<div><h2>Inne wersje</h2>${x.copies.map(c => `<div class="row"><span>${esc(c)}</span></div>`).join('')}<p class="dim">Te pliki zostaną na dysku.</p></div>` : ''}`);
-  $('help').open = !!S.help;
-  $('help').ontoggle = e => { if (e.target.isConnected) S.help = e.target.open; };
 }
 
 const progress = () => S.info.filter(Boolean).length + Object.keys(S.failed).length;
@@ -485,6 +424,10 @@ function plan(list) {
 }
 
 function renderDock(s) {
+  // w porównaniu decyzje są pod zdjęciami, a na dole narzędzia wspólne dla obu
+  const two = !!document.querySelector('#stage .half');
+  $('acts').hidden = two; $('view2').hidden = !two;
+  put($('view2'), two ? viewTools(true).map(b => toolButton(b)).join('') : '');
   const id = S.cur, m = markOf(id), p = plan(s), weak = weakerIds(s).length;
   put($('acts'), [['drop', 'Odrzuć'], ['edit', 'Do edycji'], ['keep', 'Zostaw']].map(([k, t]) =>
     `<button class="h k-${k}" data-${k}="${id}" aria-pressed="${m === k}"${k === 'edit' ? ' title="Warto obrobić RAW-a. Zdjęcie nie zostanie odrzucone razem z innymi."' : k === 'drop' ? ` title="${types(id)}"` : ''}><span class="c-${k}" style="display:flex">${icon(k)}</span>${m === k ? MARKS[k] : t}<kbd>${hint(k)}</kbd></button>`).join(''));
@@ -517,10 +460,15 @@ function renderWork(s) {
   if (!s.includes(S.other)) S.other = null;
   const other = S.other ?? (isCrop(S.cur, s) ? kinOf(S.cur)[0] : null) ?? rest.find(i => markOf(i) !== 'drop') ?? rest[0];
   const two = S.view === 'two' && other != null, stage = two ? [S.cur, other] : [S.cur], n = list.length;
-  if (!$('stage')) put($('main'), `<div id="board"><div id="stage"></div><div id="strip"></div><section id="score" class="glass" aria-label="Ocena"></section></div>
-    <div id="dock">${undoButton()}<div id="acts" class="bar" role="group" aria-label="Decyzja o zdjęciu"></div><div class="ends"><button id="weaker" class="bar round" aria-label="Odrzuć tylko słabsze">${icon('weaker')}</button><button id="all" aria-label="Odrzuć wszystkie zdjęcia z serii">${icon('all')}<span>Odrzuć wszystkie</span></button><button id="best" class="main"></button></div></div>`);
+  if (!$('stage')) put($('main'), `<div id="board"><div id="stage"></div><div id="strip"></div><section id="score" class="glass" aria-label="Ocena i informacje"><div id="sheet" class="sheet"></div></section></div>
+    <div id="dock">${undoButton()}<div id="acts" class="bar" role="group" aria-label="Decyzja o zdjęciu"></div><div id="view2" class="bar" role="group" aria-label="Podgląd obu zdjęć"></div><div class="ends"><button id="weaker" class="bar round" aria-label="Odrzuć tylko słabsze">${icon('weaker')}</button><button id="all" aria-label="Odrzuć wszystkie zdjęcia z serii">${icon('all')}<span>Odrzuć wszystkie</span></button><button id="best" class="main"></button></div></div>`);
   const tall = aspect(S.cur) < 1;
-  $('board').dataset.lay = two ? 'two' : n === 1 ? 'n1' : (tall ? 'p' : n > 5 ? '' : 'l') + (n > 5 ? 'many' : n);
+  // panel wyjęty do okna oddaje swoje miejsce zdjęciom
+  const free = S.win.open;
+  $('board').dataset.lay = two ? 'two' : n === 1 ? free ? 'n0' : 'n1' : free ? (tall ? 'p' : '') + 'freemany' : (tall ? 'p' : n > 5 ? '' : 'l') + (n > 5 ? 'many' : n);
+  $('board').classList.toggle('free', free);
+  $('board').classList.toggle('few', n < 6);
+  document.body.classList.toggle('nocaps', !S.caps);
   $('board').classList.toggle('pair', n === 2);
   put($('stage'), stage.map(figure).join(''));
   // w długiej serii zdjęcia nie zmieniają miejsc; w krótkiej wybrane jest obok, więc go nie powtarzamy
@@ -530,8 +478,7 @@ function renderWork(s) {
   fit();
   applyZoom();
   if (n > 5 && !two) $('strip').querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
-  renderScore(stage, s);
-  renderDetails(stage, s);
+  renderPanel(stage, s);
   renderDock(s);
   // sąsiedzi dopiero po zdjęciu na ekranie, żeby go nie wyprzedzili w kolejce
   const cur = S.cur, zoom = S.zoom;
@@ -542,16 +489,27 @@ function renderWork(s) {
 /** Dopasowuje pole dużego zdjęcia do jego proporcji, żeby całe było widać i nie zostawało puste miejsce. */
 function fit() {
   const b = $('board'); if (!b) return;
-  for (const p of b.querySelectorAll('.photo')) p.style.setProperty('--r', aspect(p.dataset.zoom));
-  const w = b.clientWidth, h = b.clientHeight, lay = b.dataset.lay, whole = /^(n1|l2|p)/.test(lay);
-  if (lay === 'two') {
-    const ratio = Math.min(...[...b.querySelectorAll('.photo')].map(p => aspect(p.dataset.zoom)));
-    b.style.setProperty('--top', Math.round(Math.max(h * .5, Math.min((w - 12) / 2 / ratio, h * .72))) + 'px');
-  }
+  for (const p of b.querySelectorAll('.photo')) for (const el of [p, p.closest('.half')]) el?.style.setProperty('--r', aspect(p.dataset.zoom));
+  const w = b.clientWidth, h = b.clientHeight, lay = b.dataset.lay, free = /free|n0/.test(lay), whole = free || /^(n1|l2|p)/.test(lay);
+  if (lay.startsWith('two')) return fitTwo(b, w, h);
   const want = (whole ? h : (h - 24) * 2 / 3 + 12) * aspect(S.cur);
-  const most = lay === 'n1' ? w - Math.max(260, w * .26) : w * (lay[0] === 'p' ? .55 : .68);
+  const most = lay === 'n0' ? w : free ? w - Math.max(b.classList.contains('few') ? 196 : 248, w * .17) : lay === 'n1' ? w - Math.max(260, w * .26) : w * (lay[0] === 'p' ? .55 : .68);
   requestAnimationFrame(() => b.querySelectorAll('.photo').forEach(p => p.classList.toggle('slim', p.clientWidth < 660)));
   b.style.setProperty('--big', Math.round(Math.max(w * .4, Math.min(want, most))) + 'px');
+}
+
+/** Porównanie: panel staje pod zdjęciami albo z boku, tam gdzie zdjęcia będą większe. Nad i pod zdjęciem zostaje miejsce na podpis i przyciski. */
+function fitTwo(b, w, h) {
+  const ratio = Math.min(...[...b.querySelectorAll('.photo')].map(p => aspect(p.dataset.zoom))), more = 104, pair = b.classList.contains('pair'), free = b.classList.contains('free');
+  const alone = pair && free, side = alone ? 0 : free ? Math.max(170, Math.min(w * .18, 260)) : Math.max(250, Math.min(w * .27, 340));
+  const shape = [...b.querySelectorAll('.half')].map(e => +e.style.getPropertyValue('--r'));
+  b.classList.toggle('mid', alone && Math.abs(shape[0] / shape[1] - 1) < .03);
+  const top = alone ? h : Math.max(h * .5, Math.min((w - 12) / 2 / ratio + more, Math.max(h * .5, h - 12 - Math.max(150, h * .22))));
+  const tall = (width, height) => Math.min(width / 2 / ratio, height - more);
+  b.dataset.lay = !alone && tall(w - side - 24, h) > tall(w - 12, top) * 1.02 ? 'twoside' : 'two';
+  b.style.setProperty('--top', Math.round(top) + 'px');
+  // zdjęcia i tak nie będą wyższe niż okno, więc wolną szerokość bierze panel
+  b.style.setProperty('--side', Math.round(Math.max(side, Math.min(460, w - 24 - 2 * tall(w - side - 24, h) * ratio))) + 'px');
 }
 
 /** Obrazy, które zaraz mogą być potrzebne: sąsiedzi w serii i początek następnej. */
@@ -763,19 +721,17 @@ function onward(s) {
   S.zoom = null;
   render();
 }
-function toggle(tool) {
-  if (tool === 'crop') return openCrop(S.view === 'two' ? shownLast() : S.cur);
-  if (tool === 'light' || tool === 'color') return openLight(S.view === 'two' ? shownLast() : S.cur, tool);
-  if (tool === 'sign') return openMany('sign', S.view === 'two' ? shownLast() : S.cur);
+function toggle(tool, id = S.cur) {
+  if (tool === 'crop') return openCrop(id);
+  if (tool === 'light' || tool === 'color') return openLight(id, tool);
+  if (tool === 'sign') return openMany('sign', id);
   if (tool === 'solo') { solo(!S.solo); return render(); }
   if (tool === 'zoom') S.zoom = S.zoom ? null : { x: .5, y: .5 };
-  else if (tool === 'info') S.details = !S.details;
+  else if (tool === 'info') S.caps = !S.caps;
   else { S.over = S.over === tool ? '' : tool; S.zoom = null; }
   remember();
   render();
 }
-/** Narzędzia w porównaniu są na zdjęciu po prawej. */
-const shownLast = () => +[...document.querySelectorAll('#stage .photo')].at(-1).dataset.zoom;
 function remember() {
   try { localStorage.setItem('settings', JSON.stringify(Object.fromEntries(Object.keys(DEFAULTS).map(k => [k, S[k]])))); } catch { /* bez zapisu działa do zamknięcia */ }
 }
@@ -784,8 +740,11 @@ function recall() {
   try { old = JSON.parse(localStorage.getItem('settings')); } catch { /* zostają domyślne */ }
   if (!old) return;
   const allowed = { show: ['jpg', 'raw', 'all'], pattern: Object.keys(PATTERNS), sort: Object.keys(labels), level: [0, 1, 2], over: ['', 'map', 'grid'] };
-  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
+  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && k !== 'win' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
   for (const k in USES) if (typeof old.use?.[k] === 'boolean') S.use[k] = old.use[k];
+  // okno panelu: zepsute liczby wracają do domyślnych
+  const w = old.win, size = (v, min) => Number.isFinite(v) && v >= min && v < 1e4;
+  if (w) S.win = { open: w.open === true, x: Number.isFinite(w.x) ? w.x : null, y: Number.isFinite(w.y) ? w.y : null, w: size(w.w, 300) ? w.w : DEFAULTS.win.w, h: size(w.h, 260) ? w.h : DEFAULTS.win.h };
   for (const k in S.tones) if (['plain', 'keep', 'auto', 'own'].includes(old.tones?.[k])) S.tones[k] = old.tones[k];
   if (!Object.values(S.use).some(Boolean)) S.use = { ...DEFAULTS.use };
   const keys = { ...DEFAULTS.keys }, own = Object.keys(keys).filter(a => old.keys?.[a] && !(a === 'zoom' && old.keys[a] === ' ' && !old.keys.next));
@@ -804,7 +763,7 @@ function reset() {
   showOnly(S.show);
   refresh().catch(showError);
 }
-const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', next: 'następne bez decyzji', zoom: 'powiększ', info: 'szczegóły', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło', color: 'styl i kolor', sign: 'znak wodny', solo: 'samo zdjęcie' };
+const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', next: 'następne bez decyzji', zoom: 'powiększ', info: 'napisy na zdjęciach', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło', color: 'styl i kolor', sign: 'znak wodny', solo: 'samo zdjęcie' };
 const FIXED = { '← →': 'każde zdjęcie serii', '↑ ↓': 'seria', F11: 'całe okno' };
 const NAMES = { ' ': 'Spacja', delete: 'Del', enter: 'Enter', backspace: 'Backspace', insert: 'Ins', pageup: 'PgUp', pagedown: 'PgDn', home: 'Home', end: 'End' };
 const hint = action => NAMES[S.keys[action]] ?? S.keys[action].toUpperCase();
@@ -1024,7 +983,8 @@ document.addEventListener('click', e => {
   else if (b.id === 'reset') reset();
   else if (d.level) { S.level = +d.level; remember(); render(); refresh().catch(showError); }
   else if (d.ask) { S.asked = S.asked === d.ask ? null : d.ask; S.keyNote = ''; renderKeys(); }
-  else if (d.tool) toggle(d.tool);
+  else if (d.tool) toggle(d.tool, d.id ? +d.id : undefined);
+  else if ('win' in d) openWin(!!d.win);
   else if (b.id === 'weaker') weaker();
   else if (b.id === 'all') dropAll();
   else if (b.id === 'best') best();
@@ -1063,7 +1023,7 @@ document.addEventListener('mousemove', e => {
   const b = S.zoom && e.target.closest('.photo'); if (!b) return;
   const r = b.getBoundingClientRect(); S.zoom = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; pan();
 });
-window.addEventListener('resize', () => { fit(); pan(); });
+window.addEventListener('resize', () => { fit(); pan(); if (!$('side').hidden) placeWin(); });
 // proporcje zdjęcia, zanim przyjdzie jego ocena
 document.addEventListener('load', e => {
   const i = e.target, id = i.matches?.('img.full') && i.parentNode?.dataset.zoom;
@@ -1096,7 +1056,6 @@ document.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   wake();
   if (k === 'escape' && !$('tools').hidden) return options(false);
-  if (k === 'escape' && S.details) return toggle('info');
   if (k === 'escape' && S.zoom) return toggle('zoom');
   if (k === 'escape' && S.solo) return toggle('solo');
   if (k === 'escape' && S.full) return fullscreen(false);

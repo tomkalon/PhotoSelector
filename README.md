@@ -88,17 +88,24 @@ Aparat musi być wcześniej sparowany z Windows przez Bluetooth.
 
 W widoku **Seria** wybrane zdjęcie jest duże i widoczne w całości, a reszta serii układa się obok.
 Małe zdjęcia mogą mieć lekko przycięte brzegi. Kliknięcie małego zdjęcia zamienia je na duże.
-Panel oceny pokazuje punkty, uzasadnienie i histogram.
+Panel oceny pokazuje punkty, uzasadnienie i histogram, a po przewinięciu także datę, obiektyw, pliki
+ze ścieżką folderu i pomiary, których nie ma w ocenie. **Pokaż w folderze** otwiera folder w Eksploratorze
+z zaznaczonym zdjęciem.
+
+Gdy panel jest mały, widać w nim sam skrót. Okrągły przycisk w jego rogu otwiera wszystko **w oknie**, które
+można przesuwać za górny pasek i powiększać za prawy dolny róg. Zdjęcia zajmują wtedy miejsce panelu.
+**Przypnij** odkłada go z powrotem. Program pamięta położenie i wielkość okna.
 
 W widoku **Porównaj** A to wybrane ujęcie, a B pierwsze z pozostałych według sortowania, najlepiej
 jeszcze nieodrzucone. Kliknięcie małego zdjęcia wstawia je na miejsce B.
-Krzyżyk i ptaszek na zdjęciach od razu odrzucają je lub zostawiają; na miejsce odrzuconego B wchodzi następne. Kliknij duże zdjęcie
+Na zdjęciach nic nie leży: nazwa jest nad każdym z nich, a pod nim decyzja (odrzuć, do edycji, zostaw) i jego
+poprawki. Na miejsce odrzuconego B wchodzi następne. Klawisze działają na A. Panel podaje raz to, co wspólne,
+a różnice w dwóch kolumnach. Zdjęcia pionowe mają panel z boku, a poziome pod spodem. Kliknij duże zdjęcie
 lub naciśnij **P**, aby porównać ten sam fragment w powiększeniu 100%.
 
 Narzędzia na dużym zdjęciu: powiększenie, mapa ostrości (im większa kropka, tym ostrzejszy fragment),
-linie kompozycji, kadrowanie, światło, kolor, znak wodny oraz informacje (**I**): data, obiektyw, pliki,
-ścieżka ich folderu i pomiary, których nie ma w panelu oceny.
-**Pokaż w folderze** otwiera go w Eksploratorze z zaznaczonym zdjęciem.
+linie kompozycji, kadrowanie, światło, kolor i znak wodny. Przycisk **i** (klawisz **I**) chowa i pokazuje
+napisy na zdjęciach. Bez nich decyzja zostaje jako małe kółko.
 
 Nad listą serii są ikony składowych oceny, sposób łączenia zdjęć w serie (ścisłe, zwykłe, luźne)
 i kolejność. Nazwa ikony pojawia się po najechaniu. Skróty klawiszowe, filtr serii i dziennik są

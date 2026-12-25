@@ -80,7 +80,7 @@
     <div id="use" role="group" aria-label="Co liczyć w ocenie"><b>Oceniaj według</b><div class="chips"></div><b>Łącz w serie</b><div id="level" class="seg" role="group" aria-label="Łączenie podobnych zdjęć w serie"></div><label id="patternRow"><span>Wzorzec</span><select id="pattern"></select></label><label><span>Kolejność</span><select id="sort"><option value="total">ocena łączna</option><option value="sharp">ostrość</option><option value="face">ostrość twarzy</option><option value="expo">ekspozycja</option><option value="frame">kadr</option><option value="comp">kompozycja</option><option value="noise">najmniejszy szum</option><option value="time">czas wykonania</option></select></label></div>
     <div id="series"></div></aside>
   <main id="main"></main>
-  <aside id="side" class="panel" aria-label="Szczegóły zdjęcia" hidden></aside>
+  <aside id="side" class="panel" aria-label="Ocena i informacje" hidden><div id="winBar" title="Przeciągnij, żeby przesunąć okno"><span id="winGrip"></span><b id="winName"></b><button id="winPin" class="soft" data-win="" title="Wróć na stałe miejsce"></button></div><div id="winSheet" class="sheet"></div></aside>
 </div>
 <main id="page" hidden></main>
 <div id="crop" role="dialog" tabindex="-1" aria-modal="true" aria-label="Kadrowanie" hidden>
@@ -176,6 +176,7 @@
 <div id="busy" hidden><div class="panel"><p id="busytext"></p><button id="busyStop" class="soft" hidden>Przerwij</button></div></div>
 <script src="versions.js"></script>
 <script src="app.js"></script>
+<script src="panel.js"></script>
 <script src="crop.js"></script>
 <script src="light.js"></script>
 <script src="edits.js"></script>

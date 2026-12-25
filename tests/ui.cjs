@@ -5,6 +5,85 @@ const assert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
 
+/** Panel jako okno: przesuwanie, wielkość i przypięcie są zapamiętane, a treść jest zawsze w jednym miejscu. */
+async function panel(page, key) {
+  const box = () => page.locator('#side').boundingBox(), saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('settings')).win);
+  const near = (a, b) => assert.ok(Math.abs(a - b) <= 2, `${a} ≠ ${b}`);
+  await page.setViewportSize({ width: 1400, height: 920 });
+  const before = await page.locator('#stage .photo').boundingBox();
+  await page.click('#winOpen');
+  assert.ok(await page.locator('#side').isVisible() && await page.locator('#score').isHidden());
+  assert.ok((await page.locator('#stage .photo').boundingBox()).width > before.width);
+  assert.equal(await page.locator('.scores .note').count(), 1);
+  assert.ok(await page.locator('#winSheet').evaluate(e => e.scrollHeight > e.clientHeight && e.scrollWidth <= e.clientWidth));
+  const drag = async (from, to) => { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(...to, { steps: 4 }); await page.mouse.up(); };
+  let b = await box();
+  await drag([b.x + 120, b.y + 28], [320, 128]);
+  b = await box(); near(b.x, 200); near(b.y, 100);
+  await drag([b.x + b.width - 5, b.y + b.height - 5], [b.x + b.width + 55, b.y + b.height + 35]);
+  await page.waitForTimeout(400);
+  const big = await box(); near(big.width, b.width + 60); near(big.height, b.height + 40);
+  assert.deepEqual(await saved(), { open: true, x: 200, y: 100, w: Math.round(big.width), h: Math.round(big.height) });
+  // poza ekran nie wyjedzie, a po zmniejszeniu programu wraca na swoje miejsce
+  await drag([320, 128], [3000, 3000]);
+  b = await box(); near(b.x + b.width, 1388); near(b.y + b.height, 908);
+  await page.setViewportSize({ width: 900, height: 600 });
+  b = await box(); assert.ok(b.x >= 12 && b.x + b.width <= 888.5 && b.y >= 12 && b.y + b.height <= 588.5);
+  await page.setViewportSize({ width: 1400, height: 920 });
+  await page.waitForTimeout(100);
+  near((await box()).height, big.height);
+  // zostaje w pełnym ekranie i po Esc
+  await key('f');
+  assert.ok(await page.evaluate(() => { const r = document.querySelector('#winBar').getBoundingClientRect(); return document.elementFromPoint(r.left + 60, r.top + 20).closest('#side') != null; }));
+  await key('Escape');
+  assert.ok(await page.locator('#side').isVisible());
+  const own = await page.evaluate(() => { const old = structuredClone(S.win); S.win = structuredClone(DEFAULTS.win); recall(); const got = structuredClone(S.win); localStorage.setItem('settings', JSON.stringify({ win: { open: 'tak', x: 'a', y: null, w: 5, h: 1e9 } })); recall(); const bad = structuredClone(S.win); S.win = old; remember(); return [JSON.stringify(got) === JSON.stringify(old), bad]; });
+  assert.deepEqual(own, [true, { open: false, x: null, y: null, w: 372, h: 560 }]);
+  await page.click('#winPin');
+  assert.ok(await page.locator('#side').isHidden() && await page.locator('#score').isVisible());
+  assert.equal(await page.locator('#winSheet').textContent(), '');
+  // „i” chowa napisy, a decyzja zostaje jako kółko
+  await key('k'); await page.waitForSelector('#pick:enabled');
+  await key('i');
+  assert.ok(await page.locator('#stage .cap').isHidden() && await page.locator('#strip .foot').first().isHidden());
+  const dot = await page.locator('#stage .tag.keep').boundingBox(); assert.ok(dot.width === 32 && dot.height === 32);
+  assert.equal(await page.locator('#stage [data-tool=info]').getAttribute('aria-pressed'), 'false');
+  await key('i');
+  assert.ok(await page.locator('#stage .cap').isVisible());
+  await key('z'); await page.waitForSelector('#pick:enabled');
+}
+
+/** Porównanie: nic nie leży na zdjęciach ani na sobie, w różnych oknach i proporcjach. */
+async function beside(page, shot) {
+  await page.click('[data-view=two]');
+  const lays = {};
+  for (const [w, h] of [[1000, 640], [1240, 900], [1440, 900], [1920, 1040]]) for (const r of [.667, 1.5]) for (const open of [false, true]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.evaluate(([r, open]) => { for (const a of S.info) { a.height = 4000; a.width = Math.round(4000 * r); } S.win.open = open; render(); }, [r, open]);
+    await page.waitForTimeout(60);
+    const got = await page.evaluate(() => {
+      const all = s => [...document.querySelectorAll(s)].filter(e => e.offsetWidth).map(e => [s, e.getBoundingClientRect()]), hits = [];
+      const items = [...all('.sig'), ...all('.acts>*'), ...all('.half .photo'), ...all('#score'), ...all('#strip'), ...all('#dock>*')];
+      items.forEach(([s, a], i) => { if (a.left < 0 || a.right > innerWidth + 1 || a.bottom > innerHeight + 1) hits.push(s + ' poza oknem'); for (const [t, b] of items.slice(i + 1)) if (a.left < b.right - 4 && b.left < a.right - 4 && a.top < b.bottom - 4 && b.top < a.bottom - 4) hits.push(s + ' na ' + t); });
+      return [document.querySelector('#board').dataset.lay, hits, all('.half .photo')[0][1].height];
+    });
+    assert.deepEqual(got[1], [], `porównanie ${w}×${h}, proporcje ${r}, okno ${open}`);
+    assert.ok(got[2] > 120, `zdjęcie ma ${got[2]} px`);
+    lays[`${w} ${r} ${open}`] = got[0];
+    if (w === 1440) await shot(`obok-${r}-${open}`);
+  }
+  assert.deepEqual([lays['1440 0.667 false'], lays['1440 1.5 false']], ['twoside', 'two']);
+  // wspólne dane są raz, a różne w dwóch kolumnach
+  const [same, diff] = await page.evaluate(() => ['.same', '.diff'].map(s => document.querySelector('#winSheet ' + s).textContent));
+  assert.ok(same.includes('Wymiary') && !diff.includes('Wymiary') && diff.includes('RAW') && !same.includes('RAW'));
+  await page.keyboard.press('i');
+  assert.deepEqual(await page.locator('.sig').allTextContents(), ['A', 'B']);
+  await page.keyboard.press('i');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => { for (const a of S.info) { a.width = 6000; a.height = 4000; } S.win.open = false; remember(); render(); });
+  await page.click('[data-view=one]');
+}
+
 async function check(browser) {
   const page = await browser.newPage({ viewport: { width: 1400, height: 920 } });
   const errors = [];
@@ -97,8 +176,10 @@ async function check(browser) {
   assert.ok(await page.evaluate(() => [...document.querySelectorAll('.photo .full')].every(i => i.src.includes('/view/'))));
   await key('p');
   assert.equal(await page.locator('.photo .exact:visible').count(), 0);
-  // w porównaniu oba zdjęcia mają krzyżyk i ptaszek, a po odrzuceniu B wchodzi następne
-  assert.equal(await page.locator('#stage .quick button:visible').count(), 4);
+  // w porównaniu oba zdjęcia mają własne przyciski pod sobą, a po odrzuceniu B wchodzi następne
+  assert.equal(await page.locator('#stage .acts button:visible').count(), 14);
+  assert.equal(await page.locator('#stage .photo :is(button,.tag):visible').count(), 0);
+  assert.ok(await page.locator('#acts').isHidden() && await page.locator('#view2').isVisible());
   await page.click('#stage [data-keep="1"]');
   await waitSave();
   assert.equal(await page.evaluate(() => markOf(1)), 'keep');
@@ -116,10 +197,7 @@ async function check(browser) {
   assert.equal(await page.locator('.photo').nth(1).getAttribute('data-zoom'), '2');
   await page.click('[data-view="one"]');
   await page.click('[data-pick="2"]');
-  await page.click('[data-tool="info"]');
-  assert.ok(await page.locator('.scores .note').isVisible());
-  await key('Escape');
-  assert.ok(await page.locator('#side').isHidden());
+  await panel(page, key);
   // ręczne „Zostaw” ma pierwszeństwo przed oceną; główny przycisk odrzuca resztę i przechodzi dalej
   await page.click('#strip .quick [data-drop="0"]');
   await waitSave();
@@ -255,28 +333,27 @@ async function late(browser) {
   assert.deepEqual(await seen(), [0, 1, 2, 3, 6]);
   assert.deepEqual(await seen('all'), [0, 1, 2, 3, 4, 5, 6]);
   assert.deepEqual(await seen('jpg'), [0, 1, 2, 3, 6]);
-  await page.keyboard.press('i');
   // 80 i 78 to remis, 60 i 40 są wyraźnie słabsze; „Do edycji” chroni 40
   assert.deepEqual(await small(), ['Równorzędne', '', '']);
   assert.deepEqual(await page.locator('#strip .flag').allTextContents(), ['Oczy 2/3', '', '']);
   assert.ok((await page.locator('#score').textContent()).includes('Twarze ostre.'));
-  // informacje o zdjęciu nie powtarzają punktów, które widać obok, a w samym zdjęciu na całym ekranie pokazują wszystkie
+  // niżej w panelu są tylko pomiary, których nie ma w ocenie; w oknie jest to samo
   await page.setViewportSize({ width: 1900, height: 1300 }); await page.evaluate(() => render()); await page.waitForTimeout(80); await page.evaluate(() => render());
   if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/informacje.png' });
-  const info = await page.locator('#side').textContent();
-  assert.ok(!info.includes('Ocena łączna') && info.includes('Twarze ostre.') && info.includes('Głęboka czerń'));
-  assert.deepEqual(await page.locator('#side .scores .measure>span:first-child').allTextContents(), ['Czystość', 'Kadr', 'Kompozycja', 'Szum σ ↓', 'Prześwietlenia', 'Głęboka czerń']);
-  await page.keyboard.press('f'); assert.ok((await page.locator('#side').textContent()).includes('Ocena łączna')); await page.keyboard.press('f');
+  const info = await page.locator('#sheet').textContent();
+  assert.ok(info.split('Twarze ostre.').length === 2 && info.includes('Głęboka czerń'));
+  assert.deepEqual(await page.locator('#sheet .scores .row>span:first-child').allTextContents(), ['Czystość', 'Kadr', 'Kompozycja', 'Szum σ ↓', 'Prześwietlenia', 'Głęboka czerń']);
+  await page.click('#winOpen'); assert.equal(await page.locator('#winSheet').textContent(), info); assert.equal(await page.locator('#sheet').textContent(), '');
   await page.setViewportSize({ width: 1400, height: 920 }); await page.evaluate(() => render());
   await page.keyboard.press('ArrowRight');
-  assert.ok((await page.locator('#score').textContent()).includes('2 z 3 twarzy'));
+  assert.ok((await page.locator('#winSheet').textContent()).includes('2 z 3 twarzy'));
   // pełna ścieżka folderu i Eksplorator z zaznaczonym JPG, bez zmiany oznaczeń
-  assert.deepEqual(await page.locator('#side .where').allTextContents(), ['C:\\Zdjęcia\\JPG', 'C:\\Zdjęcia\\RAW']);
-  assert.ok((await page.locator('#side').textContent()).includes('DSCF2001.JPG'));
+  assert.deepEqual(await page.locator('#winSheet .where').allTextContents(), ['C:\\Zdjęcia\\JPG', 'C:\\Zdjęcia\\RAW']);
+  assert.ok((await page.locator('#winSheet').textContent()).includes('DSCF2001.JPG'));
   assert.deepEqual(await page.evaluate(() => { const old = S.root, jpg = S.shots[0].jpg; S.root = 'D:\\'; S.shots[0].jpg = { rel: 'a.JPG', size: 1 }; const r = placesOf(0).map(x => x[0]); S.root = old; S.shots[0].jpg = jpg; return r; }), ['D:\\', 'D:\\RAW']);
-  await page.click('#side [data-show]');
+  await page.click('#winSheet [data-show]');
   assert.deepEqual((await calls('reveal')).at(-1), { turn: 1, ids: [1], raw: false });
-  if (process.env.PHOTOSELECTOR_SCREENSHOTS) { await page.locator('#side [data-show]').scrollIntoViewIfNeeded(); await page.screenshot({ path: 'target/faces.png' }); }
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) { await page.locator('#winSheet [data-show]').scrollIntoViewIfNeeded(); await page.screenshot({ path: 'target/faces.png' }); }
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
   assert.ok((await page.locator('.scores').textContent()).includes('Liczy się: ostrość 75%, ekspozycja 25%.'));
@@ -284,7 +361,7 @@ async function late(browser) {
   assert.ok(await page.evaluate(() => { S.use.sharp = false; const near = (a, b) => Math.abs(a - b) < 1e-9, ok = near(score(3, 'total'), .75 * 40 + .25 * 90) && near(score(0, 'total'), .75 * 82 + .25 * 90); S.use.sharp = true; return ok; }));
   await page.keyboard.press('e');
   await ready();
-  await page.keyboard.press('i');
+  await page.click('#winPin');
   await page.click('#weaker');
   await ready();
   assert.deepEqual(await small(), ['Równorzędne', 'Równorzędne', 'Odrzucone']);
@@ -851,13 +928,18 @@ async function versions(browser) {
   assert.deepEqual(await page.locator('#stage .photo').evaluateAll(p => p.map(x => S.shots[x.dataset.zoom].name)), ['A0_korekta', 'A0']);
   assert.equal(await page.locator('.kinbar').count(), 0);
   await shot('porownanie');
+  // każde zdjęcie ma swoje poprawki: przycisk pod B otwiera B
+  await page.click('#stage .half:nth-child(2) [data-tool=crop]');
+  assert.equal(await at(() => C.id === S.other || C.id === +document.querySelectorAll('#stage .photo')[1].dataset.zoom), true);
+  await page.keyboard.press('Escape');
+  await page.click('[data-view=one]');
   // najdłuższy napis nie wchodzi pod pasek narzędzi
   for (const w of [1000, 1180, 1440, 1680, 2200]) {
     await page.setViewportSize({ width: w, height: 900 }); await at(() => render()); await page.waitForTimeout(80);
     assert.deepEqual(await at(() => { const t = document.querySelector('#stage .tools').getBoundingClientRect(), b = document.querySelector('#stage .photo:has(.tools) .badges'); b.insertAdjacentHTML('beforeend', '<span class="tag proba">Równorzędne najlepsze</span>'); const under = [...b.children].filter(x => { const r = x.getBoundingClientRect(); return r.right > t.left && r.left < t.right && r.bottom > t.top && r.top < t.bottom; }).map(x => x.textContent); b.querySelector('.proba').remove(); return under; }), [], 'okno ' + w);
   }
   await page.setViewportSize({ width: 1440, height: 900 }); await at(() => render());
-  await page.click('[data-view=one]');
+  await beside(page, shot);
 
   // długa seria: kopia bez oryginału jest zwykłym zdjęciem
   await page.keyboard.press('ArrowDown');
