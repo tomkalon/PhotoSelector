@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "app", "camera"]
+members = ["core", "app", "camera", "phone"]
 resolver = "2"
 
 [profile.dev]

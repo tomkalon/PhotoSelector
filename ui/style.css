@@ -237,8 +237,8 @@ figure{margin:0;flex:1;position:relative;container-type:size}
 .nocaps #board .badges .tag{width:32px;padding:0;justify-content:center;font-size:0}
 .nocaps #board .tag svg{margin:0}
 .tag.letter{padding:0;width:32px;justify-content:center}.tag.letter svg{margin:0}
-.tools{position:absolute;right:14px;top:14px;backdrop-filter:blur(20px) saturate(1.4);cursor:default}
-.tools .h{width:44px;padding:0}
+.tools{position:absolute;right:14px;top:14px;max-width:calc(100% - 28px);backdrop-filter:blur(20px) saturate(1.4);cursor:default}
+.tools .h{width:44px;min-width:0;padding:0}
 .photo.slim .tools .h{width:39px}
 .tools .h[aria-pressed=true]{background:#fff;color:var(--ink)}
 .over{position:absolute;inset:0;pointer-events:none}

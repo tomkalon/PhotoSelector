@@ -6,6 +6,7 @@ mod color;
 mod edits;
 mod library;
 mod log;
+mod phone;
 mod shell;
 mod sign;
 mod update;
@@ -33,6 +34,7 @@ struct App {
     store: Store,
     library: library::Library,
     camera: camera::Camera,
+    phone: phone::Phone,
     /// Inny numer w każdym uruchomieniu.
     session: u64,
     project: Mutex<Option<Project>>,
@@ -71,7 +73,7 @@ impl App {
         let view_pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, 6);
         let thumb_pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
-        Ok(App { views: Mutex::default(), thumbs: Mutex::default(), view_pool, thumb_pool, session, library: library::Library::new(&store), luts: Luts::new(&store), signs: Signs::new(&store), edits: Default::default(), camera: Default::default(), store, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None), lit: Mutex::new(None), backup: Mutex::new(None) })
+        Ok(App { views: Mutex::default(), thumbs: Mutex::default(), view_pool, thumb_pool, session, library: library::Library::new(&store), luts: Luts::new(&store), signs: Signs::new(&store), edits: Default::default(), camera: Default::default(), phone: Default::default(), store, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None), lit: Mutex::new(None), backup: Mutex::new(None) })
     }
     fn queue(&self, small: bool) -> &Mutex<Vec<Job>> {
         if small { &self.thumbs } else { &self.views }
@@ -116,6 +118,8 @@ struct Opened {
     /// Oznaczone do usunięcia, zanim dograno RAW.
     grown: usize,
     crashed: bool,
+    /// Okładka tej sesji wybrana ręcznie.
+    cover: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -207,9 +211,11 @@ fn open(path: String, session: Option<bool>, app: Shared) -> Result<Opened, Stri
     }
     let path = root.to_string_lossy().into_owned();
     let (a, list) = (app.inner().clone(), shots.clone());
-    std::thread::spawn(move || run_analysis(&a, turn, &root, &list));
+    let of = list.clone();
+    std::thread::spawn(move || run_analysis(&a, turn, &root, &of));
     let crashed = app.crashed.swap(false, Ordering::SeqCst);
-    Ok(Opened { root: path, turn, shots, errors, marks, edits, restorable, legacy, stale, gone, grown, crashed })
+    let cover = library::cover_in(&app, std::path::Path::new(&path), &list);
+    Ok(Opened { cover, root: path, turn, shots, errors, marks, edits, restorable, legacy, stale, gone, grown, crashed })
 }
 
 fn run_analysis(app: &App, turn: u64, root: &std::path::Path, shots: &[Shot]) {
@@ -550,6 +556,9 @@ fn install_update(app: Shared, handle: AppHandle) -> Result<(), String> {
     if app.camera.working() {
         return Err("Najpierw rozłącz aparat.".into());
     }
+    if app.phone.working() {
+        return Err("Najpierw zakończ odbieranie zdjęć z telefonu.".into());
+    }
     let release = lock(&app.release).clone().ok_or("Nie znaleziono nowszej wersji")?;
     let _task = log::task(format!("aktualizacja do {}", release.version));
     let data = update::download(&release).inspect_err(|e| log::write("BŁĄD", &format!("aktualizacja: {e}")))?;
@@ -598,7 +607,7 @@ fn show_log() -> Result<usize, String> {
 /// `/<rodzaj>/<tura>/<numer>`, rodzaj to `thumb`, `view` (rozmiar ekranu) lub `full`, z poprawką, która czeka na zatwierdzenie.
 /// Przedrostki `o`, `c`, `t` i `m` opisuje `edits::part`.
 /// Z literą `l` na początku to zdjęcia z biblioteki, a zamiast tury jest numer uruchomienia. Czwarta część adresu mówi, że zdjęcie ma zapisane ustawienia.
-/// Z literą `d` to pliki pobrane z aparatu, a zamiast tury jest numer kolejki.
+/// Z literą `d` to pliki pobrane z aparatu albo telefonu, a zamiast tury jest numer kolejki.
 fn locate<'a>(app: &App, path: &'a str) -> Option<(&'a str, PathBuf, FileRef)> {
     let mut it = path.trim_start_matches('/').split('/');
     let (kind, turn, id) = (it.next()?, it.next()?.parse::<u64>().ok()?, it.next()?.parse::<usize>().ok()?);
@@ -606,7 +615,7 @@ fn locate<'a>(app: &App, path: &'a str) -> Option<(&'a str, PathBuf, FileRef)> {
         return app.library.file(id as u32).filter(|_| turn == app.session).map(|(root, f)| (kind, root, f));
     }
     if kind.starts_with('d') {
-        return app.camera.file(turn as u32, id).map(|(root, f)| (kind, root, f));
+        return if phone::is_phone(turn) { app.phone.file(turn as u32, id) } else { app.camera.file(turn as u32, id) }.map(|(root, f)| (kind, root, f));
     }
     let p = lock(&app.project);
     let p = p.as_ref().filter(|_| app.turn.load(Ordering::SeqCst) == turn)?;
@@ -723,10 +732,11 @@ fn main() {
             });
         })
         .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, crop_ideas, light_plan, light_view, edits::set_edits, edits::edit_view, edits::match_plan, edits::approve, edits::approve_state, edits::approve_stop, edits::approve_check, sign::sign_list, sign::sign_file, sign::sign_add, sign::sign_remove, sign::sign_undo, sign::sign_ground, color::color_styles, color::color_sheet, color::color_plan, color::lut_load, color::lut_remove, color::lut_undo, fullscreen, version, check_update, install_update, release_page, report, show_log,
-            library::library, library::library_refresh, library::library_add, library::library_main, library::library_remove, library::library_heart, library::library_star, library::library_shot, library::library_reveal, library::library_adopt, library::library_forget,
+            library::library, library::library_refresh, library::library_add, library::library_main, library::library_remove, library::library_heart, library::library_star, library::library_cover, library::session_cover, library::library_shot, library::library_reveal, library::library_adopt, library::library_forget,
             library::transfer_check, library::transfer, library::transfer_undo, library::transfer_close, library::library_purge, library::library_purge_raws, library::library_session, library::library_purge_session, library::library_restore, library::library_undrop,
             backup::backup_save, backup::backup_open, backup::backup_load,
-            camera::camera, camera::camera_makes, camera::camera_connect, camera::camera_choose, camera::camera_leave, camera::camera_halt, camera::camera_resume, camera::camera_fetch])
+            camera::camera, camera::camera_makes, camera::camera_connect, camera::camera_choose, camera::camera_leave, camera::camera_halt, camera::camera_resume, camera::camera_fetch,
+            phone::phone, phone::phone_open, phone::phone_aim, phone::phone_code, phone::phone_end])
         .build(tauri::generate_context!());
     match window {
         Ok(w) => w.run(|handle, e| {
@@ -734,6 +744,8 @@ fn main() {
                 if let Some(app) = handle.try_state::<Arc<App>>() {
                     // komputer ma wrócić do swojej sieci, zanim program zniknie
                     app.camera.import.finish();
+                    // przerwany w połowie plik ma zniknąć, a nie zostać w folderze
+                    app.phone.inbox.end();
                     app.library.finish();
                 }
                 log::stop();

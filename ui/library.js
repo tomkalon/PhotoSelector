@@ -80,8 +80,8 @@ function digest(d) {
       types: [[1, 'JPG'], [2, 'RAF'], [4, 'NEF'], [8, 'ARW']].filter(k => s.kinds & k[0]).map(k => k[1]).join(' + ') });
     tally(s);
     if (!s.photos.length) continue;
-    // ta sama okładka po odświeżeniu, dopóki zdjęcie jest w sesji
-    s.cover = s.photos.find(p => p.id === old.get(s.id)?.cover?.id && p.mark !== 'drop') ?? cover(s);
+    // najpierw wybrana ręcznie, a potem ta sama co przed odświeżeniem, dopóki zdjęcie jest w sesji
+    s.cover = s.photos.find(p => p.id === s.chosen) ?? s.photos.find(p => p.id === old.get(s.id)?.cover?.id && p.mark !== 'drop') ?? cover(s);
   }
   B.byId = new Map([...B.drops, ...B.photos].map(p => [p.id, p]));
   for (const id of B.picked) if (!B.byId.has(id)) B.picked.delete(id);
@@ -195,7 +195,7 @@ function slot() {
   const j = B.job;
   if (B.picked.size) {
     const size = [...B.picked].reduce((n, id) => n + B.byId.get(id).size, 0);
-    return `<div class="bar slot" role="group" aria-label="Zaznaczone zdjęcia"><span class="txt"><b>Zaznaczono ${B.picked.size}</b><span>${mb(size)}</span></span>${B.view !== 'sessions' && B.shown.some(p => !B.picked.has(p.id)) ? '<button class="h" data-a="all">Zaznacz wszystkie</button>' : ''}<button class="h" data-a="none">Odznacz</button>${B.view === 'drops' ? `<button class="main" data-a="undrop">${icon('undo')}Cofnij odrzucenie</button></div>` : `<button class="main" data-a="into"${j && !j.ended ? ' disabled title="Poczekaj na koniec poprzedniego przenoszenia"' : ''}>${icon('add')}Dodaj do folderu</button></div>`}`;
+    return `<div class="bar slot" role="group" aria-label="Zaznaczone zdjęcia"><span class="txt"><b>Zaznaczono ${B.picked.size}</b><span>${mb(size)}</span></span>${B.view !== 'sessions' && B.shown.some(p => !B.picked.has(p.id)) ? '<button class="h" data-a="all">Zaznacz wszystkie</button>' : ''}<button class="h" data-a="none">Odznacz</button>${B.picked.size === 1 && B.view !== 'drops' ? `<button class="h" data-a="cover" title="Pokazuj to zdjęcie na kafelku sesji">${icon('title')}Ustaw jako okładkę</button>` : ''}${B.view === 'drops' ? `<button class="main" data-a="undrop">${icon('undo')}Cofnij odrzucenie</button></div>` : `<button class="main" data-a="into"${j && !j.ended ? ' disabled title="Poczekaj na koniec poprzedniego przenoszenia"' : ''}>${icon('add')}Dodaj do folderu</button></div>`}`;
   }
   if (!j) return !B.sent ? '' : `<div class="bar slot" role="status"><span class="txt">${esc(B.sent.text)}</span>${B.restorable ? `<button class="h" data-a="unbin">${B.sent.back}</button>` : ''}<button class="h ic" ${act('closesent', 'Ukryj')}>${icon('drop')}</button></div>`;
   const n = j.done - j.failed, bad = j.failed ? ` <em title="${esc(j.error)}">Nie udało się: ${j.failed}. ${esc(j.error)}</em>` : '';
@@ -262,7 +262,7 @@ function markNow() {
 const card2 = (s, { hero = false, wide = false } = {}) => ({ id: s.id, cls: `k${hero ? ' hero' : wide ? ' wide' : ''}${s.offline ? ' away' : ''}${B.view === 'favs' && !s.star ? ' out' : ''}`,
   html: `<img loading="lazy" decoding="async" alt="" src="${pic(s.cover, hero ? 'lview' : 'lthumb')}"><button class="hit" data-a="enter:${s.id}" aria-label="${action(s)}: ${esc(s.name)}"></button>${starButton(s, 'fv')}${cardTools(s)}<div class="lcap">${hero ? `<span class="eye">${eyebrow(s)}</span>` : ''}<h2>${esc(s.name)}</h2><span class="two"><span>${s.date}${s.cam ? ', ' + esc(s.cam) : ''}</span><span>${status(s)}</span></span>${s.left ? segs(s) : ''}${hero ? `<span class="go"><button class="main" data-a="enter:${s.id}"${s.offline ? ' disabled' : ''}>${action(s)}${icon('next')}</button><span>Przejrzane ${s.done} z ${s.photos.length}</span></span>` : ''}</div>` });
 /** Usuwanie na karcie sesji. Widać je po najechaniu, tak jak serduszko. */
-const cardTools = s => B.view !== 'sessions' || s.offline ? '' : `<span class="wipe"><button ${act('whole:' + s.id, 'Usuń sesję ' + s.name)}>${icon('bin')}</button>${rawsOf(s) ? `<button ${act('raws:' + s.id, 'Usuń RAW-y, JPG-i zostaną: ' + s.name)}>${icon('raw')}</button>` : ''}</span>`;
+const cardTools = s => B.view !== 'sessions' || s.offline ? '' : `<span class="wipe"><button ${act('whole:' + s.id, 'Usuń sesję ' + s.name)}>${icon('bin')}</button>${rawsOf(s) ? `<button ${act('raws:' + s.id, 'Usuń RAW-y, JPG-i zostaną: ' + s.name)}>${icon('raw')}</button>` : ''}<button ${act('title:' + s.id, 'Zmień okładkę: ' + s.name)}>${icon('title')}</button></span>`;
 function wall() {
   const rest = B.list.filter(s => s !== B.hero), many = [...rest].sort((a, b) => b.photos.length - a.photos.length)[Math.floor(rest.length / 8)]?.photos.length ?? Infinity;
   return [...(B.list.includes(B.hero) ? [card2(B.hero, { hero: true })] : []), ...rest.map(s => card2(s, { wide: rest.length > 5 && s.photos.length >= many }))];
@@ -270,7 +270,7 @@ function wall() {
 function stage(s) {
   return `<p class="eye">${eyebrow(s)}</p><h1>${esc(s.name)}</h1><p class="sub">${s.date}${s.cam ? ', ' + esc(s.cam) : ''}, ${pl(s.photos.length, 'ujęcie', 'ujęcia', 'ujęć')} ${s.types}</p>
     <div class="how">${segs(s)}<span class="two"><span>Przejrzane ${s.done} z ${s.photos.length}</span><span>${s.left ? 'Zostało ' + s.left : 'Gotowe'}</span></span></div>
-    <div class="acts"><button class="main" data-a="enter:${s.id}"${s.offline ? ' disabled' : ''}>${action(s)}${icon('next')}</button><button class="bar solo" data-a="see:${s.id}">${icon('tiles')}Zobacz zdjęcia</button>${rawsOf(s) ? `<button class="bar solo" data-a="raws:${s.id}" title="Przenieś RAW-y tej sesji do Kosza. JPG-i zostaną">${icon('raw')}Usuń RAW-y</button>` : ''}${s.offline ? '' : `<button class="bar solo" data-a="whole:${s.id}" title="Przenieś całą sesję do Kosza">${icon('bin')}Usuń sesję</button>`}${starButton(s, 'bar round heart')}</div>`;
+    <div class="acts"><button class="main" data-a="enter:${s.id}"${s.offline ? ' disabled' : ''}>${action(s)}${icon('next')}</button><button class="bar solo" data-a="see:${s.id}">${icon('tiles')}Zobacz zdjęcia</button>${s.offline ? '' : `<button class="bar solo tcv" ${act('title:' + s.id, 'Zmień okładkę')}>${icon('title')}<span>Zmień okładkę</span></button>`}${rawsOf(s) ? `<button class="bar solo" data-a="raws:${s.id}" title="Przenieś RAW-y tej sesji do Kosza. JPG-i zostaną">${icon('raw')}Usuń RAW-y</button>` : ''}${s.offline ? '' : `<button class="bar solo" data-a="whole:${s.id}" title="Przenieś całą sesję do Kosza">${icon('bin')}Usuń sesję</button>`}${starButton(s, 'bar round heart')}</div>`;
 }
 /** Zdjęcie na całe okno. Kolejne adresy to coraz ostrzejsze wersje. */
 function curtain(box, id, urls) {
@@ -411,7 +411,7 @@ function renderLib() {
   const cur = B.list.find(s => s.id === B.sel) ?? (B.list.includes(B.hero) ? B.hero : B.list[0]);
   put(region('brand'), scene ? brand() : '');
   put(region('toggle'), [['sessions', 'Sesje'], ['photos', 'Wszystkie<i> zdjęcia</i>'], ['favs', 'Ulubione']].map(([k, t]) => `<button class="h" data-a="view:${k}" aria-pressed="${B.view === k}">${t}</button>`).join(''));
-  put(region('right'), `${scene || !some ? '' : sorter()}${favs ? '' : `<div class="bar" role="group" aria-label="Układ">${[['scene', 'Scena'], ['wall', 'Oś czasu']].map(([k, t]) => `<button class="h ic" ${act('layout:' + k, t, `aria-pressed="${B.layout === k}"`)}>${icon(k)}</button>`).join('')}</div>`}<button class="bar solo bin" ${act('drops', 'Odrzucone ze wszystkich sesji', `aria-pressed="${drops}"`)}>${icon('bin')}<span>Odrzucone</span>${B.drops.length ? `<b>${B.drops.length}</b>` : ''}</button><button class="bar solo cam" ${act('camera', 'Pobierz zdjęcia z aparatu przez Bluetooth i Wi-Fi')}>${icon('cam')}<span data-cam-badge>Z aparatu</span></button><button class="bar solo add" ${act('add', 'Dodaj folder')}>${icon('add')}<span>Dodaj folder</span></button><button class="bar round" ${act('tools', 'Ustawienia')}>${icon('set')}</button>`);
+  put(region('right'), `${scene || !some ? '' : sorter()}${favs ? '' : `<div class="bar" role="group" aria-label="Układ">${[['scene', 'Scena'], ['wall', 'Oś czasu']].map(([k, t]) => `<button class="h ic" ${act('layout:' + k, t, `aria-pressed="${B.layout === k}"`)}>${icon(k)}</button>`).join('')}</div>`}<button class="bar solo bin" ${act('drops', 'Odrzucone ze wszystkich sesji', `aria-pressed="${drops}"`)}>${icon('bin')}<span>Odrzucone</span>${B.drops.length ? `<b>${B.drops.length}</b>` : ''}</button><button class="bar solo cam" ${act('camera', 'Pobierz zdjęcia z aparatu albo telefonu')}>${icon('cam')}<span data-cam-badge>Importuj</span></button><button class="bar solo add" ${act('add', 'Dodaj folder')}>${icon('add')}<span>Dodaj folder</span></button><button class="bar round" ${act('tools', 'Ustawienia')}>${icon('set')}</button>`);
   put(region('low'), some ? (scene ? sorter() : '') + filters() : '');
   put(region('slot'), slot());
   put(region('rail'), scene ? '' : rail());
@@ -650,6 +650,36 @@ async function star(s) {
   s.star = !s.star; B.touched.add('s' + s.id);
   try { await invoke('library_star', { id: s.id, on: s.star }); } catch (e) { s.star = !s.star; showError(e); renderLib(); }
 }
+/** Okładka wybrana ręcznie. Drugie kliknięcie wraca do dobieranej automatycznie. */
+async function setCover(p) {
+  const s = p.s, was = [s.chosen, s.cover], on = s.chosen !== p.id;
+  s.chosen = on ? p.id : null; s.cover = on ? p : cover(s);
+  try { await invoke('library_cover', { id: p.id, on }); } catch (e) { [s.chosen, s.cover] = was; showError(e); renderLib(); }
+}
+/** Miniatury jednej sesji. Kliknięcie wybiera okładkę. */
+function openCovers(s) {
+  if (!s || s.offline) return;
+  const list = s.photos.filter(p => p.mark !== 'drop' || p === s.cover);
+  $('covers').dataset.s = s.id;
+  $('coversOf').textContent = `${s.name}, ${pl(list.length, 'zdjęcie', 'zdjęcia', 'zdjęć')}`;
+  $('coversAuto').hidden = s.chosen == null;
+  $('coversAll').innerHTML = list.map(p => `<button data-p="${p.id}" aria-pressed="${p === s.cover}" aria-label="${esc(p.name)}" title="${esc(p.name)}"><img loading="lazy" decoding="async" alt="" src="${pic(p)}"></button>`).join('');
+  $('covers').showModal();
+  const now = $('coversAll').querySelector('[aria-pressed=true]');
+  now?.scrollIntoView({ block: 'center' }); now?.focus({ preventScroll: true });
+}
+/** Lista mogła się w tym czasie odświeżyć, więc sesji i zdjęcia szukamy od nowa. */
+function closeCovers(id) {
+  $('covers').close();
+  const s = session($('covers').dataset.s);
+  // wybrane zdjęcie może być teraz ukryte, a mimo to da się z niego zrezygnować
+  if (s && id === null && s.chosen != null) setCover({ id: s.chosen, s });
+  else if (s && id != null && s.chosen !== id && B.byId.get(id)?.s === s) setCover(B.byId.get(id));
+  renderLib();
+}
+$('coversClose').onclick = () => closeCovers();
+$('coversAuto').onclick = () => closeCovers(null);
+$('coversAll').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) closeCovers(+b.dataset.p); });
 /** Przewija listę do sesji. */
 function jump(s) {
   if (!s) return;
@@ -671,6 +701,7 @@ const ACTS = {
   bin: () => { askBin(); return false; },
   unbin: () => { unbinAll(); return false; },
   undrop: () => { undrop([...B.picked]); return false; },
+  title: id => { openCovers(session(id)); return false; },
   raws: id => { dropRaws(session(id)).catch(showError); return false; },
   whole: id => { dropSession(session(id)).catch(showError); return false; },
   closesent: () => { B.sent = null; },
@@ -692,6 +723,12 @@ const ACTS = {
   enter: id => { enter(session(id)).catch(showError); return false; },
   star: id => { star(session(id)); },
   fav: id => { heart(B.byId.get(+id)); },
+  cover: () => {
+    const p = B.byId.get([...B.picked][0]); if (!p) return;
+    B.picked.clear();
+    if (p.s.chosen !== p.id) setCover(p);
+    S.note = `${p.name} jest teraz okładką sesji „${p.s.name}”.`; note();
+  },
   look: (id, e) => { B.focus = +id; if (!B.picked.size) { openLook(+id); return false; } pick2(+id, e.shiftKey); },
   pick: (id, e) => { B.focus = +id; pick2(+id, e.shiftKey); },
   many: id => pickMany(B.groups.find(g => g.s.id === +id).photos.map(p => p.id)),
@@ -770,7 +807,7 @@ function focusPhoto(id) {
 }
 function libKey(e) {
   const k = e.key.toLowerCase(), arrow = k.startsWith('arrow');
-  if ($('into').open || $('moves').open || $('confirm').open || $('ask').open || e.altKey || e.metaKey) return;
+  if ($('covers').open || $('into').open || $('moves').open || $('confirm').open || $('ask').open || e.altKey || e.metaKey) return;
   if ($('look').open) return lookKey(e, k);
   if (e.ctrlKey) {
     if (k === 'a' && B.view !== 'sessions' && B.shown.length) { e.preventDefault(); ACTS.all(); renderLib(); }
@@ -835,7 +872,7 @@ function renderLook() {
   }
   put(look.querySelector('.top'), `<span class="who"><b>${esc(p.name)}</b><span>${[p.s.name, `${day(p.time)}, ${hour(p.time)}`, p.cam, p.lens].filter(Boolean).map(esc).join(', ')}</span><span>${esc(L.info || ' ')}</span></span>
     <span class="tags">${kin ? versionSwitch(kin, p) : ''}${p.mark === 'none' ? '' : tag(p.mark)}${p.score == null ? '' : `<span class="tag">Ocena ${p.score}</span>`}<span class="tag">${i + 1} z ${L.list.length}</span></span>
-    <span class="bar tools2">${B.view === 'drops' ? '<button class="h" data-l="undrop" title="Zdjęcie zostanie na dysku">Cofnij odrzucenie</button>' : ''}<button class="h ic${p.fav ? ' on' : ''}" data-l="fav" aria-pressed="${p.fav}" aria-label="Ulubione" title="Ulubione (H)">${icon('fav')}</button><button class="h ic" data-l="zoom" aria-pressed="${!!L.zoom}" aria-label="Powiększ 100%" title="Powiększ 100% (spacja)">${icon('zoom')}</button><button class="h ic" data-l="reveal" aria-label="Pokaż w folderze" title="Pokaż w folderze">${icon('dir')}</button><button class="h ic" data-l="close" aria-label="Zamknij" title="Zamknij (Esc)">${icon('drop')}</button></span>`);
+    <span class="bar tools2">${B.view === 'drops' ? '<button class="h" data-l="undrop" title="Zdjęcie zostanie na dysku">Cofnij odrzucenie</button>' : `<button class="h cv${p.s.chosen === p.id ? ' on' : ''}" data-l="cover" aria-pressed="${p.s.chosen === p.id}" title="${p.s.chosen === p.id ? 'To zdjęcie jest okładką sesji. Kliknij, żeby program znowu dobierał ją sam (O)' : 'Pokazuj to zdjęcie na kafelku sesji (O)'}">${icon('title')}<span>${p.s.chosen === p.id ? 'Okładka sesji' : 'Ustaw jako okładkę'}</span></button>`}<button class="h ic${p.fav ? ' on' : ''}" data-l="fav" aria-pressed="${p.fav}" aria-label="Ulubione" title="Ulubione (H)">${icon('fav')}</button><button class="h ic" data-l="zoom" aria-pressed="${!!L.zoom}" aria-label="Powiększ 100%" title="Powiększ 100% (spacja)">${icon('zoom')}</button><button class="h ic" data-l="reveal" aria-label="Pokaż w folderze" title="Pokaż w folderze">${icon('dir')}</button><button class="h ic" data-l="close" aria-label="Zamknij" title="Zamknij (Esc)">${icon('drop')}</button></span>`);
   look.querySelector('[data-l=prev]').disabled = i <= 0;
   look.querySelector('[data-l=next]').disabled = i >= L.list.length - 1;
   look.querySelector('[data-l=enter]').disabled = p.s.offline;
@@ -866,6 +903,7 @@ const pointer = e => { const r = look.querySelector('.view').getBoundingClientRe
 const LOOK = {
   prev: () => turnLook(-1), next: () => turnLook(1), close: () => look.close(), zoom: () => zoomLook(),
   fav: () => { heart(B.byId.get(B.look.id)); renderLook(); },
+  cover: () => { if (B.view !== 'drops') { setCover(B.byId.get(B.look.id)); renderLook(); renderLib(); } },
   version: id => {
     const L = B.look, k = B.kin.get(+id), p = B.byId.get(+id); if (!k || !p) return;
     // zwinięta wersja zajmuje na liście miejsce tej, którą zastępuje
@@ -884,7 +922,7 @@ look.addEventListener('click', e => {
 });
 look.addEventListener('mousemove', e => { if (B.look?.zoom) { B.look.zoom = pointer(e); panLook(); } });
 function lookKey(e, k) {
-  const f = { arrowright: 'next', arrowleft: 'prev', h: 'fav', ' ': 'zoom', enter: 'enter' }[k];
+  const f = { arrowright: 'next', arrowleft: 'prev', h: 'fav', o: 'cover', ' ': 'zoom', enter: 'enter' }[k];
   if (!f || (k === ' ' || k === 'enter') && e.target.closest('button')) return;
   e.preventDefault();
   if (!e.repeat || k.startsWith('arrow')) LOOK[f]();

@@ -35,6 +35,8 @@ pub struct Saved {
     pub sessions: BTreeSet<String>,
     /// Sesje otwarte ostatnio do selekcji, od najnowszej, z czasem w sekundach.
     pub recent: Vec<(PathBuf, u64)>,
+    /// Okładki wybrane ręcznie: ścieżka sesji małymi literami → zdjęcie według `heart`.
+    pub covers: BTreeMap<String, String>,
 }
 
 pub fn low(p: &Path) -> String {

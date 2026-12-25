@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PhotoSelector: próba</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:28px 20px 40px;background:radial-gradient(120% 300px at 80% 0,#6b4a2a,transparent) no-repeat #15161a;color:#f7f7f8;font:500 16px/1.45 system-ui,sans-serif;color-scheme:dark}
+h1{margin:0 0 6px;font-size:30px;line-height:1.1;letter-spacing:-.03em}
+p{margin:0;color:#e2e4e8}
+section{margin-top:18px;padding:18px;border-radius:24px;background:#22242a;box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
+h2{margin:0 0 4px;font-size:19px}
+button{width:100%;min-height:54px;margin-top:14px;border:0;border-radius:27px;background:#fff;color:#15161a;font:700 16px system-ui,sans-serif}
+button:disabled{background:rgba(255,255,255,.2);color:rgba(255,255,255,.75)}
+.track{height:8px;margin-top:14px;border-radius:4px;overflow:hidden;background:rgba(255,255,255,.2)}.track i{display:block;width:0;height:100%;background:#fff}.full .track i{background:#86e3b8}
+.say{margin-top:10px;font-weight:600}.bad{color:#ffb3a6}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>Próba przesyłania</h1>
+<p>Zdjęcia zostaną skopiowane na komputer. Z&nbsp;telefonu nic nie zniknie.</p>
+<section data-way="0"><h2>1. Zwykły wybór</h2><p>Wybierz 5 zdjęć zrobionych aparatem telefonu.</p><button>Wybierz zdjęcia</button><input type="file" accept="image/*" multiple hidden></section>
+<section data-way="1"><h2>2. Przez pliki</h2><p>Wybierz te same 5 zdjęć. Jeśli telefon zapyta, czym otworzyć, wskaż Pliki.</p><button>Wybierz pliki</button><input type="file" multiple hidden></section>
+<section data-way="2"><h2>3. Dużo naraz</h2><p>Wybierz od 30 do 100 zdjęć. Sprawdzę szybkość.</p><button>Wybierz zdjęcia</button><input type="file" accept="image/*" multiple hidden></section>
+<section data-way="3" class="ios" hidden><h2>4. Jako JPG</h2><p>Wybierz te same 5 zdjęć co na początku.</p><button>Wybierz zdjęcia</button><input type="file" accept="image/jpeg" multiple hidden></section>
+<script>
+'use strict';
+const buttons = [...document.querySelectorAll('button')];
+const tell = text => fetch('dziennik', { method: 'POST', body: text }).catch(() => {});
+let busy = false, lock = null;
+if (/iPhone|iPad/.test(navigator.userAgent)) document.querySelector('.ios').hidden = false;
+const count = n => n + ' ' + (n === 1 ? 'zdjęcie' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? 'zdjęcia' : 'zdjęć');
+
+/** Jeden plik. XMLHttpRequest, bo fetch nie pokazuje postępu wysyłania. */
+const send = (f, way, progress) => new Promise((ok, bad) => {
+  const x = new XMLHttpRequest();
+  x.open('POST', 'plik?' + ['way=' + way, 'name=' + encodeURIComponent(f.name), 'type=' + encodeURIComponent(f.type), 'time=' + f.lastModified].join('&'));
+  x.upload.onprogress = e => progress(e.loaded);
+  x.onload = () => x.status === 200 ? ok(JSON.parse(x.response)) : bad(new Error(x.response));
+  x.onerror = () => bad(new Error('Brak połączenia z komputerem.'));
+  x.send(f);
+});
+
+async function run(box, files) {
+  const way = box.dataset.way, total = files.reduce((s, f) => s + f.size, 0), from = Date.now();
+  box.querySelectorAll('.track,.say').forEach(e => e.remove());
+  box.classList.remove('full');
+  box.insertAdjacentHTML('beforeend', '<div class="track"><i></i></div><p class="say" role="status"></p>');
+  const bar = box.querySelector('i'), say = box.querySelector('.say');
+  busy = true; buttons.forEach(b => b.disabled = true);
+  try { lock = await navigator.wakeLock?.request('screen'); } catch { lock = null; }
+  tell(`wybrano ${files.length} plików sposobem ${+way + 1}, blokada wygaszania ekranu: ${lock ? 'działa' : 'niedostępna'}`);
+  let sent = 0, done = 0, fail = '';
+  for (const f of files) {
+    say.textContent = `Wysyłanie ${done + 1} z ${files.length}. Nie zamykaj tej strony.`;
+    for (let i = 0; i < 3; i++) {
+      try { await send(f, way, n => { bar.style.width = 100 * (sent + n) / (total || 1) + '%'; }); done++; fail = ''; break; }
+      catch (e) { fail = e.message; tell(`plik nie doszedł, próba ${i + 1}: ${fail}`); await new Promise(r => setTimeout(r, 1500)); }
+    }
+    sent += f.size;
+    if (fail) break;
+  }
+  bar.style.width = '100%';
+  box.classList.toggle('full', !fail);
+  say.classList.toggle('bad', !!fail);
+  say.textContent = fail ? `Wysłano ${done} z ${files.length}. ${fail}` : `Gotowe: ${count(done)} w ${Math.max(1, Math.round((Date.now() - from) / 1000))} s.`;
+  tell(`sposób ${+way + 1}: ${done} z ${files.length}, ${(total / 1e6).toFixed(0)} MB w ${((Date.now() - from) / 1000).toFixed(1)} s`);
+  lock?.release(); busy = false; buttons.forEach(b => b.disabled = false);
+}
+for (const box of document.querySelectorAll('section')) {
+  const input = box.querySelector('input');
+  box.querySelector('button').onclick = () => { input.value = ''; input.click(); };
+  input.onchange = () => { if (input.files.length) run(box, [...input.files]); };
+}
+document.addEventListener('visibilitychange', () => { if (busy) tell(document.hidden ? 'strona schowana albo ekran zgaszony w trakcie wysyłania' : 'strona znów widoczna'); });
+</script>
+</body>
+</html>

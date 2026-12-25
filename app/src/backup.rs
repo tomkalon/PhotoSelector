@@ -72,6 +72,9 @@ fn load(app: &App, b: &Backup, settings: Settings) -> Result<PathBuf, String> {
     if app.camera.working() {
         return Err("Najpierw rozłącz aparat.".into());
     }
+    if app.phone.working() {
+        return Err("Najpierw zakończ odbieranie zdjęć z telefonu.".into());
+    }
     let _operation = lock(&app.operation);
     let before = app.library.reload(app, |now| {
         let old = now.clone().and_then(|saved| Backup::collect(&app.store, saved, settings, update::VERSION, library::now())?.to_bytes());

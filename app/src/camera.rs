@@ -63,6 +63,10 @@ impl Camera {
 }
 
 fn connect<A: Air>(app: &Arc<App>, air: impl FnOnce() -> A + Send + 'static) -> Result<(), String> {
+    if app.phone.working() {
+        return Err("Najpierw zakończ odbieranie zdjęć z telefonu, bo na czas pobierania komputer zmieni sieć.".into());
+    }
+    app.phone.inbox.end();
     log::write("APARAT", "łączenie");
     let own = app.clone();
     app.camera.import.connect(air, |t| {

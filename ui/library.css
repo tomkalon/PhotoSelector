@@ -80,7 +80,7 @@ body:not(.lib) #places{display:none}
   .stage h1{max-width:100%;margin:8px 0 14px;font-size:clamp(44px,5.3vw,76px);line-height:1.04;letter-spacing:-.045em;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;padding-bottom:.08em}
   .stage .sub{font-size:17px;font-weight:600;color:#eceef1}
   .how{width:460px;max-width:100%;margin:30px 0 32px;display:grid;gap:10px;font-weight:600}
-  .acts{display:flex;gap:12px}
+  .acts{display:flex;justify-content:flex-start;gap:12px;height:auto}
   .acts .solo{height:56px;border-radius:28px}
   .tape{position:absolute;left:0;right:0;bottom:0;display:flex;gap:12px;padding:6px 24px 24px;overflow-x:auto;scrollbar-width:none}
   .t{position:relative;flex:none;width:212px;height:136px;border-radius:20px;overflow:hidden;text-align:left;background:#26272c;box-shadow:0 0 0 1px rgba(255,255,255,.14),0 14px 30px rgba(0,0,0,.3)}
@@ -244,6 +244,8 @@ body:not(.lib) #places{display:none}
   .tools2{flex:none;display:flex;gap:2px;padding:4px;border-radius:26px}
   .ic{width:46px;padding:0}
   .ic.on svg{fill:#fff}
+  .cv{gap:9px;padding:0 16px;white-space:nowrap}
+  .cv.on{background:#fff;color:var(--ink)}
   >.round{position:absolute;z-index:2;top:calc(50% - 26px)}
   >.round:disabled{visibility:hidden}
   [data-l=prev]{left:20px}[data-l=prev] svg{transform:rotate(180deg)}[data-l=next]{right:20px}
@@ -335,9 +337,13 @@ body:not(.lib) #places{display:none}
   #library .starred{grid-template-columns:168px minmax(0,1fr);gap:32px}
   #library.favs .gh{width:168px}
   #library .stage{left:32px;max-width:calc(100% - 64px)}
+  #library .tcv{width:56px;padding:0;justify-content:center}
+  #library .tcv span{display:none}
   #into[open]{grid-template-columns:240px minmax(0,1fr)}
   #look .view{inset-inline:20px}
   #look .tags .tag{display:none}
+  #look .cv{width:46px;padding:0}
+  #look .cv span{display:none}
 }
 @media(max-height:760px){
   #library .stage{bottom:244px}
@@ -369,3 +375,16 @@ body.lib :is(#notice,#update,#moved):not([hidden])~#library{margin-top:14px}
   #library .stage :is(.sub,.how){display:none}
   #library .stage h1{margin-bottom:12px}
 }
+
+/* Wybór okładki sesji */
+#covers{width:min(1080px,calc(100vw - 48px));max-width:none;max-height:calc(100vh - 48px);overflow:hidden}
+#covers[open]{display:flex;flex-direction:column;gap:20px}
+#covers .ends{display:flex;align-items:center;gap:10px}
+#covers .ends>div{flex:1;min-width:0}
+#covers h2{margin:0 0 4px}
+#coversOf{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#coversAll{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));grid-auto-rows:max-content;gap:12px;min-height:0;padding:4px;overflow-y:auto;scrollbar-width:thin}
+#coversAll button{display:block;min-height:max-content;padding:0;border-radius:16px;overflow:hidden;background:#17181b}
+#coversAll img{display:block;width:100%;aspect-ratio:3/2;object-fit:contain}
+#coversAll button:hover{box-shadow:0 0 0 2px rgba(255,255,255,.55)}
+#coversAll :is([aria-pressed=true],:focus-visible){outline:0;box-shadow:0 0 0 3px #fff}

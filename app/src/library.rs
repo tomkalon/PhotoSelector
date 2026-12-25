@@ -66,6 +66,8 @@ struct SessionRow {
     star: bool,
     /// Kiedy ostatnio otwarto ją do selekcji, zero: nigdy.
     opened: u64,
+    /// Zdjęcie wybrane na okładkę. Bez niego okładkę dobiera interfejs.
+    chosen: Option<u32>,
 }
 
 /// numer, nazwa, sesja, czas, proporcje, aparat, obiektyw, oznaczenie, ulubione, ocena, bajty, rodzaje plików, bajty RAW-a, który ma JPG,
@@ -293,10 +295,14 @@ impl Library {
                 });
                 let known = store::resolve(&s.shots, &mut known, &history).marks;
                 let at = v.sessions.len();
+                let (cover, mut chosen) = (saved.covers.get(&library::low(&s.root)), None);
                 for shot in &s.shots {
                     let f = shot.source();
                     let id = self.id(format!("{}|{}|{}", library::low(&s.root.join(&f.rel)), f.size, f.mtime));
                     v.spots.insert(id, (at, shot.id));
+                    if chosen.is_none() && cover.is_some_and(|c| *c == library::heart(&s.root, shot)) {
+                        chosen = Some(id);
+                    }
                     let kinds = shot.files().fold(0, |k, f| k | match photoselector_core::meta::ext(Path::new(&f.rel)).as_str() { "raf" => 2, "nef" => 4, "arw" => 8, _ => 1 });
                     // zdjęcie z zapisanymi ustawieniami wygląda tu tak samo jak w selekcji
                     let edit = if edited { app.store.edit(&s.root, f).filter(|e| e.valid() && !e.is_none()) } else { None };
@@ -305,7 +311,7 @@ impl Library {
                         known.get(&f.rel).copied(), saved.photos.contains(&library::heart(&s.root, shot)), scores.get(&app.store.stamp(&s.root, f)).map(|v| v.round() as u8), shot.files().map(|f| f.size).sum(), kinds, shot.raw.as_ref().filter(|_| shot.jpg.is_some()).map_or(0, |f| f.size), edit.map_or(0, |e| e.stamp())));
                 }
                 let (id, low) = (self.session_id(&s.root), library::low(&s.root));
-                v.data.sessions.push(SessionRow { id, root: s.root.clone(), place, star: saved.sessions.contains(&low), opened: opened.get(&low).copied().unwrap_or(0) });
+                v.data.sessions.push(SessionRow { id, root: s.root.clone(), place, star: saved.sessions.contains(&low), opened: opened.get(&low).copied().unwrap_or(0), chosen });
                 v.sessions.push(Shown { id, root: s.root, shots: s.shots, marks: known });
             }
         }
@@ -414,7 +420,7 @@ impl Library {
             let heart = library::heart(root, shot);
             let l = Lost {
                 session: root.to_path_buf(), files: moves::files(root, shot), mark: marks.get(&shot.source().rel).copied(), heart: heart.starts_with('|') && saved.photos.contains(&heart),
-                star: saved.sessions.contains(&library::low(root)) && !still.contains(root), copies: old.copies(at),
+                star: (saved.sessions.contains(&library::low(root)) || saved.covers.contains_key(&library::low(root))) && !still.contains(root), copies: old.copies(at),
             };
             // miniatury i oceny to tylko pamięć podręczna, więc idą za zdjęciem bez pytania
             if let [to] = new.find(&l)[..] {
@@ -525,6 +531,11 @@ impl Library {
             for (from, to) in votes.iter().filter(|(f, _)| !still.contains(&library::low(f))).filter_map(|(f, t)| Some((*f, *t.iter().max_by_key(|x| x.1)?.0))) {
                 if s.sessions.remove(&library::low(from)) {
                     s.sessions.insert(library::low(to));
+                }
+                if let Some(key) = s.covers.remove(&library::low(from)) {
+                    // zdjęcie bez daty było zapamiętane po ścieżce, więc dostaje nową
+                    let key = found.iter().find(|(l, ..)| key == format!("|{}", library::low(&l.files[0].0))).map_or(key, |(_, root, shot)| library::heart(root, shot));
+                    s.covers.entry(library::low(to)).or_insert(key);
                 }
                 if let Some(i) = s.recent.iter().position(|r| library::low(&r.0) == library::low(from)) {
                     let time = s.recent.remove(i).1;
@@ -668,6 +679,41 @@ pub fn library_star(id: u32, on: bool, app: Shared) -> Result<(), String> {
     let v = lock(&app.library.view).clone();
     let key = library::low(&v.sessions.iter().find(|s| s.id == id).ok_or("Nieznana sesja")?.root);
     app.library.change(&app, |s| if on { s.sessions.insert(key); } else { s.sessions.remove(&key); })
+}
+
+/// Okładka sesji, w której jest zdjęcie. `on: false` wraca do dobieranej automatycznie.
+#[tauri::command(async)]
+pub fn library_cover(id: u32, on: bool, app: Shared) -> Result<(), String> {
+    set_cover(&app, id, on)
+}
+fn set_cover(app: &App, id: u32, on: bool) -> Result<(), String> {
+    let v = lock(&app.library.view).clone();
+    let (s, i) = *v.spots.get(&id).ok_or("Nieznane zdjęcie")?;
+    keep_cover(app, &v.sessions[s].root, &v.sessions[s].shots[i], on)
+}
+fn keep_cover(app: &App, root: &Path, shot: &Shot, on: bool) -> Result<(), String> {
+    let (session, key) = (library::low(root), library::heart(root, shot));
+    app.library.change(app, |s| if on { s.covers.insert(session, key); } else { s.covers.remove(&session); })
+}
+
+/// To samo w selekcji, gdzie zdjęcia mają inne numery niż w bibliotece.
+#[tauri::command(async)]
+pub fn session_cover(turn: u64, id: usize, on: bool, app: Shared) -> Result<(), String> {
+    let (root, shots) = {
+        let p = lock(&app.project);
+        let p = p.as_ref().ok_or("Nie otwarto katalogu")?;
+        if app.turn.load(Ordering::SeqCst) != turn {
+            return Err("Katalog jest właśnie wczytywany ponownie".into());
+        }
+        (p.root.clone(), p.shots.clone())
+    };
+    keep_cover(&app, &root, shots.get(id).ok_or("Nieznane zdjęcie")?, on)
+}
+/// Wybrana ręcznie okładka sesji otwartej w selekcji.
+pub fn cover_in(app: &App, root: &Path, shots: &[Shot]) -> Option<usize> {
+    let saved = app.library.saved().ok()?;
+    let key = saved.covers.get(&library::low(root))?;
+    shots.iter().find(|s| library::heart(root, s) == *key).map(|s| s.id)
 }
 
 #[derive(Serialize)]
@@ -1215,6 +1261,9 @@ fn whole(app: &App, id: u32) -> Result<(Whole, PathBuf, Vec<Shot>, Groups), Stri
     if app.camera.working() {
         return Err("Najpierw zakończ połączenie z aparatem.".into());
     }
+    if app.phone.working() {
+        return Err("Najpierw zakończ odbieranie zdjęć z telefonu.".into());
+    }
     let v = lock(&app.library.view).clone();
     let at = v.sessions.iter().position(|s| s.id == id).ok_or("Nie ma już tej sesji")?;
     let Shown { root, shots, .. } = &v.sessions[at];
@@ -1428,6 +1477,43 @@ mod tests {
         assert_ne!(keep(Some(Edit { crop: Some(Crop { w: 0.6, ..Crop::FULL }), ..Edit::default() })).13, half.13);
         assert_eq!(keep(None).13, 0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Wybrana okładka zostaje po ponownym wczytaniu i idzie za sesją, której folder zmienił nazwę.
+    #[test]
+    fn chosen_cover_is_kept_and_follows_a_renamed_folder() {
+        let dir = std::env::temp_dir().join(format!("photoselector-lib-cover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let place = dir.join("zdjecia");
+        std::fs::create_dir_all(place.join("Lato")).unwrap();
+        // drugie nie ma daty, więc program rozpoznaje je po ścieżce
+        for (name, data) in [("a.jpg", photo(false, 1)), ("b.jpg", vec![0xff, 0xd8, 0xff, 0xda, 0, 0, 0xff, 0xd9]), ("c.jpg", photo(false, 3))] {
+            std::fs::write(place.join("Lato").join(name), data).unwrap();
+        }
+        let app = App::new(store::Store::new(dir.join("dane")).unwrap(), 1, false).unwrap();
+        app.library.change(&app, |s| { s.add(&place); }).unwrap();
+        app.library.scan(&app);
+        let id = |name: &str| lock(&app.library.view).data.shots.iter().find(|x| x.1 == name).unwrap().0;
+        let chosen = || { let v = lock(&app.library.view).clone(); v.data.sessions[0].chosen.map(|c| v.data.shots.iter().find(|x| x.0 == c).unwrap().1.clone()) };
+        assert_eq!(chosen(), None);
+        for name in ["c", "b"] {
+            set_cover(&app, id(name), true).unwrap();
+            app.library.build(&app);
+            assert_eq!(chosen().as_deref(), Some(name));
+            // selekcja wczytuje sesję sama i ma wskazać to samo zdjęcie
+            let (root, (shots, _)) = (place.join("Lato"), scan::session(&place.join("Lato")));
+            assert_eq!(cover_in(&app, &root, &shots).map(|i| shots[i].name.as_str()), Some(name));
+        }
+        std::fs::rename(place.join("Lato"), place.join("Lato 2026")).unwrap();
+        app.library.scan(&app);
+        assert_eq!(app.library.adopt(&app).unwrap(), 3);
+        app.library.build(&app);
+        assert_eq!(chosen().as_deref(), Some("b"));
+        set_cover(&app, id("a"), false).unwrap();
+        app.library.build(&app);
+        assert_eq!(chosen(), None);
+        app.library.finish();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Prawdziwy Kosz, ale wyłącznie na plikach utworzonych przez test w katalogu tymczasowym.

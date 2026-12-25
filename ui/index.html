@@ -61,9 +61,10 @@
   <div class="bg" data-c="bg" aria-hidden="true"></div>
   <main class="cgrid" data-c="grid" tabindex="-1"><div class="cbox" data-c="box"></div></main>
   <div class="lempty" data-c="none"></div>
-  <section class="cstage"><p class="eye" data-c="eye"></p><h1 data-c="title"></h1><p class="lead" data-c="lead" role="status"></p><ol class="steps" data-c="steps"></ol><div class="rows" data-c="rows"></div><div class="acts" data-c="acts"></div></section>
+  <section class="cstage"><p class="eye" data-c="eye"></p><h1 data-c="title"></h1><p class="lead" data-c="lead" role="status"></p><div class="scan" data-c="scan"></div><ol class="steps" data-c="steps"></ol><div class="rows" data-c="rows"></div><div class="acts" data-c="acts"></div></section>
   <div class="ctape" data-c="tape" aria-hidden="true"></div>
-  <div class="chead"><div class="brand" data-c="brand"></div><nav class="bar" data-c="see" aria-label="Które zdjęcia"></nav><div class="right2" data-c="right"></div></div>
+  <div class="chead"><div class="brand" data-c="brand"></div><nav class="bar" data-c="see"></nav><div class="right2" data-c="right"></div></div>
+  <section class="also" data-c="also" aria-label="Kolejny telefon"></section>
   <button class="shade" data-cam="menu" data-c="shade" aria-label="Zamknij wybór folderu"></button>
   <div class="cdock" data-c="dock"></div>
   <section id="camTo" class="panel" aria-label="Dokąd zapisać zdjęcia">
@@ -153,6 +154,10 @@
   <button class="bar round" data-l="next" aria-label="Następne zdjęcie" title="Następne (→)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9.500 6l6 6-6 6"/></svg></button>
   <button class="main" data-l="enter" title="Otwórz sesję od tego zdjęcia (Enter)">Otwórz w selekcji<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
 </dialog>
+<dialog id="covers" aria-labelledby="coversTitle">
+  <div class="ends"><div><h2 id="coversTitle">Wybierz okładkę</h2><p id="coversOf" class="dim"></p></div><button id="coversAuto" class="soft">Dobieraj automatycznie</button><button id="coversClose" class="soft">Zamknij</button></div>
+  <div id="coversAll" role="group" aria-label="Zdjęcia sesji"></div>
+</dialog>
 <dialog id="into" aria-labelledby="intoTitle">
   <div class="pics"></div>
   <div class="form">
@@ -182,6 +187,7 @@
 <script src="edits.js"></script>
 <script src="many.js"></script>
 <script src="import.js"></script>
+<script src="phone.js"></script>
 <script src="library.js"></script>
 </body>
 </html>

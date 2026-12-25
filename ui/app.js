@@ -7,8 +7,8 @@ const mb = n => n >= 1e9 ? decimal(n / 1e9) + ' GB' : n >= 1e6 ? decimal(n / 1e6
 const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c);
 
 /** Zapamiętywane między uruchomieniami. Pojedyncza wartość spoza listy nie psuje pozostałych. */
-const DEFAULTS = { sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', solo: 'f' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
-const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
+const DEFAULTS = { sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
 const key = id => (S.shots[id].jpg || S.shots[id].raw).rel;
 const markOf = id => S.marks[key(id)];
@@ -86,6 +86,7 @@ const ICONS = {
 ICONS.sign = 'M6 20h12M12 4a3 3 0 0 0-3 3c0 2 1 3 1 5H7.500A2.500 2.500 0 0 0 5 14.500V16h14v-1.500a2.500 2.500 0 0 0-2.500-2.500H14c0-2 1-3 1-5a3 3 0 0 0-3-3z';
 ICONS.fix = 'M4 20 15 9M17 7l1.500-1.500M13.500 3v3M20.500 10h-3M18.500 14.500l-1-1M9 5l1 1';
 ICONS.link = 'M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1.200 1.200M14 10a4 4 0 0 0-5.700 0l-3 3A4 4 0 0 0 11 18.700l1.200-1.200';
+ICONS.title = 'M5.500 5h13A1.500 1.500 0 0 1 20 6.500v11a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 17.500v-11A1.500 1.500 0 0 1 5.500 5zM4 16l4.500-4.500 4 4 2.500-2.500 5 5M15.500 9v.010';
 ICONS.pile = 'M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4';
 const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${ICONS[name]}"/></svg>`;
 
@@ -721,10 +722,20 @@ function onward(s) {
   S.zoom = null;
   render();
 }
+/** Okładka otwartej sesji, tylko z klawisza. Drugie naciśnięcie wraca do dobieranej automatycznie. */
+async function setFront(id) {
+  if (!S.session) return;
+  const was = S.front, on = was !== id;
+  S.front = on ? id : null;
+  S.note = on ? `${S.shots[id].name} jest teraz okładką tej sesji w bibliotece.` : 'Okładkę tej sesji program znowu dobiera sam.';
+  render();
+  try { await invoke('session_cover', { turn: S.turn, id, on }); } catch (e) { S.front = was; showError(e); render(); }
+}
 function toggle(tool, id = S.cur) {
   if (tool === 'crop') return openCrop(id);
   if (tool === 'light' || tool === 'color') return openLight(id, tool);
   if (tool === 'sign') return openMany('sign', id);
+  if (tool === 'title') return setFront(id);
   if (tool === 'solo') { solo(!S.solo); return render(); }
   if (tool === 'zoom') S.zoom = S.zoom ? null : { x: .5, y: .5 };
   else if (tool === 'info') S.caps = !S.caps;
@@ -763,7 +774,7 @@ function reset() {
   showOnly(S.show);
   refresh().catch(showError);
 }
-const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', next: 'następne bez decyzji', zoom: 'powiększ', info: 'napisy na zdjęciach', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło', color: 'styl i kolor', sign: 'znak wodny', solo: 'samo zdjęcie' };
+const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', next: 'następne bez decyzji', zoom: 'powiększ', info: 'napisy na zdjęciach', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło', color: 'styl i kolor', sign: 'znak wodny', title: 'okładka sesji', solo: 'samo zdjęcie' };
 const FIXED = { '← →': 'każde zdjęcie serii', '↑ ↓': 'seria', F11: 'całe okno' };
 const NAMES = { ' ': 'Spacja', delete: 'Del', enter: 'Enter', backspace: 'Backspace', insert: 'Ins', pageup: 'PgUp', pagedown: 'PgDn', home: 'Home', end: 'End' };
 const hint = action => NAMES[S.keys[action]] ?? S.keys[action].toUpperCase();
@@ -911,7 +922,7 @@ async function load(path, note = '', { session = S.session, focus = null } = {})
     await busy('Wczytuję katalog i łączę pary JPG + RAW', async () => {
       const r = await invoke('open', { path, session });
       if (S.root !== r.root) S.view = 'one';
-      Object.assign(S, { session, root: r.root, turn: r.turn, shots: r.shots, info: [], failed: {}, series: [], marks: r.marks, edits: r.edits ?? {}, skip: new Set(),
+      Object.assign(S, { session, front: r.cover ?? null, root: r.root, turn: r.turn, shots: r.shots, info: [], failed: {}, series: [], marks: r.marks, edits: r.edits ?? {}, skip: new Set(),
         legacy: new Set(r.legacy), gone: new Set(r.gone), restorable: r.restorable, hist: [], cur: null, other: null, zoom: null, dirty: true, ratio: {}, charts: new Map() });
       S.note = [r.crashed && 'Poprzednio program nie zamknął się normalnie. Szczegóły są w dzienniku, w ustawieniach po prawej u góry.',
         note, S.pairs && r.gone?.length && `Są RAW-y do usuniętych wcześniej JPG: ${r.gone.length}. Znajdziesz je u góry okna, w „RAW bez JPG”.`,

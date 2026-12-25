@@ -6,6 +6,7 @@ w serie od najlepszego do najsłabszego i przenosi odrzucone pary do Kosza.
 - `core/` – silnik: metadane, parowanie, ocena, serie, pamięć podręczna, Kosz
 - `app/` – okno (Tauri 2)
 - `camera/` – import z aparatu Fujifilm przez Bluetooth i Wi-Fi ([opis](camera/PROTOKOL.md))
+- `phone/` – odbieranie zdjęć z telefonu przez domowe Wi-Fi: kod QR, mały serwer i strona, którą otwiera telefon
 - `ui/` – interfejs, zwykły HTML/CSS/JS bez kroku budowania
 
 ## Biblioteka
@@ -20,6 +21,9 @@ Sesja to jeden folder ze zdjęciami razem z podfolderami JPG i RAW. Para JPG + R
 - **Wszystkie zdjęcia**: zdjęcia ze wszystkich sesji. Kliknięcie otwiera duży podgląd, strzałki idą po wynikach
   filtra, a **Otwórz w selekcji** prowadzi do sesji od tego zdjęcia.
 - **Ulubione**: zdjęcia i sesje z serduszkiem.
+- **Okładka sesji**: program dobiera ją sam. Żeby wybrać własną, naciśnij **Zmień okładkę** na kafelku albo
+  w opisie sesji i kliknij zdjęcie. W selekcji i w podglądzie zdjęcia robi to klawisz **O**.
+  **Dobieraj automatycznie** przywraca wybór programu.
 
 Para JPG + RAW to zawsze jedno zdjęcie, pokazywane z JPG. **Pokazuj zdjęcia** w ustawieniach i pod **Więcej** ma trzy
 możliwości, wspólne dla biblioteki i selekcji:
@@ -46,7 +50,7 @@ istniejącego. Domyślnie zdjęcia są przenoszone, można też wybrać kopiowan
 - Oznaczenia, oceny i serduszka idą za zdjęciem.
 - **Cofnij** przywraca zdjęcia na dawne miejsca, a kopie przenosi do Kosza. Działa do zamknięcia komunikatu.
 
-**Katalog główny** w ustawieniach to folder, w którym domyślnie powstają nowe sesje, także z aparatu. Trafia też na listę
+**Katalog główny** w ustawieniach to folder, w którym domyślnie powstają nowe sesje, także z aparatu i telefonu. Trafia też na listę
 folderów biblioteki. Przy każdej sesji można nadal wybrać inne miejsce.
 
 Gdy dysk jest odłączony, jego sesje widać dalej, ale nie można ich otworzyć do selekcji ani przenosić.
@@ -67,7 +71,7 @@ skąd i dokąd trafiły. Program zmienia tylko własne zapisy, a pliki zostają 
 
 ## Import z aparatu
 
-Przycisk **Z aparatu** w nagłówku biblioteki pobiera zdjęcia z aparatu Fujifilm bez kabla i bez wyjmowania karty.
+Przycisk **Importuj** w nagłówku biblioteki, a potem **Z aparatu**, pobiera zdjęcia z aparatu Fujifilm bez kabla i bez wyjmowania karty.
 Markę wybiera się na ekranie połączenia. Na razie działa Fujifilm, sprawdzony na X-S20, a kolejne dojdą na tej samej liście.
 Aparat musi być wcześniej sparowany z Windows przez Bluetooth.
 
@@ -83,6 +87,27 @@ Aparat musi być wcześniej sparowany z Windows przez Bluetooth.
 - Przerwane pobieranie można dokończyć, dopóki program jest otwarty. Pobierze tylko brakujące pliki.
 - Po pobraniu całej kolejki program rozłącza aparat i wraca do poprzedniej sieci Wi-Fi.
 - Nazwa sieci aparatu, jej hasło i adresy nie są nigdzie zapisywane.
+
+## Zdjęcia z telefonu
+
+**Importuj**, a potem **Z telefonu**. Bez instalowania aplikacji, w zwykłej przeglądarce telefonu.
+Sprawdzone na Androidzie. iPhone powinien działać tak samo, ale nie był jeszcze sprawdzony.
+
+1. Wybierz obok, dokąd zapisać zdjęcia: do nowej sesji albo do istniejącej.
+2. Zeskanuj kod aparatem telefonu. Otworzy się strona, na której wybierasz zdjęcia i naciskasz **Wyślij**.
+3. **Zacznij selekcję** działa już od pierwszego zdjęcia. Reszta dojdzie w trakcie. Zeskanowanie małego kodu dołącza kolejny telefon.
+
+- Telefon musi widzieć komputer w sieci lokalnej, najprościej przez ten sam router. Komputer może być podłączony kablem.
+  Sieć dla gości, dane komórkowe i VPN zwykle to uniemożliwiają. Internet nie jest potrzebny.
+- Przy pierwszym użyciu Windows albo program antywirusowy może zapytać o dostęp do sieci. Zezwól dla sieci prywatnych.
+- Gdy kod się nie skanuje, można wpisać w telefonie adres i cztery cyfry z ekranu.
+- Zdjęcia przychodzą w pełnym rozmiarze i z datą. Telefon zwykle nie podaje prawdziwej nazwy pliku, więc zdjęcie dostaje nazwę
+  z daty zrobienia, na przykład `2026-12-22_19-16-05.jpg`. Położenie GPS przeglądarki zwykle usuwają.
+- Program przyjmuje tylko JPG. Inne pliki, na przykład zrzuty ekranu PNG, strona pomija i o tym mówi.
+- Po przerwie telefon wysyła tylko brakujące zdjęcia. Tego samego zdjęcia program nie zapisuje drugi raz, a niczego nie nadpisuje.
+- Zdjęcia idą prosto na komputer, bez pośrednictwa internetu i bez szyfrowania, więc używaj zaufanej sieci.
+  Adres z kodu jest losowy i działa tylko do zamknięcia programu. Odbieranie wyłącza **Zakończ odbieranie**, a poza ekranem
+  importu także 10 minut bez zdjęć.
 
 ## Jak porównać zdjęcia
 
@@ -352,6 +377,7 @@ Wymaga Rusta i Visual Studio C++ Build Tools.
     cargo run --release -p photoselector-core --example bench -- <katalog>   # szybkość, tylko czyta zdjęcia
     node tests/ui.cjs            # opcjonalny test selekcji z atrapą Tauri, wymaga Playwright i Chrome
     node tests/library.cjs       # to samo dla biblioteki
+    node tests/phone.cjs         # strona w telefonie z prawdziwym odbieraniem: cargo build --release -p photoselector-phone --example odbior --bins
 
 `photoselector.exe "D:\Zdjęcia\Wyjazd"` otwiera ten katalog od razu do selekcji, z pominięciem biblioteki.
 

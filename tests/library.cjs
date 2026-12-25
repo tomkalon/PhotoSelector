@@ -34,6 +34,7 @@ function fake({ kind }) {
   const shoot = (from, n, t) => { for (let i = n - 1; i >= 0; i--) card.push({ handle: 5000 - card.length * 2, name: `DSCF${from + i}.JPG`, taken: stamp(t + i * 40), raw: i % 20 === 5 ? null : 4999 - card.length * 2 }); };
   shoot(8046, 74, Date.parse('2026-12-24T17:00:00Z') / 1000); shoot(8000, 46, Date.parse('2026-12-23T12:00:00Z') / 1000); shoot(1000, 96, Date.parse('2026-07-04T14:00:00Z') / 1000);
   const K = window.K = { phase: 'off', name: '', cams: [], error: null, link: 0, seen: 0, queue: null, trip: null, card, gone: [], now: 0, want: [] };
+  const PH = window.PH = { on: false, qr: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" role="img" aria-label="Kod QR"><path d="${Array.from({ length: 841 }, (_, i) => i * 7919 % 13 < 6 ? `M${i % 29} ${Math.floor(i / 29)}h1v1h-1z` : '').join('')}"/></svg>`, at: '192.168.1.20:8642', code: null, to: null, trip: null };
   const queueView = () => { const q = K.queue, done = [0, 0], total = [0, 0]; let last = null; q.tasks.forEach((t, n) => { total[+t.raw]++; if (t.state === 'done') { done[+t.raw]++; if (!t.raw) last = n; } }); const at = Math.max(0, q.tasks.findIndex(t => t.state === 'wait')), from = Math.max(0, Math.min(at - 2, q.tasks.length - 8));
     return { serial: q.serial, run: q.run, done, total, now: [3e6, 16e6], bytes: (done[0] * 16 + done[1] * 28) * 1e6, secs: (done[0] * 16 + done[1] * 28) / 12, quiet: q.quiet ?? 0, failed: q.failed, error: q.error, last, tape: q.tasks.slice(from, from + 8).map((t, i) => [from + i, t.name, t.photo, t.state, q.run !== 'done' && from + i === at && t.state === 'wait']) }; };
   window.__TAURI__ = { core: { invoke: async (method, args) => {
@@ -52,6 +53,8 @@ function fake({ kind }) {
       case 'backup_open': return window.copyFile ?? null;
       case 'backup_load': return { settings: { settings: '{"level":2,"show":"all"}', library: '{"layout":"wall"}' }, before: 'C:\\Dane\\backup\\przed.json' };
       case 'library_heart': shots[args.id - 1][8] = args.on; return;
+      case 'library_cover': sessions[shots[args.id - 1][2]].chosen = args.on ? args.id : null; rev++; return;
+      case 'session_cover': sessions[open].chosen = args.on ? shots.filter(x => x[2] === open)[args.id][0] : null; rev++; return;
       case 'library_star': sessions.find(s => s.id === args.id).star = args.on; return;
       case 'library_shot': { const x = shots[args.id - 1]; return { session: sessions[x[2]].root, shot: { id: 0, name: x[1], jpg: rel(args.id - 1), raw: { rel: 'RAW\\' + x[1] + '.RAF', size: 3e7 }, settings: { focal: 35, aperture: 1.4, exposure: .004, iso: 400 } } }; }
       case 'library_adopt': { const n = moved.shots; moved = null; rev++; return n; }
@@ -95,7 +98,13 @@ function fake({ kind }) {
         K.trip = o.items[0].session != null ? { name: 'Urodziny Zosi', root: sessions[1].root } : o.target != null ? { name: 'cel', root: sessions.find(s => s.id === o.target).root } : { name: o.name, root: o.place + '\\' + o.name };
         return;
       }
-      case 'open': { open = sessions.findIndex(s => s.root === args.path); const list = shots.filter(x => x[2] === open).slice(0, 12).map((x, id) => ({ id, name: x[1], camera: 'X-S20', time: x[3], copies: [], jpg: rel(x[0] - 1), raw: null })); window.list = list; return { root: args.path, shots: list, turn: ++turn, errors: [], marks: {}, legacy: [], gone: [] }; }
+      // telefon: okno pyta o stan, a test udaje, że telefon coś przysłał
+      case 'phone': { const t = PH.trip; return JSON.parse(JSON.stringify({ on: PH.on, qr: PH.on && PH.at ? PH.qr : null, at: PH.on ? PH.at : null, code: PH.code, net: 'Dom', ready: !!PH.to, trip: t && { ...t, root: t.root, tape: t.tape ?? [] } })); }
+      case 'phone_open': if (K.phase !== 'off') throw 'Najpierw rozłącz aparat'; if (PH.trip?.over) PH.trip = null; PH.on = true; return;
+      case 'phone_aim': PH.to = null; if (args.name === 'Portrety') throw 'Taki folder już tu jest.'; if (args.target == null && !args.name) throw 'Podaj nazwę folderu.'; PH.to = args; return;
+      case 'phone_code': PH.code = '4817'; return;
+      case 'phone_end': PH.on = false; PH.code = null; if (PH.trip) { PH.trip.over = true; PH.trip.phones.forEach(p => { p[3] = false; }); if (!PH.trip.got) PH.trip = null; } return;
+      case 'open': { open = sessions.findIndex(s => s.root === args.path); const list = shots.filter(x => x[2] === open).slice(0, 12).map((x, id) => ({ id, name: x[1], camera: 'X-S20', time: x[3], copies: [], jpg: rel(x[0] - 1), raw: null })); window.list = list; return { root: args.path, shots: list, turn: ++turn, errors: [], marks: {}, legacy: [], gone: [], cover: ((i) => i < 0 ? null : i)(list.findIndex(x => shots.filter(y => y[2] === open)[x.id][0] === sessions[open].chosen)) }; }
       case 'snapshot': return { turn, info: window.list.map(() => ({ sharp: 70, expo: 80, total: 72, noise: 1, clarity: 80, width: 6000, height: 4000, blown: 0, crushed: 0 })), failed: {}, series: window.list.map(x => [x.id]) };
       case 'charts': return { hist: [], map: [], cols: 0 };
       case 'fullscreen': return args.on;
@@ -286,6 +295,14 @@ async function photos(browser) {
   assert.equal(await at(() => B.look.id), +first + 1);
   await key('h');
   assert.equal((await calls('library_heart')).at(-1).id, +first + 1);
+  // okładka: wybór, zapis po odświeżeniu listy i powrót do dobieranej automatycznie
+  const auto = await at(() => B.byId.get(B.look.id).s.cover.id), front = () => at(() => { const s = B.byId.get(B.look.id).s; return [s.cover.id, document.querySelector('#look .cv').textContent]; });
+  await page.click('#look [data-l=cover]');
+  assert.deepEqual([(await calls('library_cover')).at(-1), await front()], [{ id: +first + 1, on: true }, [+first + 1, 'Okładka sesji']]);
+  await shot('okladka');
+  await at(() => again()); assert.equal((await front())[0], +first + 1);
+  await key('o'); assert.deepEqual([(await calls('library_cover')).at(-1).on, (await front())[1]], [false, 'Ustaw jako okładkę']);
+  assert.ok(Number.isInteger(auto));
   await key(' ');
   await page.waitForFunction(() => document.querySelector('#look .exact')?.style.width === '900px' || document.querySelector('#look .exact')?.style.width === '600px');
   await key(' ');
@@ -297,6 +314,13 @@ async function photos(browser) {
   assert.ok(await page.locator('#look').isHidden());
   assert.equal(await at(() => scroller.scrollTop), top);
   assert.equal(await at(() => document.activeElement.closest('.ph')?.dataset.p), first);
+  // to samo z zaznaczenia, ale tylko przy jednym zdjęciu
+  await at(id => { pick2(id); renderLib(); }, +first);
+  await page.waitForSelector(go('cover')); await shot('okladka-zaznaczenie');
+  await at(id => { pick2(id + 1); renderLib(); }, +first); assert.equal(await page.locator(go('cover')).count(), 0);
+  await at(id => { pick2(id + 1); renderLib(); }, +first); await page.click(go('cover'));
+  assert.deepEqual([(await calls('library_cover')).at(-1), await at(() => B.picked.size), await at(id => B.byId.get(id).s.cover.id, +first)], [{ id: +first, on: true }, 0, +first]);
+  await at(() => { S.note = ''; note(); }); await page.locator(`#library .ph[data-p="${first}"] .hit`).focus();
   // z podglądu do selekcji tego zdjęcia i z powrotem w to samo miejsce
   await key('Enter');
   await key('Enter');
@@ -355,6 +379,7 @@ async function photos(browser) {
   await page.waitForFunction(() => document.querySelector('#library .slot')?.textContent.includes('Cofnięto'));
   await page.click(go('closejob'));
   assert.equal(await page.locator('#library .slot').count(), 0);
+  await covers(page, { at, calls, key, shot });
   await t.end();
 }
 
@@ -439,6 +464,58 @@ async function drops(browser) {
 }
 
 /** Trudne stany i małe okno. */
+/** Okładka z kafelka sesji i z selekcji. */
+async function covers(page, { at, calls, key, shot }) {
+  const cur = id => at(id => { const s = session(id); return [s.chosen, s.cover.id]; }, id);
+  for (const layout of ['wall', 'scene']) for (const [w, h] of [[1440, 900], [900, 600]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await at(l => { B.view = 'sessions'; B.layout = l; renderLib(); }, layout);
+    const b = page.locator(`#library [data-a^="title:"]`).first(), id = +(await b.getAttribute('data-a')).slice(6);
+    await b.hover(); await shot(`okladka-${layout}-${w}`);
+    if (layout === 'scene') assert.ok(await page.locator('#library .acts').evaluate(e => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth), 'przyciski sesji ' + w);
+    await b.click();
+    assert.ok(await page.locator('#covers').isVisible());
+    assert.equal(await page.locator('#coversAuto').isVisible(), false);
+    const pick = await page.locator('#coversAll button[aria-pressed=false]').nth(2).getAttribute('data-p');
+    await shot(`okladki-${layout}-${w}`);
+    assert.ok(await page.locator('#covers').evaluate(e => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }));
+    await page.click(`#coversAll [data-p="${pick}"]`);
+    assert.equal(await page.locator('#covers').isVisible(), false);
+    assert.deepEqual([(await calls('library_cover')).at(-1), await cur(id)], [{ id: +pick, on: true }, [+pick, +pick]]);
+    await b.click(); await page.click('#coversAuto');
+    assert.deepEqual([(await calls('library_cover')).at(-1), (await cur(id))[0]], [{ id: +pick, on: false }, null]);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // w selekcji: klawisz O bez dodatkowej ikony na zdjęciu, a po powrocie kafelek pokazuje wybrane
+  const id = await at(() => B.list[0].id);
+  await at(id => enter(session(id)), id);
+  await page.waitForSelector('#stage .tools');
+  await page.waitForTimeout(200);
+  assert.deepEqual(await at(() => [...document.querySelectorAll('#stage .tools .h')].map(b => b.offsetWidth)), Array(9).fill(44));
+  await key('o');
+  assert.equal((await calls('session_cover')).at(-1).on, true);
+  assert.match(await page.textContent('#message'), /okładką tej sesji/);
+  await shot('okladka-selekcja');
+  await at(() => openLibrary()); assert.notEqual((await cur(id))[0], null);
+  await at(id => enter(session(id)), id);
+  await page.waitForSelector('#stage .tools');
+  const front = await at(() => S.front); assert.ok(front != null);
+  await at(i => { S.cur = i; render(); }, front);
+  // pasek narzędzi mieści się na zdjęciu poziomym i pionowym także w najmniejszym oknie
+  await page.setViewportSize({ width: 900, height: 600 });
+  const kinds = new Set();
+  for (let i = 0; i < 2; i++) {
+    await at(i => { if (i === 1) [S.info[i].width, S.info[i].height] = [4000, 6000]; S.cur = i; render(); }, i); await page.waitForTimeout(80);
+    const [tall, ok] = await at(() => { const t = document.querySelector('#stage .tools').getBoundingClientRect(), p = document.querySelector('#stage .photo').getBoundingClientRect(); return [aspect(S.cur) < 1, t.left >= p.left + 13 && t.right <= p.right && [...document.querySelectorAll('#stage .tools .h')].every(b => b.offsetWidth >= 20)]; });
+    if (!kinds.has(tall)) await shot('okladka-pasek-' + (tall ? 'pion' : 'poziom'));
+    kinds.add(tall); assert.ok(ok, 'pasek narzędzi, zdjęcie ' + i);
+  }
+  assert.equal(kinds.size, 2);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await at(i => { S.cur = i; render(); }, front);
+  await key('o'); assert.deepEqual([(await calls('session_cover')).at(-1).on, await at(() => S.front)], [false, null]);
+  await at(() => openLibrary()); assert.equal((await cur(id))[0], null);
+}
 async function states(browser) {
   let t = await start(browser, 'empty');
   await t.page.waitForSelector('#library .lempty h2');
@@ -672,6 +749,86 @@ async function camera(browser) {
   await page.click(c('fetch')); await page.waitForSelector('#camera.load .rw'); await fits('pobieranie'); await shot('aparat-male-4');
   await t.end();
 }
+/** Zdjęcia z telefonu: kod, wybór sesji, odbieranie z dwóch telefonów i selekcja w trakcie. */
+async function phone(browser) {
+  const t = await start(browser, 'normal'), { page, key, text, at, calls, shot } = t, c = name => `#camera [data-cam="${name}"]`, tick = async () => { await page.waitForTimeout(150); await at(() => telAsk().then(camRender)); };
+  await page.waitForSelector('#library .stage h1');
+  await page.evaluate(() => document.fonts.ready);
+  await page.click(go('camera')); await page.click(c('from:tel'));
+  await page.waitForSelector('#camera .qr svg');
+  assert.deepEqual([await text('#camera h1'), await at(() => cam.className), await page.locator('#camTo').isVisible()], ['Zeskanuj kod telefonem', 'connect tel', true]);
+  assert.ok((await text('#camera .how')).includes('Komputer jest w sieci „Dom”.'));
+  // telefon widzi dokładnie to, co jest wybrane obok
+  await page.fill('#camName', 'Wigilia 2026'); await tick();
+  assert.deepEqual((await calls('phone_aim')).at(-1), { target: null, place: ROOT + '\\Wesele', name: 'Wigilia 2026' });
+  await shot('telefon-1');
+  await page.click('#camOld'); await tick();
+  assert.ok((await calls('phone_aim')).at(-1).target >= 100000);
+  await page.click('#camNew');
+  await page.click(c('typed')); await tick();
+  assert.ok((await text('#camera .addr')).includes('192.168.1.20:8642, a potem kod 4817'));
+  await shot('telefon-2');
+  await at(() => { PH.code = null; }); await tick();
+  assert.equal(await text(c('typed')), 'Pokaż nowy kod');
+  // komputer stracił sieć
+  await at(() => { PH.at = null; }); await tick();
+  assert.ok(await text('#camera h1') === 'Połącz komputer z siecią' && await page.locator('#camTo').isHidden());
+  await at(() => { PH.at = '192.168.1.20:8642'; }); await tick();
+
+  const trip = (phones, more = {}) => at(([phones, more, root]) => {
+    const sum = i => phones.reduce((n, p) => n + p[i], 0), got = sum(1), from = Math.max(0, got - 2);
+    if (!T.sessions.some(s => s.root === root)) { T.sessions.push({ id: 300000, root, place: 0, star: false, opened: 0 }); T.shots.slice(500, 512).forEach(x => { x[2] = T.sessions.length - 1; }); T.bump(); }
+    PH.trip = { name: 'Wigilia 2026', root, serial: 1000000, run: phones.some(p => p[3]) ? 'going' : got < sum(2) ? 'halted' : 'done', over: false, phones, got, total: sum(2), had: 0, skipped: 0, failed: 0, bytes: got * 5e6, last: got ? got - 1 : null,
+      tape: Array.from({ length: Math.min(8, sum(2) - from) }, (_, i) => [from + i, `2026-12-24_18-0${i}-11.jpg`, from + i < got ? 'done' : from + i === got ? 'now' : 'wait']), ...more };
+  }, [phones, more, ROOT + '\\Wesele\\Wigilia 2026']).then(tick);
+  await trip([['iPhone', 0, 48, true]]);
+  assert.equal(await at(() => cam.className), 'load tel plain');
+  assert.ok(await page.locator(c('cull')).isDisabled() && await text('#camera .eye') === 'Odbieranie z telefonu iPhone');
+  await trip([['iPhone', 23, 48, true], ['Android', 5, 12, true]]);
+  assert.deepEqual([await text('#camera .eye'), await text('#camera h1'), await page.locator('#camera .rw').allTextContents(), await page.locator('#camera .t img').count()], ['Odbieranie z 2 telefonów', 'Wigilia 2026', ['iPhone23 z 48', 'Android5 z 12'], 2]);
+  assert.ok(await page.locator('#camera .also .qr').isVisible());
+  await shot('telefon-3');
+  // w bibliotece widać postęp, a powrót prowadzi od razu do odbierania
+  await page.click(c('back'));
+  assert.equal(await text('#library [data-cam-badge]'), '28 z 60');
+  await page.click(go('camera'));
+  assert.equal(await text('#camera h1'), 'Wigilia 2026');
+  // aparat i telefon nie działają naraz, a przełączenie nie przerywa odbierania
+  await page.click(c('from:cam')); assert.equal(await text('#camera h1'), 'Wybierz aparat');
+  await page.click(c('from:tel')); assert.equal(await text('#camera h1'), 'Wigilia 2026');
+  // selekcja w trakcie: gdy telefon skończy, nowe zdjęcia dochodzą same
+  await page.click(c('cull')); await page.waitForSelector('#strip,#stage .photo');
+  assert.deepEqual((await calls('open')).at(-1), { path: ROOT + '\\Wesele\\Wigilia 2026', session: true });
+  const opened = (await calls('open')).length;
+  await trip([['iPhone', 48, 48, false], ['Android', 12, 12, false]], { had: 2 });
+  await page.waitForFunction(n => window.calls.filter(c => c.method === 'open').length > n, opened);
+  await page.waitForFunction(() => $('message').textContent.startsWith('Doszło z telefonu: 30 zdjęć'));
+  await key('Escape'); await page.waitForSelector('#library .stage h1');
+  await page.click(go('camera'));
+  assert.ok(await text('#camera .eye') === 'Wszystko odebrane' && (await text('#camera .lead')).includes('60 zdjęć') && (await text('#camera .lead')).includes('Już wcześniej w folderze: 2.'));
+  // przerwane wysyłanie i zakończenie
+  await trip([['iPhone', 48, 60, false]], { skipped: 3 });
+  assert.ok(await text('#camera .eye') === 'Telefon przerwał wysyłanie' && (await text('#camera .lead')).includes('Wyślij resztę'));
+  await shot('telefon-4');
+  await page.click(c('telend')); await tick();
+  assert.ok(await text('#camera .eye') === 'Zakończono przed czasem' && (await text('#camera .lead')).includes('nie JPG: 3') && await page.locator('#camera .also').isHidden());
+  await page.click(c('telmore')); await page.waitForSelector('#camera .scan .qr svg');
+  assert.ok(await page.inputValue('#camName') !== 'Wigilia 2026' && await at(() => PH.on));
+  // wyjście bez zdjęć zamyka serwer
+  await key('Escape'); await tick();
+  assert.equal(await at(() => PH.on), false);
+  // aparat zajmuje sieć: telefon czeka, a po rozłączeniu kod pojawia się sam
+  await at(() => { IM.from = 'cam'; }); await page.click(go('camera')); await page.click(c('connect')); await at(() => { K.phase = 'on'; K.link = 5; K.seen = 216; }); await tick();
+  await page.click(c('from:tel')); await tick();
+  assert.equal(await text('#camera h1'), 'Najpierw rozłącz aparat');
+  await page.click(c('leave')); await page.waitForSelector('#camera .scan .qr svg');
+  // najmniejsze okno
+  await page.setViewportSize({ width: 900, height: 600 });
+  const fits = async what => { await page.waitForTimeout(150); assert.deepEqual(await at(() => [...document.querySelectorAll('#camera :is(button,h1,h2,input,p,.qr,.how)')].filter(e => e.checkVisibility() && !e.closest('.pickl,.ctape,.shade')).filter(e => { const r = e.getBoundingClientRect(), o = [...document.querySelectorAll('#camTo,#camera .chead')].some(x => x.checkVisibility() && !x.contains(e) && (b => r.left < b.right - 1 && r.right > b.left + 1 && r.top < b.bottom - 1 && r.bottom > b.top + 1)(x.getBoundingClientRect())); return r.width && (o || r.left < -1 || r.right > innerWidth + 1 || r.top < -1 || r.bottom > innerHeight + 1); }).map(e => e.className || e.tagName + e.textContent)), [], what); };
+  await page.click(c('typed')); await tick(); await shot('telefon-male-1'); await fits('kod');
+  await trip([['iPhone', 23, 48, true], ['Android', 5, 12, true], ['Android 2', 1, 12, true]]); await shot('telefon-male-2'); await fits('odbieranie');
+  await t.end();
+}
 /** 30 tysięcy zdjęć: w oknie jest tylko to, co widać, a przewijanie nie przycina. */
 async function many(browser) {
   const t = await start(browser, 'many'), { page, key, at, shot } = t;
@@ -886,7 +1043,7 @@ async function settings(browser) {
 
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
-  const all = { browse, photos, drops, states, moved, small, camera, versions, settings, many }, wanted = process.argv.slice(2);
+  const all = { browse, photos, drops, states, moved, small, camera, phone, versions, settings, many }, wanted = process.argv.slice(2);
   try {
     const done = await Promise.allSettled(Object.entries(all).filter(([n]) => !wanted.length || wanted.includes(n)).map(async ([n, f]) => { try { await f(browser); } catch (e) { e.message = n + ': ' + e.message; throw e; } }));
     const bad = done.filter(d => d.status === 'rejected');

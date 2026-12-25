@@ -1,11 +1,11 @@
 'use strict';
-/* Import z aparatu: połączenie, wybór zdjęć i pobieranie. Stan trzyma w `IM`, a listy sesji i folderów bierze z biblioteki. */
+/* Import z aparatu: połączenie, wybór zdjęć i pobieranie. Stan trzyma w `IM`, a listy sesji i folderów bierze z biblioteki. Zdjęcia z telefonu są w phone.js. */
 Object.assign(ICONS, { blue: 'M7 7.500l10 9-5 4.500V3l5 4.500-10 9' });
 
-const IM = { open: false, screen: 'connect', phase: 'off', name: '', cams: [], error: null, link: 0, total: 0, seen: 0, photos: [], by: new Map(), ready: new Set(), queue: null, trip: null, gone: new Map(),
+const IM = { open: false, from: 'cam', screen: 'connect', phase: 'off', name: '', cams: [], error: null, link: 0, total: 0, seen: 0, photos: [], by: new Map(), ready: new Set(), queue: null, trip: null, gone: new Map(),
   fresh: true, place: null, target: null, wrong: '', checks: 0, see: 'new', fmt: 'jpg', sets: { list: new Set(), raw: new Set() }, auto: { list: false, raw: true }, last: null, menu: false, sending: false,
   makes: [], make: null, source: null, library: new Map(), sizes: [16e6, 28e6], shown: [], days: [], spots: new Map(), grid: null, nodes: new Map(), polling: false };
-try { IM.make = localStorage.getItem('importMake'); const f = localStorage.getItem('importFormat'); if (['jpg', 'raw', 'both'].includes(f)) IM.fmt = f; } catch { /* zostaje JPG */ }
+try { IM.make = localStorage.getItem('importMake'); if (localStorage.getItem('importFrom') === 'tel') IM.from = 'tel'; const f = localStorage.getItem('importFormat'); if (['jpg', 'raw', 'both'].includes(f)) IM.fmt = f; } catch { /* zostaje JPG */ }
 
 const cam = $('camera'), camAt = name => cam.querySelector(`[data-c="${name}"]`);
 const camGrid = camAt('grid'), camBox = camAt('box');
@@ -61,6 +61,7 @@ function absorb(a) {
   a.ready.forEach(h => IM.ready.add(h));
   if (IM.screen === 'pick' && IM.phase !== 'on') { IM.screen = 'connect'; IM.menu = false; }
   if (was !== 'off' && IM.phase === 'off' && IM.error && !IM.open && !before) camNote(IM.error);
+  if (was !== 'off' && IM.phase === 'off' && IM.open && byPhone()) telStart().catch(showError);
   if (before && a.queue && before.serial === a.queue.serial) arrived(before, a.queue);
 }
 /** Przybyło zdjęć w folderze: odświeżamy bibliotekę, a na końcu także otwartą selekcję. */
@@ -70,7 +71,7 @@ function arrived(old, now) {
   if (S.lib) again().catch(showError);
   if (!end) return;
   const text = now.run === 'done' ? `Pobrano z aparatu: ${filesWord(now.done[0] + now.done[1])}.${now.failed.length ? ` Nie udało się: ${now.failed.length}. ${now.failed[0]}` : ''}`
-    : `Pobieranie z aparatu przerwane. ${because(now.error ?? IM.error)}Dokończysz je w bibliotece, w „Z aparatu”.`;
+    : `Pobieranie z aparatu przerwane. ${because(now.error ?? IM.error)}Dokończysz je w bibliotece, w „Importuj”.`;
   if (!S.lib && S.root === IM.trip?.root) afterJob(text).catch(showError);
   else if (!IM.open) camNote(text);
 }
@@ -122,7 +123,7 @@ async function camCheck() {
   if (seq === IM.checks && wrong) { IM.wrong = wrong; camRender(); }
 }
 function camDest() {
-  const shown = IM.screen === 'connect' || IM.screen === 'pick' && IM.menu, name = $('camName').value.trim(), none = !reachable().length;
+  const shown = IM.screen === 'connect' && !cam.classList.contains('plain') || IM.screen === 'pick' && IM.menu, name = $('camName').value.trim(), none = !reachable().length;
   $('camTo').hidden = !shown;
   $('camTo').classList.toggle('float', IM.screen === 'pick');
   if (!shown) return;
@@ -187,7 +188,7 @@ function camRows(rows) {
 }
 /** Pod spodem ostatnie pobrane zdjęcie, ale nie częściej niż co kilka sekund. */
 function camCurtain() {
-  const q = IM.queue, hero = B.hero?.cover;
+  const q = byPhone() ? TEL.trip : IM.queue, hero = B.hero?.cover;
   if (IM.screen === 'load' && q?.last != null) {
     if (IM.turned && Date.now() - IM.turned < 7000 && camAt('bg').dataset.id.startsWith(`d${q.serial}-`)) return;
     const id = `d${q.serial}-${q.last}`;
@@ -198,6 +199,7 @@ function camCurtain() {
 }
 const cardPic = h => `http://photo.localhost/cthumb/${h}?${B.stamp}${IM.link}`;
 function camTape() {
+  if (byPhone()) return sync(camAt('tape'), IM.screen === 'load' && TEL.trip ? telTape(TEL.trip) : []);
   const q = IM.queue;
   sync(camAt('tape'), IM.screen !== 'load' || !q ? [] : q.tape.map(([n, name, photo, state, now]) => ({ id: q.serial * 1e6 + n, cls: `t${now ? ' now' : state === 'wait' ? ' wait' : ''}`,
     html: `${state === 'done' && /jpe?g$/i.test(name) ? `<img alt="" src="http://photo.localhost/dthumb/${q.serial}/${n}?${B.stamp}">` : IM.ready.has(photo) ? `<img alt="" src="${cardPic(photo)}">` : ''}<span class="under">${esc(name)}</span>${state === 'done' ? `<span class="ck on">${icon('keep')}</span>` : state === 'failed' ? `<span class="ck bad">${icon('drop')}</span>` : ''}` })));
@@ -277,6 +279,7 @@ function camDock() {
 function pickScreen() {
   camCompute(); camArrange(); camFill(); camDock();
   const part = IM.seen < IM.total, n = IM.shown.length, whole = n > 0 && IM.chosen.length === n;
+  camAt('see').setAttribute('aria-label', 'Które zdjęcia');
   put(camAt('see'), Object.entries(SEE).map(([k, [t, f]]) => `<button class="h" data-cam="see:${k}" aria-pressed="${IM.see === k}"${k === 'raw' ? ' title="Zdjęcia, które zostały po selekcji, a w folderze mają tylko JPG"' : ''}>${t}<em>${IM.photos.filter(f).length}</em></button>`).join(''));
   put(camAt('right'), `${n ? camButton('flip', whole ? 'Odznacz wszystkie' : 'Zaznacz wszystkie') : ''}${camButton('leave', 'Rozłącz')}`);
   const none = n ? null : part ? ['Wczytuję zdjęcia', `${IM.seen} z ${IM.total}`] : { new: ['Nie ma nowych zdjęć', 'Wszystko z karty jest już w bibliotece.'], all: ['Karta jest pusta', 'Aparat nie pokazał żadnego JPG.'], raw: ['Niczego nie brakuje', 'Tu pojawią się zdjęcia, które zostały po selekcji, a mają tylko JPG.'] }[IM.see];
@@ -284,32 +287,35 @@ function pickScreen() {
 }
 function camRender() {
   if (!IM.open) return;
-  if (IM.screen === 'load' && !IM.queue) IM.screen = 'connect';
+  if (IM.screen === 'load' && !(byPhone() ? TEL.trip : IM.queue)) IM.screen = 'connect';
   readLibrary() && IM.photos.forEach(place);
   defaults();
-  const pick = IM.screen === 'pick', s = pick ? null : IM.screen === 'load' ? loadScreen() : connectScreen(), focus = document.activeElement?.dataset?.cam;
-  if (cam.className !== IM.screen) cam.className = IM.screen;
-  put(camAt('brand'), `<button class="bar round" data-cam="back" aria-label="Wróć" title="${pick ? 'Wróć' : going() ? 'Wróć do biblioteki, pobieranie trwa dalej' : 'Wróć do biblioteki'}">${icon('back')}</button>${pick ? `<div><b>${esc(IM.name)}</b><span><i></i>${IM.seen < IM.total ? `Wczytano ${IM.seen} z ${IM.total}` : `Połączono, ${photosWord(IM.total)}`}</span></div>` : '<b>Zdjęcia z aparatu</b>'}`);
-  camAt('grid').hidden = !pick; camAt('dock').hidden = !pick; camAt('see').hidden = !pick; camAt('right').hidden = !pick; camAt('shade').hidden = !(pick && IM.menu);
+  const pick = IM.screen === 'pick', s = pick ? null : byPhone() ? telScreen() : IM.screen === 'load' ? loadScreen() : connectScreen(), focus = document.activeElement?.dataset?.cam;
+  const cls = IM.screen + (byPhone() ? s.scan ? ' tel' : ' tel plain' : '');
+  if (cam.className !== cls) cam.className = cls;
+  put(camAt('brand'), `<button class="bar round" data-cam="back" aria-label="Wróć" title="${pick ? 'Wróć' : (byPhone() ? receiving() : going()) ? 'Wróć do biblioteki, pobieranie trwa dalej' : 'Wróć do biblioteki'}">${icon('back')}</button>${pick ? `<div><b>${esc(IM.name)}</b><span><i></i>${IM.seen < IM.total ? `Wczytano ${IM.seen} z ${IM.total}` : `Połączono, ${photosWord(IM.total)}`}</span></div>` : '<b>Import zdjęć</b>'}`);
+  camAt('grid').hidden = !pick; camAt('dock').hidden = !pick; camAt('also').hidden = !s?.also; camAt('right').hidden = !pick; camAt('shade').hidden = !(pick && IM.menu);
   camAt('bg').hidden = pick; cam.querySelector('.cstage').hidden = pick;
   if (pick) pickScreen(); else {
     put(camAt('none'), '');
-    for (const k of ['eye', 'title', 'lead', 'steps', 'acts']) put(camAt(k), k === 'title' || k === 'lead' ? esc(s[k]) : s[k]);
+    camAt('see').setAttribute('aria-label', 'Skąd');
+    put(camAt('see'), [['cam', 'Z aparatu', 'cam'], ['tel', 'Z telefonu', 'phone']].map(([k, t, i]) => `<button class="h" data-cam="from:${k}" aria-pressed="${IM.from === k}">${icon(i)}${t}</button>`).join(''));
+    for (const k of ['eye', 'title', 'lead', 'scan', 'steps', 'acts', 'also']) put(camAt(k), k === 'title' || k === 'lead' ? esc(s[k]) : s[k] ?? '');
     camRows(s.rows ?? []);
     camCurtain();
   }
   camAt('none').hidden = !camAt('none').firstChild;
-  camTape(); camDest();
+  camTape(); camDest(); telAim();
   const seen = IM.screen + IM.menu + IM.fresh;
   if (IM.placed !== seen) { IM.placed = seen; $('camTo').querySelector('.part:not([hidden]) .pickl [aria-pressed=true]')?.scrollIntoView({ block: 'nearest' }); }
   if (focus && !document.activeElement?.dataset?.cam && !document.activeElement?.closest?.('input')) cam.querySelector(`[data-cam="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
 }
-/** Przycisk w bibliotece pokazuje, że aparat jest połączony albo ile już pobrano. */
+/** Przycisk w bibliotece pokazuje, że aparat albo telefon jest połączony i ile już doszło. */
 function camBadge() {
   const b = lib.querySelector('[data-cam-badge]'); if (!b) return;
-  const q = IM.queue, sum = x => x[0] + x[1], text = going() ? `${sum(q.done)} z ${sum(q.total)}` : 'Z aparatu';
+  const q = IM.queue, sum = x => x[0] + x[1], text = going() ? `${sum(q.done)} z ${sum(q.total)}` : receiving() ? `${TEL.trip.got} z ${TEL.trip.total}` : 'Importuj';
   if (b.textContent !== text) b.textContent = text;
-  b.closest('button').classList.toggle('live', going() || IM.phase !== 'off');
+  b.closest('button').classList.toggle('live', going() || IM.phase !== 'off' || TEL.on);
 }
 
 /* Działania */
@@ -321,11 +327,15 @@ function camShow(on) {
 }
 function camOpen() {
   B.menu = null;
-  IM.screen = going() || IM.queue?.run === 'halted' ? 'load' : IM.phase === 'on' ? 'pick' : 'connect';
+  // najpierw to, co właśnie trwa, a potem to, czego użyto ostatnio
+  if (TEL.trip && !TEL.trip.over) IM.from = 'tel'; else if (camBusy()) IM.from = 'cam';
+  IM.screen = byPhone() ? TEL.trip && !TEL.trip.over ? 'load' : 'connect' : going() || IM.queue?.run === 'halted' ? 'load' : IM.phase === 'on' ? 'pick' : 'connect';
+  if (byPhone() && TEL.trip?.over) TEL.trip = null;
   camShow(true); camRender(); cam.focus({ preventScroll: true });
+  if (byPhone()) telStart().catch(showError);
   camPull(); camMakes().catch(showError); again().catch(showError);
 }
-function camClose() { camShow(false); if (S.lib) { renderLib(); again().catch(showError); } }
+function camClose() { if (byPhone()) telLeave(); camShow(false); if (S.lib) { renderLib(); again().catch(showError); } }
 function camFlip(list) {
   const set = picks(), full = list.every(p => set.has(p.handle));
   IM.auto[autoKey()] = false;
@@ -367,10 +377,10 @@ const CAM = {
   },
   halt: () => camDo('camera_halt'),
   resume: () => camDo('camera_resume'),
-  cull: async () => { const root = IM.trip.root; S.view = 'one'; if (await select(root, '', { session: true })) camShow(false); },
+  cull: async () => { const root = (byPhone() ? TEL.trip : IM.trip).root; if (byPhone()) TEL.shown = TEL.trip.got - TEL.trip.had; S.view = 'one'; if (await select(root, '', { session: true })) camShow(false); },
 };
 function camAct(name, arg, e) {
-  Promise.resolve(CAM[name](arg, e)).then(camRender).catch(x => { showError(x); camRender(); });
+  Promise.resolve((CAM[name] ?? TELACTS[name])(arg, e)).then(camRender).catch(x => { showError(x); camRender(); });
   camRender();
 }
 cam.addEventListener('click', e => {

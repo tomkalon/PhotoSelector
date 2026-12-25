@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#15161a">
+<title>PhotoSelector</title>
+<style>
+@font-face{font-family:Manrope;src:url(latin.woff2) format("woff2");font-weight:500 800}
+@font-face{font-family:Manrope;src:url(latin-ext.woff2) format("woff2");font-weight:500 800;unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+20A0-20AB,U+20AD-20C4}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+body{margin:0;background:#15161a;color:#f7f7f8;font:500 16px/1.45 Manrope,system-ui,sans-serif;color-scheme:dark}
+body::before{content:"";position:fixed;inset:0 0 auto;height:44vh;background:radial-gradient(90% 90% at 78% 18%,rgba(214,158,84,.62),transparent 70%),radial-gradient(70% 70% at 90% 78%,rgba(120,34,34,.5),transparent 75%);mask-image:linear-gradient(#000 30%,transparent);-webkit-mask-image:linear-gradient(#000 30%,transparent)}
+main{position:relative;display:flex;flex-direction:column;height:100vh;height:100dvh;max-width:560px;margin:auto;padding:max(26px,env(safe-area-inset-top)) 20px max(22px,env(safe-area-inset-bottom))}
+.eye{font-size:14px;font-weight:700;overflow-wrap:anywhere}
+h1{margin:6px 0 0;font-size:34px;font-weight:800;line-height:1.08;letter-spacing:-.04em;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden;padding-bottom:.06em}
+p{margin:0;color:#e2e4e8}
+.low .lead{margin-top:12px}.low::before{content:"";flex:0 1 24vh}
+.big{margin:14px 0 14px;font-size:76px;line-height:1;font-weight:800;letter-spacing:-.05em}.big small{font-size:28px;letter-spacing:-.02em;color:#d3d5da}
+.track{height:8px;border-radius:4px;overflow:hidden;background:rgba(255,255,255,.28)}.track i{display:block;width:0;height:100%;border-radius:4px;background:#fff}
+.track+.lead{margin-top:14px}
+.tick{display:grid;place-items:center;width:84px;height:84px;margin:16px 0 22px;border-radius:50%;background:#86e3b8;color:#0d2a1d}
+svg{width:42px;height:42px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.pics{flex:1;min-height:0;margin:18px -20px 0;overflow-y:auto;overscroll-behavior:contain;mask-image:linear-gradient(#000 calc(100% - 40px),transparent);-webkit-mask-image:linear-gradient(#000 calc(100% - 40px),transparent)}
+.pics div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding-bottom:34px}
+.pics i{position:relative;aspect-ratio:7/6;background:#26272c;overflow:hidden}
+.pics canvas{display:block;width:100%;height:100%;object-fit:cover}
+.sending .pics i:not(.ok) canvas{opacity:.38}
+.pics .ok::after{content:"";position:absolute;right:6px;top:6px;width:24px;height:24px;border-radius:50%;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2315161a' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 12.500l3.500 3.500L17 9'/%3E%3C/svg%3E")}
+.acts{display:grid;gap:10px;margin-top:auto;padding-top:14px}
+button{min-height:56px;padding:0 20px;border:0;border-radius:28px;background:#fff;color:#15161a;font:700 16px Manrope,system-ui,sans-serif}
+button.two{min-height:52px;background:rgba(255,255,255,.12);color:#fff}
+button:disabled{background:rgba(255,255,255,.2);color:rgba(255,255,255,.75)}
+button:active:enabled{transform:scale(.985)}
+:focus-visible{outline:3px solid #9cc6ff;outline-offset:3px}
+@media(max-height:560px){.low::before{flex-basis:0}.big{margin:8px 0;font-size:52px}.tick{width:56px;height:56px;margin:10px 0 12px}}
+</style>
+</head>
+<body>
+<main id="m"></main>
+<input id="pick" type="file" accept="image/*" multiple hidden>
+<script>
+'use strict';
+const $ = id => document.getElementById(id), box = $('m'), input = $('pick');
+const TICK = '<span class="tick"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg></span>';
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const count = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c);
+const photos = n => count(n, 'zdjęcie', 'zdjęcia', 'zdjęć');
+const size = n => n < 9.5e8 ? Math.max(1, Math.round(n / 1e6)) + ' MB' : (n / 1e9).toFixed(1).replace('.', ',') + ' GB';
+const wait = ms => new Promise(r => setTimeout(r, ms));
+// iPhone zamienia wtedy zdjęcia HEIC na JPG, bo komputer przyjmuje tylko JPG
+if (/iPhone|iPad|Macintosh/.test(navigator.userAgent)) input.accept = 'image/jpeg';
+
+/** Stały numer telefonu, żeby po odświeżeniu strony wysłać tylko brakujące zdjęcia. */
+let id = '';
+try { id = localStorage.getItem('id') ?? ''; } catch { /* wtedy pamięta tylko do zamknięcia strony */ }
+if (!/^[a-z0-9]{8,40}$/.test(id)) { id = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(36).padStart(2, '0')).join(''); try { localStorage.setItem('id', id); } catch { /* jw. */ } }
+
+const P = { at: 'start', to: null, link: true, list: [], bytes: 0, skipped: 0, sent: 0, had: 0, bad: 0, why: '', part: 0, stop: false, x: null };
+const left = () => P.list.filter(f => !f.ok && !f.bad);
+
+function draw() {
+  const to = P.to ? esc(P.to) : '', n = P.list.length, done = P.list.filter(f => f.ok).length;
+  const left_out = P.skipped ? ` ${count(P.skipped, 'plik pominięty', 'pliki pominięte', 'plików pominiętych')}, bo komputer przyjmuje tylko JPG.` : '';
+  const lost = P.bad ? ` ${photos(P.bad)} nie udało się odczytać z telefonu.` : '';
+  const S = {
+    start: () => ['low', `<p class="eye">${P.link ? 'Połączono z komputerem' : 'Brak połączenia z komputerem'}</p><h1>${to ? `Wyślij zdjęcia do sesji ${to}` : 'Wyślij zdjęcia na komputer'}</h1><p class="lead" role="status">${esc(P.why) || (!P.link ? 'Sprawdź, czy telefon jest w tej samej sieci Wi-Fi, a na komputerze jest otwarte „Z telefonu”.' : to ? 'Trafią na komputer w pełnym rozmiarze, przez domowe Wi-Fi. Z telefonu nic nie zniknie.' : 'Najpierw wybierz na komputerze, dokąd je zapisać.')}</p>`, `<button data-a="pick"${P.link && to ? '' : ' disabled'}>Wybierz zdjęcia</button>`],
+    chosen: () => ['', `<p class="eye">${to}</p><h1>${photos(n)}</h1><p role="status">Razem ${size(P.bytes)}.${left_out}</p>#`, `<button data-a="send">Wyślij ${photos(n)}</button><button class="two" data-a="pick">Zmień wybór</button>`],
+    sending: () => ['sending', `<p class="eye">Wysyłanie do ${to}</p><div class="big"><span id="n">${done}</span><small> z ${n}</small></div><div class="track" id="bar" role="progressbar" aria-label="Wysyłanie" aria-valuemin="0" aria-valuemax="100"><i></i></div><p class="lead" role="status" id="say">Zostaw tę stronę otwartą i nie blokuj telefonu.</p>#`, '<button class="two" data-a="stop">Przerwij</button>'],
+    halted: () => ['sending', `<p class="eye">Przerwano</p><div class="big">${done}<small> z ${n}</small></div><p class="lead" role="status">${esc(P.why)} Wysłane zdjęcia są już na komputerze.</p>#`, `<button data-a="send">Wyślij resztę</button><button class="two" data-a="pick">Zmień wybór</button>`],
+    done: () => ['low', `<p class="eye">${to}</p>${TICK}<h1>Wysłano ${photos(done)}</h1><p class="lead" role="status">Są już na komputerze. Możesz zamknąć tę stronę.${P.had ? ` ${count(P.had, 'zdjęcie było tam', 'zdjęcia były tam', 'zdjęć było tam')} już wcześniej.` : ''}${left_out}${lost}</p>`, '<button class="two" data-a="pick">Wyślij więcej</button>'],
+  }[P.at]();
+  const [cls, body, acts] = S, html = cls + body + acts, grid = body.includes('#') ? body.lastIndexOf('#') : -1;
+  if (box.dataset.was === html) return;
+  box.dataset.was = html; box.className = cls;
+  const old = box.querySelector('.pics'), y = old?.scrollTop ?? 0;
+  box.innerHTML = (grid < 0 ? body : body.slice(0, grid) + '<div class="pics" aria-hidden="true"></div>') + `<div class="acts">${acts}</div>`;
+  const pics = box.querySelector('.pics');
+  if (pics) { pics.append(P.grid); pics.scrollTop = y; }
+}
+
+/* Miniatury: po jednej naraz i tylko te, które widać, żeby setki dużych zdjęć nie zajęły pamięci telefonu. */
+const line = [];
+let painting = false;
+const seen = new IntersectionObserver(list => { for (const e of list) { const f = e.target.f; f.seen = e.isIntersecting; if (f.seen && !f.drawn && !line.includes(f)) line.push(f); } paint(); }, { rootMargin: '200px' });
+async function paint() {
+  if (painting) return;
+  painting = true;
+  for (let f; (f = line.pop());) {
+    if (!f.seen || f.drawn) continue;
+    f.drawn = true;
+    try {
+      const b = await createImageBitmap(f.file, { resizeWidth: 320, resizeQuality: 'medium' }), c = document.createElement('canvas');
+      [c.width, c.height] = [b.width, b.height];
+      c.getContext('2d').drawImage(b, 0, 0); b.close();
+      f.el.append(c);
+    } catch { /* zostaje ciemne pole */ }
+  }
+  painting = false;
+}
+function grid() {
+  seen.disconnect(); line.length = 0;
+  P.grid = document.createElement('div');
+  for (const f of P.list) { f.el = document.createElement('i'); f.el.f = f; P.grid.append(f.el); seen.observe(f.el); }
+}
+
+function choose(files) {
+  if (!files.length) return;
+  const jpg = files.filter(f => f.type === 'image/jpeg' || !f.type && /\.jpe?g$/i.test(f.name)), same = new Map();
+  Object.assign(P, { list: [], bytes: 0, skipped: files.length - jpg.length, had: 0, bad: 0, why: '' });
+  if (!jpg.length) { P.at = 'start'; P.why = 'To nie są zdjęcia JPG, a komputer przyjmuje tylko takie. Wybierz inne.'; return draw(); }
+  for (const file of jpg) {
+    const k = `${file.name}|${file.size}`, i = same.get(k) ?? 0;
+    same.set(k, i + 1);
+    P.list.push({ file, key: `${k}|${i}`, ok: false, bad: false }); P.bytes += file.size;
+  }
+  grid();
+  P.at = 'chosen'; draw();
+}
+
+/** Jeden plik. XMLHttpRequest, bo fetch nie pokazuje postępu wysyłania. */
+const post = f => new Promise((ok, no) => {
+  const x = P.x = new XMLHttpRequest();
+  x.open('POST', `plik?id=${id}&key=${encodeURIComponent(f.key)}`);
+  x.upload.onprogress = e => { P.part = e.loaded; progress(); };
+  x.onload = () => x.status === 200 ? ok(JSON.parse(x.response)) : no({ code: x.status, text: x.response });
+  x.onerror = x.onabort = () => no({ code: 0 });
+  x.send(f.file);
+});
+let drawing = 0;
+function progress() {
+  drawing ||= requestAnimationFrame(() => {
+    drawing = 0;
+    const bar = $('bar'); if (!bar) return;
+    const done = P.list.filter(f => f.ok || f.bad).reduce((s, f) => s + f.file.size, 0), part = Math.min(100, 100 * (done + P.part) / P.bytes);
+    bar.firstChild.style.width = part + '%'; bar.setAttribute('aria-valuenow', Math.round(part));
+    $('n').textContent = P.list.filter(f => f.ok).length;
+  });
+}
+const say = text => { const e = $('say'); if (e && e.textContent !== text) e.textContent = text; };
+const visible = () => document.hidden ? new Promise(r => document.addEventListener('visibilitychange', r, { once: true })) : null;
+const alive = async () => { try { return (await fetch('stan', { signal: AbortSignal.timeout?.(4000) })).ok; } catch { return false; } };
+
+async function send() {
+  Object.assign(P, { at: 'sending', stop: false, part: 0, why: '' }); draw(); progress();
+  const halt = why => { Object.assign(P, { at: 'halted', why, part: 0 }); draw(); };
+  let r;
+  try {
+    r = await fetch('lista?id=' + id, { method: 'POST', body: JSON.stringify({ files: P.list.map(f => [f.key, f.file.name, f.file.size]), skipped: P.skipped }) });
+    if (!r.ok) return halt(await r.text());
+    r = await r.json();
+  } catch { return halt('Brak połączenia z komputerem.'); }
+  P.to = r.to;
+  P.list.forEach((f, i) => { if (r.have[i]) mark(f); f.bad = false; });
+  P.bad = 0;
+  draw(); progress();
+  for (const f of left()) {
+    for (let miss = 0; !f.ok && !f.bad;) {
+      if (P.stop) return halt('Wysyłanie zatrzymane.');
+      P.part = 0;
+      try { const a = await post(f); if (a.had) P.had++; mark(f); say('Zostaw tę stronę otwartą i nie blokuj telefonu.'); }
+      catch (e) {
+        if (P.stop) continue;
+        if (e.code === 415) { f.bad = true; P.bad++; continue; }
+        if (e.code === 410 || e.code === 507) return halt(e.text);
+        // zgaszony ekran przerywa wysyłanie, więc czekamy, aż strona znów będzie widoczna
+        await visible();
+        miss++;
+        if (e.code) { if (miss > 3) return halt(e.text); }
+        // komputer odpowiada, więc to telefon nie potrafi odczytać tego zdjęcia
+        else if (await alive()) { if (miss > 3) { f.bad = true; P.bad++; continue; } }
+        else { say('Czekam na połączenie z komputerem.'); if (miss > 8) return halt('Brak połączenia z komputerem.'); }
+        await wait(1500);
+      }
+      P.part = 0; progress();
+    }
+  }
+  P.at = 'done'; draw();
+}
+function mark(f) { f.ok = true; f.el.classList.add('ok'); const p = box.querySelector('.pics'); if (p && !p.matches(':active')) { const y = f.el.offsetTop - p.offsetTop - p.clientHeight / 2; if (y > p.scrollTop) p.scrollTop = y; } }
+
+const ACT = {
+  pick: () => { input.value = ''; input.click(); },
+  send,
+  stop: () => { P.stop = true; P.x?.abort(); fetch('przerwa?id=' + id, { method: 'POST' }).catch(() => {}); },
+};
+box.addEventListener('click', e => { const b = e.target.closest('button'); if (b && !b.disabled) ACT[b.dataset.a](); });
+input.addEventListener('change', () => choose([...input.files]));
+addEventListener('beforeunload', e => { if (P.at === 'sending') e.preventDefault(); });
+/** Nazwa sesji zmienia się na komputerze, dopóki nie zacznie się wysyłanie. */
+(async () => {
+  for (;; await wait(2000)) {
+    if (P.at === 'sending' || document.hidden) continue;
+    try { const r = await fetch('stan'); P.link = r.ok; if (r.ok) P.to = (await r.json()).to; } catch { P.link = false; }
+    if (P.at !== 'sending') draw();
+  }
+})();
+draw();
+</script>
+</body>
+</html>

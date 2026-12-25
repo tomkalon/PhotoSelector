@@ -36,13 +36,13 @@ fn wide(p: &Path) -> Vec<u16> {
 
 /// Zmiana miejsca na tym samym dysku. Istniejący plik to błąd, w przeciwieństwie do `std::fs::rename`.
 #[cfg(windows)]
-fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
     // SAFETY: obie ścieżki są zakończone zerem i żyją przez całe wywołanie.
     if unsafe { MoveFileExW(wide(from).as_ptr(), wide(to).as_ptr(), 0) } != 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 #[cfg(not(windows))]
-fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     if to.try_exists()? { Err(io::ErrorKind::AlreadyExists.into()) } else { std::fs::rename(from, to) }
 }
 
@@ -74,7 +74,7 @@ pub fn same_disk(_: &Path, _: &Path) -> bool {
     true
 }
 
-fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
+pub fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
     let (mut a, mut b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
     let (mut x, mut y) = (vec![0; 1 << 20], vec![0; 1 << 20]);
     loop {
