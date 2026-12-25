@@ -352,12 +352,14 @@ async function extras(browser) {
         return { best: window.fine ? 'keep' : 'level', faces: 1, list: [at('level', -2, 0, 0, .9, .9), at('thirds', -2, .1, 0, .7, .7, [1 / 3, 1 / 3]), at('golden', -2, .05, 0, .75, .75, [.382, .45]), at('center', -2, 0, 0, .8, .8), at('close', -2, 0, .1, .4, .4), at('tall', -2, 0, 0, .4, .75), at('wide', -2, 0, 0, .9, .7594), at('keep', 0, 0, 0, 1, 1)] };
       }
       if (method === 'frame') return { crop: { angle: -2, x: 0, y: 0, w: .9, h: .9 }, faces: 3, kept: args.ratio === 1 ? 2 : 3 };
-      if (method === 'light_plan') { const e = args.exposure ?? .5, v = t => t.own ?? { plain: 0, keep: -.4, auto: .3 }[t]; return { exposure: e, faces: 2, light: { exposure: e, highlights: v(args.tones.highlights), shadows: v(args.tones.shadows) } }; }
+      if (method === 'light_plan') { if (window.slow) await new Promise(r => setTimeout(r, 150)); const e = args.exposure ?? .5, v = t => t.own ?? { plain: 0, keep: -.4, auto: .3 }[t]; return { exposure: e, faces: 2, light: { exposure: e, highlights: v(args.tones.highlights), shadows: v(args.tones.shadows) } }; }
       if (method === 'color_styles') return ['', 'warm', 'film', 'faded', 'cool', 'bold', 'mono', ...(window.luts ?? [])];
       if (method === 'color_sheet') { if (window.fail) throw new Error('test miniatur'); return new TextEncoder().encode('style').buffer; }
       if (method === 'color_plan') return { style: '', power: 1, warm: -.2, tint: .1, contrast: 0, saturation: 0, clarity: 0, vignette: 0 };
       if (method === 'lut_load') { window.luts = ['lut:Kodak <2383>']; return { styles: window.luts, errors: ['zly.cube: Plik LUT jest niepełny albo uszkodzony.'] }; }
       if (method === 'lut_remove') { window.luts = []; return null; }
+      if (method === 'lut_undo') { if (window.fail) throw new Error('test cofania'); window.luts = [args.style]; return args.style; }
+      if (method === 'light_view' && args.color.style === 'faded') { await new Promise(r => setTimeout(r, 60)); throw new Error('test zepsutego stylu'); }
       if (method === 'light_view') return new TextEncoder().encode('obraz').buffer;
       if (method === 'save_light') {
         if (window.fail) throw new Error('test zapisu światła');
@@ -600,7 +602,7 @@ async function extras(browser) {
   assert.ok(await page.locator('#looks').isHidden() && await page.locator('#color-warm').isHidden());
   await page.click('#lightTabs [data-tab=color]');
   assert.ok(await page.locator('#looks').isVisible() && await page.locator('#light-exposure').isHidden() && await page.locator('#color-power').isDisabled());
-  await page.waitForFunction(() => L.sheet && [...document.querySelectorAll('#looks [data-at]')].every(s => s.style.background.includes('blob:')));
+  await page.waitForFunction(() => L.tiles.size === 7 && [...document.querySelectorAll('#looks [data-at]')].every(s => s.style.background.includes('blob:')));
   assert.deepEqual((await calls('color_sheet')).at(-1).light, { exposure: .8, highlights: -.4, shadows: -.2 });
   await page.click('[data-look=warm]');
   assert.deepEqual([await text('#colorPick'), await page.locator('#looks [aria-pressed=true]').count(), await page.locator('#color-power').isEnabled()], ['Ciepły', 1, true]);
@@ -623,14 +625,37 @@ async function extras(browser) {
   assert.equal(await page.evaluate(() => L.c.clarity), 0);
   // własny LUT od razu działa, błędny plik mówi dlaczego, a usunięty wraca do zdjęcia bez stylu
   await page.click('#lutLoad');
-  await page.waitForFunction(() => L.c.style === 'lut:Kodak <2383>' && !L.wait && L.sheet.styles.length === 8);
+  await page.waitForFunction(() => L.c.style === 'lut:Kodak <2383>' && !L.wait && L.tiles.size === 8);
   assert.ok((await text('#colorAbout')).includes('zly.cube') && await text('#colorPick') === 'Kodak <2383>');
   await page.hover('[data-look^="lut:"]');
   await page.click('[data-forget]');
   await page.waitForFunction(() => L.c.style === '' && document.querySelectorAll('#looks [data-look]').length === 7);
   assert.equal((await calls('lut_remove')).at(-1).style, 'lut:Kodak <2383>');
+  // usunięcie można przez chwilę cofnąć, przyciskiem albo Ctrl+Z, i wraca też wybór stylu
+  const back = () => page.waitForFunction(() => L.c.style === 'lut:Kodak <2383>' && document.querySelectorAll('#looks [data-look]').length === 8);
+  assert.equal(await text('#lutGone span'), 'Styl „Kodak <2383>” jest w Koszu');
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/undo.png' });
+  // nieudane cofnięcie można powtórzyć
+  await page.evaluate(() => window.fail = true); await page.click('#lutUndo');
+  await page.waitForFunction(() => document.querySelector('#colorAbout').textContent.includes('test cofania'));
+  await page.evaluate(() => window.fail = false);
+  await page.click('#lutUndo'); await back();
+  assert.ok(await page.locator('#lutUndo').isHidden());
+  await page.hover('[data-look^="lut:"]'); await page.click('[data-forget]'); await page.waitForSelector('#lutUndo');
+  await page.keyboard.press('Control+z'); await back();
+  await page.hover('[data-look^="lut:"]'); await page.click('[data-forget]'); await page.waitForSelector('#lutUndo');
   await page.click('[data-look=mono]');
-  await page.evaluate(() => document.activeElement.blur());
+  await page.evaluate(() => hideGone());
+  // po kliknięciu kafelka spacja od razu pokazuje oryginał
+  await page.keyboard.down(' ');
+  assert.ok(await page.locator('#lightTag').isVisible());
+  await page.keyboard.up(' ');
+  assert.equal(await page.evaluate(() => L.c.style), 'mono');
+  // błąd jednego stylu nie zatrzymuje podglądu następnego
+  await page.click('[data-look=faded]'); await page.click('[data-look=mono]');
+  await page.waitForFunction(() => !L.busy);
+  assert.equal((await calls('light_view')).at(-1).color.style, 'mono');
+  assert.equal(await text('#colorAbout'), 'Bez koloru, z jasną skórą i wyraźnym światłem.');
   await key('l');
   assert.ok(await page.locator('#light-exposure').isVisible() && await page.locator('#looks').isHidden());
   assert.equal(await page.evaluate(() => L.c.style), 'mono');
@@ -675,6 +700,15 @@ async function extras(browser) {
   await key('Escape');
   await key('b');
   assert.ok(await page.locator('#colorPick').isVisible());
+  await key('Escape');
+  // wybór stylu, zanim program dobierze światło, niczego nie gubi, a zapis czeka na światło
+  await page.evaluate(() => { window.slow = true; window.fail = true; });
+  await key('l'); await key('b');
+  await page.click('[data-look=film]'); await key('Enter');
+  await page.waitForFunction(() => document.querySelector('#colorAbout').textContent.includes('test zapisu światła'));
+  const both = (await calls('save_light')).at(-1);
+  assert.deepEqual([both.light.exposure, both.color.style, both.over], [.5, 'film', false]);
+  await page.evaluate(() => { window.slow = false; window.fail = false; });
   await key('Escape');
   // powiadomienie o nowej wersji; nieudana aktualizacja niczego nie psuje
   assert.ok((await text('#update')).includes('0.2.0'));
@@ -755,6 +789,12 @@ async function versions(browser) {
   assert.deepEqual(await page.locator('#stage .photo').evaluateAll(p => p.map(x => S.shots[x.dataset.zoom].name)), ['A0_korekta', 'A0']);
   assert.equal(await page.locator('.kinbar').count(), 0);
   await shot('porownanie');
+  // najdłuższy napis nie wchodzi pod pasek narzędzi
+  for (const w of [1000, 1180, 1440, 1680, 2200]) {
+    await page.setViewportSize({ width: w, height: 900 }); await at(() => render()); await page.waitForTimeout(80);
+    assert.deepEqual(await at(() => { const t = document.querySelector('#stage .tools').getBoundingClientRect(), b = document.querySelector('#stage .photo:has(.tools) .badges'); b.insertAdjacentHTML('beforeend', '<span class="tag proba">Równorzędne najlepsze</span>'); const under = [...b.children].filter(x => { const r = x.getBoundingClientRect(); return r.right > t.left && r.left < t.right && r.bottom > t.top && r.top < t.bottom; }).map(x => x.textContent); b.querySelector('.proba').remove(); return under; }), [], 'okno ' + w);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 }); await at(() => render());
   await page.click('[data-view=one]');
 
   // długa seria: kopia bez oryginału jest zwykłym zdjęciem

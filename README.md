@@ -226,7 +226,8 @@ zostawia w spokoju.
 Pod zdjęciem jest pasek stylów, każdy pokazany na tym właśnie zdjęciu: Ciepły, Klisza, Wyblakły, Chłodny, Wyrazisty
 i Czarno-biały. **Wczytaj LUT** dodaje własne style z plików `.cube`, takich jak w DaVinci Resolve, Photoshopie
 czy LightCraft. Program kopiuje je do swoich danych, więc plik źródłowy nie musi zostać na miejscu, a kopia danych
-z ustawień też je obejmuje. Krzyżyk na kafelku usuwa wczytany styl do Kosza. Wybieraj LUT-y do zwykłych zdjęć
+z ustawień też je obejmuje. Krzyżyk na kafelku usuwa wczytany styl do Kosza, a **Cofnij**
+u góry zdjęcia (Ctrl+Z) przez kilka sekund pozwala go przywrócić. Wybieraj LUT-y do zwykłych zdjęć
 (Rec.709 albo sRGB). LUT-y do filmów nagranych w trybie Log dadzą na JPG zbyt duży kontrast.
 
 - **Siła stylu** osłabia wybrany styl.

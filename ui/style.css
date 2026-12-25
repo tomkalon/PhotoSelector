@@ -180,7 +180,7 @@ figure{margin:0;flex:1;position:relative;container-type:size}
 .cap>span{line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cap>span b{display:block;font-size:16px}
 .badges{position:absolute;left:14px;top:14px;display:flex;flex-wrap:wrap;gap:8px;pointer-events:none}
-.photo .badges{right:271px}
+.photo .badges{right:350px}
 .photo:not(:has(.tools)) .badges{right:14px}
 .photo.slim:has(.tools) .badges{right:14px;top:74px}
 .tag{display:flex;align-items:center;gap:7px;height:32px;padding:0 14px;border-radius:16px;font-weight:700;white-space:nowrap;background:rgba(26,27,32,.72)}
@@ -348,6 +348,9 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 #looks [data-forget]{position:absolute;right:6px;top:6px;display:grid;place-items:center;width:28px;height:28px;padding:0;border-radius:50%;background:rgba(12,13,16,.72);opacity:0}
 #looks>span:hover [data-forget],#looks [data-forget]:focus-visible{opacity:1}#looks [data-forget]:focus-visible{outline:2px solid #fff}
 #looks [data-forget] svg{width:15px;height:15px}
+#lutGone{position:absolute;inset:18px 18px auto;display:grid;justify-items:center;pointer-events:none}
+#lutGone .panel{display:flex;align-items:center;gap:16px;max-width:100%;padding:8px 8px 8px 22px;border-radius:30px;font-weight:600;pointer-events:auto}
+#lutGone span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #cropPhoto,#cropFrame{position:absolute;left:50%;top:50%;max-width:none}
 #cropFrame{box-shadow:0 0 0 2px #fff,0 0 0 200vmax rgba(12,13,16,.7);cursor:move;touch-action:none}
 #cropFrame .thirds{position:absolute;inset:0;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);pointer-events:none}

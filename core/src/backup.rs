@@ -78,7 +78,10 @@ impl Backup {
             // z dysku da się je odtworzyć, więc uszkodzone nie przeszkadzają
             index: store.read_file(INDEX).ok().flatten().unwrap_or_default(), scores: store.read_file(SCORES).ok().flatten().unwrap_or_default(),
             last: std::fs::read_to_string(store.path(LAST)).ok(),
-            luts: color::files(&store.luts_dir()).into_iter().filter_map(|(n, p)| Some((n, std::fs::read_to_string(p).ok()?))).collect(),
+            luts: color::files(&store.luts_dir()).into_iter().map(|(n, p)| {
+                let text = std::fs::read(p).map_err(|e| format!("Nie udało się odczytać stylu „{n}”: {e}"))?;
+                Ok((n, String::from_utf8_lossy(&text).into_owned()))
+            }).collect::<Result<_, String>>()?,
         })
     }
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
@@ -192,6 +195,13 @@ mod tests {
         let id = from.marks_path(wide).file_stem().unwrap().to_string_lossy().into_owned();
         assert!(Backup::read(text.replace(&id, "../../../history").as_bytes()).err().unwrap().contains("uszkodzony"));
         assert!(Backup::read(text.replace("\"Klisza\"", "\"../Klisza\"").as_bytes()).err().unwrap().contains("uszkodzony"));
+        // stylu, którego nie da się odczytać, nie pomijamy po cichu
+        std::fs::create_dir(from.luts_dir().join("Folder.cube")).unwrap();
+        assert!(Backup::collect(&from, Saved::default(), BTreeMap::new(), "", 0).err().unwrap().contains("Folder"));
+        std::fs::remove_dir(from.luts_dir().join("Folder.cube")).unwrap();
+        // zwykłe skopiowanie plików, gdy dane są uszkodzone, też obejmuje style
+        let raw = from.backup_all("próba").unwrap();
+        assert_eq!(std::fs::read_to_string(raw.join("luts").join("Klisza.cube")).unwrap(), "LUT");
         // uszkodzonych oznaczeń nie pomijamy po cichu
         std::fs::write(from.marks_path(wide), "{").unwrap();
         assert!(Backup::collect(&from, Saved::default(), BTreeMap::new(), "", 0).is_err());

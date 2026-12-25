@@ -2,8 +2,8 @@
 //!
 //! Wzmocnienie punktu zależy od jasności jego okolicy, a nie samego punktu, więc szczegóły zachowują kontrast.
 //! Okolicę liczy szybki filtr prowadzony (He i Sun, „Fast Guided Filter”), który nie przechodzi przez krawędzie.
-use crate::analyze::{self, shrink_rgb};
-use crate::color::Grade;
+use crate::analyze::{self, shrink_rgb, shrink_rgb_fast};
+use crate::color::{Baked, Grade};
 use crate::crop;
 use crate::faces::{self, Face, main_faces};
 use crate::meta;
@@ -200,46 +200,51 @@ impl Scene {
     }
 }
 
-/// Mała mapa współczynników: jasność okolicy = a · jasność punktu + b.
-struct Around {
+/// Mała mapa współczynników: jasność okolicy = a · jasność punktu + b. Zależy tylko od zdjęcia, a nie od ustawień.
+pub struct Around {
     w: usize,
     h: usize,
     ab: Vec<[f32; 2]>,
 }
 
 impl Around {
-    fn new(img: &RgbImage) -> Self {
+    pub fn new(img: &RgbImage) -> Self {
         // stały rozmiar mapy, żeby podgląd i pełne zdjęcie dały to samo
         let k = (640.0 / img.width().max(img.height()) as f32).min(1.0);
         let (w, h) = (((img.width() as f32 * k).round() as u32).max(1), ((img.height() as f32 * k).round() as u32).max(1));
-        let v: Vec<f32> = shrink_rgb(img, w, h).pixels().map(|p| luma(&p.0)).collect();
+        let v: Vec<f32> = shrink_rgb_fast(img, w, h).pixels().map(|p| luma(&p.0)).collect();
         let (w, h) = (w as usize, h as usize);
         let r = (w.max(h) / 24).max(1);
         let sq: Vec<f32> = v.iter().map(|v| v * v).collect();
-        let (mean, sq) = (blur(&v, w, h, r), blur(&sq, w, h, r));
+        let (mean, sq) = rayon::join(|| blur(&v, w, h, r), || blur(&sq, w, h, r));
         let a: Vec<f32> = mean.iter().zip(&sq).map(|(m, s)| { let var = (s - m * m).max(0.0); var / (var + 0.012) }).collect();
         let b: Vec<f32> = mean.iter().zip(&a).map(|(m, a)| m * (1.0 - a)).collect();
-        let (a, b) = (blur(&a, w, h, r), blur(&b, w, h, r));
+        let (a, b) = rayon::join(|| blur(&a, w, h, r), || blur(&b, w, h, r));
         Self { w, h, ab: a.into_iter().zip(b).map(|(a, b)| [a, b]).collect() }
     }
 }
 
 /// Średnia z kwadratu o boku 2r+1, przy brzegu z tego, co jest.
 fn blur(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
-    let line = |src: &dyn Fn(usize) -> f32, n: usize, out: &mut dyn FnMut(usize, f32)| {
-        let mut sum: f64 = (0..r.min(n)).map(|i| f64::from(src(i))).sum();
-        for i in 0..n {
-            if i + r < n { sum += f64::from(src(i + r)); }
-            if i > r { sum -= f64::from(src(i - r - 1)); }
-            out(i, (sum / ((i + r).min(n - 1) + 1 - i.saturating_sub(r)) as f64) as f32);
-        }
-    };
     let (mut t, mut o) = (vec![0.0; v.len()], vec![0.0; v.len()]);
-    for y in 0..h {
-        line(&|x| v[y * w + x], w, &mut |x, s| t[y * w + x] = s);
+    for (src, out) in v.chunks_exact(w).zip(t.chunks_exact_mut(w)) {
+        let mut sum: f64 = src[..r.min(w)].iter().map(|v| f64::from(*v)).sum();
+        for (i, o) in out.iter_mut().enumerate() {
+            if i + r < w { sum += f64::from(src[i + r]); }
+            if i > r { sum -= f64::from(src[i - r - 1]); }
+            *o = (sum / ((i + r).min(w - 1) + 1 - i.saturating_sub(r)) as f64) as f32;
+        }
     }
-    for x in 0..w {
-        line(&|y| t[y * w + x], h, &mut |y, s| o[y * w + x] = s);
+    // w pionie też idziemy wierszami, z osobną sumą dla każdej kolumny: tak leżą dane w pamięci
+    let mut sum = vec![0.0f64; w];
+    let row = |y: usize| &t[y * w..][..w];
+    let add = |sum: &mut [f64], y: usize, k: f64| sum.iter_mut().zip(row(y)).for_each(|(s, v)| *s += k * f64::from(*v));
+    (0..r.min(h)).for_each(|y| add(&mut sum, y, 1.0));
+    for (y, out) in o.chunks_exact_mut(w).enumerate() {
+        if y + r < h { add(&mut sum, y + r, 1.0); }
+        if y > r { add(&mut sum, y - r - 1, -1.0); }
+        let n = 1.0 / ((y + r).min(h - 1) + 1 - y.saturating_sub(r)) as f64;
+        out.iter_mut().zip(&sum).for_each(|(o, s)| *o = (s * n) as f32);
     }
     o
 }
@@ -248,16 +253,26 @@ struct Tables {
     linear: [f32; 256],
     /// Z jasności fizycznej 0..1 na poziom JPG.
     level: Vec<u8>,
-    /// To samo, ale bez zaokrąglenia do poziomu, jako 0..1. Dla tablicy kolorów.
-    exact: Vec<f32>,
+    /// Z jasności fizycznej i z poziomu JPG na położenie w tablicy kolorów.
+    place: Vec<f32>,
+    byte: [f32; 256],
 }
 fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
     T.get_or_init(|| Tables {
         linear: std::array::from_fn(|i| linear(i as f32 / 255.0)),
         level: (0..=65_535).map(|i| (encoded(i as f32 / 65_535.0) * 255.0 + 0.5) as u8).collect(),
-        exact: (0..=65_535).map(|i| encoded(i as f32 / 65_535.0)).collect(),
+        place: (0..=65_535).map(|i| encoded(i as f32 / 65_535.0).min(1.0) * Baked::TOP).collect(),
+        byte: std::array::from_fn(|i| i as f32 / 255.0 * Baked::TOP),
     })
+}
+
+/// Ile razy zmienia się jasność punktu `p`, gdy różnica od okolicy rośnie (`c` > 0) albo maleje. Czerń i biel zostają na miejscu,
+/// a duże różnice zmieniają się coraz słabiej, więc cienka gałąź na niebie nie robi się czarna i jaśniejsze zostaje jaśniejsze.
+fn detail(p: f32, around: f32, c: f32) -> f32 {
+    let far = p - around;
+    let x = 4.0 * c * (1.0 - p) * far / (1.0 + 3.0 * far.abs());
+    if x < 0.0 { 1.0 / (1.0 - x) } else { 1.0 + x }
 }
 
 /// Poprawia samo światło, w miejscu.
@@ -267,15 +282,22 @@ pub fn apply(img: &mut RgbImage, l: &Light) {
 
 /// Nakłada światło i kolor w jednym przejściu, więc wynik zaokrągla się tylko raz.
 pub fn develop(img: &mut RgbImage, l: &Light, color: &Grade) {
+    develop_with(img, l, color, None);
+}
+
+/// To samo z gotową mapą okolicy tego zdjęcia, także zrobioną z innego rozmiaru.
+pub fn develop_with(img: &mut RgbImage, l: &Light, color: &Grade, map: Option<&Around>) {
     let relit = *l != Light::default() || color.clarity != 0.0;
     if !relit && color.is_none() || img.width() == 0 || img.height() == 0 {
         return;
     }
     let t = tables();
     let gain: Vec<f32> = (0..=1024).map(|i| change(l, i as f32 / 1024.0).exp2()).collect();
-    let m = relit.then(|| Around::new(img));
+    let own = (relit && map.is_none()).then(|| Around::new(img));
+    let m = own.as_ref().or(map).filter(|_| relit);
+    let plain = !relit && color.vignette == 0.0;
     let (w, h) = (img.width() as usize, img.height() as usize);
-    let (mw, mh) = m.as_ref().map_or((1, 1), |m| (m.w, m.h));
+    let (mw, mh) = m.map_or((1, 1), |m| (m.w, m.h));
     // położenie na mapie: dwa sąsiednie pola i waga drugiego
     let at = |i: usize, n: usize, max: usize| {
         let p = ((i as f32 + 0.5) * max as f32 / n as f32 - 0.5).clamp(0.0, (max - 1) as f32);
@@ -290,11 +312,17 @@ pub fn develop(img: &mut RgbImage, l: &Light, color: &Grade) {
     let local = color.clarity * if color.clarity > 0.0 { 0.9 } else { 0.7 };
     img.as_flat_samples_mut().samples.par_chunks_exact_mut(w * 3).enumerate().for_each(|(y, row)| {
         let mix = |a: [f32; 2], b: [f32; 2], k: f32| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
-        let line: Vec<[f32; 2]> = m.as_ref().map_or_else(Vec::new, |m| {
+        let line: Vec<[f32; 2]> = m.map_or_else(Vec::new, |m| {
             let (y0, y1, ky) = at(y, h, mh);
             (0..m.w).map(|x| mix(m.ab[y0 * m.w + x], m.ab[y1 * m.w + x], ky)).collect()
         });
         let tall = far(y, h);
+        if let (true, Some(cube)) = (plain, &color.cube) {
+            for px in row.as_chunks_mut::<3>().0 {
+                *px = cube.at(px.map(|p| t.byte[usize::from(p)]));
+            }
+            return;
+        }
         for ((px, (x0, x1, kx)), wide) in row.as_chunks_mut::<3>().0.iter_mut().zip(&cols).zip(&wide) {
             let mut g = 1.0;
             if relit {
@@ -305,8 +333,7 @@ pub fn develop(img: &mut RgbImage, l: &Light, color: &Grade) {
                 let i = (v as usize).min(1023);
                 g = gain[i] + (gain[i + 1] - gain[i]) * (v - i as f32);
                 if local != 0.0 {
-                    // różnica od okolicy rośnie albo maleje, a czerń i biel zostają na miejscu
-                    let k = 1.0 + local * (p - around) * 4.0 * p * (1.0 - p) / p.max(0.02);
+                    let k = detail(p, around, local);
                     g *= k * k;
                 }
             }
@@ -323,7 +350,7 @@ pub fn develop(img: &mut RgbImage, l: &Light, color: &Grade) {
             c = c.map(|v| v * g);
             let place = |v: f32| (v.clamp(0.0, 1.0) * 65_535.0 + 0.5) as usize;
             *px = match &color.cube {
-                Some(cube) => cube.at(c.map(|v| t.exact[place(v)])).map(|v| (v * 255.0 + 0.5) as u8),
+                Some(cube) => cube.at(c.map(|v| t.place[place(v)])),
                 None => c.map(|v| t.level[place(v)]),
             };
         }
@@ -457,6 +484,28 @@ mod tests {
         for x in 280..320 {
             assert!((level(&more, x, 200) - level(&src, x, 200)).abs() < 16.0, "{x}");
         }
+    }
+
+    #[test]
+    fn clarity_never_swaps_dark_and_bright() {
+        for c in [-0.7, -0.3, 0.3, 0.9] {
+            for around in [0.05, 0.3, 0.5, 0.8, 0.98] {
+                let mut last = -1.0;
+                for i in 1..=500 {
+                    let p = i as f32 / 500.0;
+                    let k = detail(p, around, c);
+                    // tak samo jak w `develop`: rozjaśnianie dochodzi do bieli łagodnie
+                    let (x, g) = (linear(p), k * k);
+                    let v = if g > 1.0 { x * g / (1.0 + (g.powi(4) - 1.0) * x.powi(4)).powf(0.25) } else { x * g };
+                    assert!(k > 0.2 && v > last - 1e-4, "{c} {around} {p}: {last} -> {v}");
+                    last = v;
+                }
+            }
+        }
+        // cienka ciemna gałąź na jasnym niebie zostaje szczegółem, a nie czarną kreską
+        let mut img = RgbImage::from_fn(600, 400, |x, _| image::Rgb([if x % 60 == 30 { 90 } else { 205 }; 3]));
+        develop(&mut img, &Light::default(), &Color { clarity: 1.0, ..Color::default() }.grade(None));
+        assert!((45..90).contains(&img.get_pixel(330, 200)[0]), "{}", img.get_pixel(330, 200)[0]);
     }
 
     #[test]

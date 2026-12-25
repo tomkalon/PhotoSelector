@@ -97,15 +97,47 @@ pub fn alike(a: &Analysis, b: &Analysis) -> f32 {
 
 /// Porównania już policzone, według numerów ujęć. Okno pyta o serie wiele razy, a zdjęcia się nie zmieniają.
 #[derive(Default)]
-pub struct Pairs(HashMap<(usize, usize), f32>);
+pub struct Pairs {
+    done: HashMap<(usize, usize), f32>,
+    /// Rośnie, gdy któreś zdjęcie dostaje nową treść.
+    age: u64,
+}
+
+/// Para do policzenia: numery ujęć i same obrazki, żeby liczyć bez blokowania reszty programu.
+pub struct Job {
+    ids: (usize, usize),
+    age: u64,
+    a: Analysis,
+    b: Analysis,
+}
+
+impl Job {
+    pub fn run(&self) -> f32 {
+        alike(&self.a, &self.b)
+    }
+}
 
 impl Pairs {
     pub fn get(&mut self, info: &[Option<Analysis>], a: usize, b: usize) -> f32 {
-        *self.0.entry((a.min(b), a.max(b))).or_insert_with(|| match (&info[a], &info[b]) { (Some(a), Some(b)) => alike(a, b), _ => 0.0 })
+        *self.done.entry((a.min(b), a.max(b))).or_insert_with(|| match (&info[a], &info[b]) { (Some(a), Some(b)) => alike(a, b), _ => 0.0 })
+    }
+    /// Praca dla pary, której wyniku jeszcze nie ma.
+    pub fn job(&self, info: &[Option<Analysis>], a: usize, b: usize) -> Option<Job> {
+        let ids = (a.min(b), a.max(b));
+        let bare = |i: usize| info[i].as_ref().map(|a| Analysis { width: a.width, height: a.height, look: a.look.clone(), ..Analysis::default() });
+        (!self.done.contains_key(&ids)).then_some(())?;
+        Some(Job { ids, age: self.age, a: bare(ids.0)?, b: bare(ids.1)? })
+    }
+    /// Wynik sprzed zmiany któregoś zdjęcia może być nieaktualny, więc go nie bierzemy.
+    pub fn put(&mut self, job: &Job, v: f32) {
+        if job.age == self.age {
+            self.done.insert(job.ids, v);
+        }
     }
     /// Zdjęcie ma nową treść.
     pub fn forget(&mut self, id: usize) {
-        self.0.retain(|k, _| k.0 != id && k.1 != id);
+        self.age += 1;
+        self.done.retain(|k, _| k.0 != id && k.1 != id);
     }
 }
 
@@ -158,7 +190,17 @@ pub(crate) mod tests {
         assert!(pairs.get(&info, 1, 0) > 0.99);
         info[1] = None;
         assert!(pairs.get(&info, 0, 1) > 0.99);
+        assert!(pairs.job(&info, 0, 1).is_none());
         pairs.forget(1);
         assert_eq!(pairs.get(&info, 0, 1), 0.0);
+        // wynik policzony obok liczy się tak samo, ale nie po zmianie zdjęcia
+        info[1] = info[0].clone();
+        pairs.forget(1);
+        let job = pairs.job(&info, 1, 0).unwrap();
+        pairs.put(&job, 0.5);
+        assert_eq!((pairs.get(&info, 0, 1), job.run() > 0.99), (0.5, true));
+        pairs.forget(0);
+        pairs.put(&job, 0.5);
+        assert!(pairs.get(&info, 0, 1) > 0.99);
     }
 }

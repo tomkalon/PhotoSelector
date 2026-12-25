@@ -66,28 +66,34 @@ function drawColor() {
   for (const b of $('looks').querySelectorAll('[data-look]')) b.setAttribute('aria-pressed', b.dataset.look === L.c.style);
   for (const s of $('looks').querySelectorAll('[data-at]')) {
     // nowe style dostają obrazek dopiero z następnym arkuszem
-    const n = L.sheet?.styles.length, i = L.sheet?.styles.indexOf(all[s.dataset.at]) ?? -1;
-    s.style.background = i < 0 ? '' : `0 ${n > 1 ? i / (n - 1) * 100 : 0}%/100% ${n * 100}% no-repeat url(${L.sheet.src})`;
+    const t = L.tiles.get(all[s.dataset.at]);
+    s.style.background = t ? `0 ${t.n > 1 ? t.i / (t.n - 1) * 100 : 0}%/100% ${t.n * 100}% no-repeat url(${t.src})` : '';
   }
 }
+/** Tyle stylów mieści jeden arkusz miniatur. Przy dużej kolekcji następne dochodzą po chwili. */
+const SHEET = 24;
 /** Miniatury stylów na tym zdjęciu, z obecnym światłem. */
 async function drawSheet() {
-  const mine = L, light = { ...L.v }, seq = ++L.sheets;
+  const mine = L, light = { ...L.v }, seq = ++L.sheets, now = JSON.stringify(light);
   try {
-    const styles = await invoke('color_styles'), want = JSON.stringify([light, styles]);
+    const styles = await invoke('color_styles');
     if (L !== mine || seq !== L.sheets) return;
     L.looks = styles;
     drawLight();
-    if (L.sheet?.want === want) return;
-    const b = await invoke('color_sheet', { turn: S.turn, id: mine.id, light, styles });
-    if (L !== mine || seq !== L.sheets) return;
-    const src = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })), i = new Image();
-    i.src = src; await i.decode().catch(() => {});
-    if (L !== mine || seq !== L.sheets) return URL.revokeObjectURL(src);
-    const old = L.sheet?.src;
-    L.sheet = { want, styles, src };
-    drawLight();
-    if (old) URL.revokeObjectURL(old);
+    // miniatury z tym samym światłem są nadal dobre
+    const need = styles.filter(id => L.tiles.get(id)?.now !== now);
+    for (let at = 0; at < need.length; at += SHEET) {
+      const part = need.slice(at, at + SHEET), b = await invoke('color_sheet', { turn: S.turn, id: mine.id, light, styles: part });
+      if (L !== mine || seq !== L.sheets) return;
+      const src = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })), img = new Image();
+      img.src = src; await img.decode().catch(() => {});
+      if (L !== mine || seq !== L.sheets) return URL.revokeObjectURL(src);
+      const old = new Set([...L.tiles.values()].map(t => t.src));
+      part.forEach((id, i) => L.tiles.set(id, { src, i, n: part.length, now }));
+      drawLight();
+      for (const t of L.tiles.values()) old.delete(t.src);
+      old.forEach(u => URL.revokeObjectURL(u));
+    }
   } catch (e) {
     // bez miniatur style nadal działają
     report('miniatury stylów: ' + e);
@@ -101,15 +107,15 @@ function tint(change, said = '') {
   previewLight();
 }
 async function planColor() {
-  const mine = L, seq = ++L.seq;
+  const mine = L, seq = ++L.hues;
   L.said = 'Sprawdzam kolory…'; drawLight();
   try {
     const { warm, tint: hue, contrast } = await invoke('color_plan', { turn: S.turn, id: L.id, light: { ...L.v } });
-    if (L !== mine || seq !== L.seq) return;
+    if (L !== mine || seq !== L.hues) return;
     const now = [warm && (warm > 0 ? 'cieplejsze' : 'chłodniejsze'), hue && (hue > 0 ? 'mniej zielone' : 'mniej różowe'), contrast && 'bardziej kontrastowe'].filter(Boolean);
     tint({ warm, tint: hue, contrast }, now.length ? `Zdjęcie będzie ${now.join(', ').replace(/, ([^,]*)$/, ' i $1')}.` : 'Kolory i kontrast wyglądają dobrze.');
   } catch (e) {
-    if (L !== mine || seq !== L.seq) return;
+    if (L !== mine || seq !== L.hues) return;
     report('dobór koloru: ' + e);
     L.said = 'Nie udało się dobrać ustawień. ' + e;
     drawLight();
@@ -128,12 +134,46 @@ async function loadLut() {
 }
 async function forgetLut(style) {
   const mine = L;
+  // do odpowiedzi nic więcej nie da się kliknąć, więc „Cofnij” zawsze dotyczy tego stylu, którego nazwę widać
+  L.wait = true;
   try {
     await invoke('lut_remove', { style });
     if (L !== mine) return;
-    tint(L.c.style === style ? { style: '' } : {}, `Styl „${lookName(style)}” jest teraz w Koszu Windows.`);
+    L.wait = false;
+    L.tiles.delete(style);
+    L.gone = { style, on: L.c.style === style };
+    keepGone();
+    if (L.gone.on) tint({ style: '' });
+    drawGone();
     drawSheet();
-  } catch (e) { report('usunięcie stylu: ' + e); L.said = String(e); drawLight(); }
+  } catch (e) { report('usunięcie stylu: ' + e); if (L === mine) { L.wait = false; L.said = String(e); drawLight(); } }
+}
+/** Krótka informacja u góry zdjęcia, z której można cofnąć usunięcie stylu. */
+function drawGone() {
+  const box = $('lutGone').firstElementChild;
+  box.hidden = !L?.gone;
+  if (L?.gone) box.firstElementChild.textContent = `Styl „${lookName(L.gone.style)}” jest w Koszu`;
+}
+/** Napis znika sam po kilku sekundach. */
+function keepGone() {
+  const mine = L;
+  clearTimeout(L.fade);
+  L.fade = setTimeout(() => { if (L === mine) hideGone(); }, 8000);
+}
+function hideGone() { clearTimeout(L.fade); L.gone = null; drawGone(); }
+async function undoLut() {
+  const mine = L, { on } = L.gone;
+  clearTimeout(L.fade);
+  L.wait = true;
+  try {
+    const style = await invoke('lut_undo', { style: L.gone.style });
+    if (L !== mine) return;
+    L.wait = false;
+    hideGone();
+    // jeśli w międzyczasie wybrano inny styl, zostaje ten nowy
+    if (on && !L.c.style) tint({ style });
+    drawSheet();
+  } catch (e) { report('cofnięcie usunięcia stylu: ' + e); if (L === mine) { L.wait = false; L.said = String(e); keepGone(); drawLight(); } }
 }
 function showTab(tab) {
   if (L.tab === tab) return;
@@ -148,8 +188,8 @@ async function previewLight() {
   clearTimeout(mine.full);
   if (mine.busy) { mine.again = true; return; }
   mine.busy = true;
-  try {
-    do {
+  do {
+    try {
       mine.again = false;
       const quick = !!mine.quick; mine.quick = false;
       const flat = untouched();
@@ -163,16 +203,18 @@ async function previewLight() {
       if (L !== mine) { if (mine.src) URL.revokeObjectURL(mine.src); return; }
       drawLight();
       if (old) URL.revokeObjectURL(old);
-    } while (mine.again);
-  } catch (e) {
-    if (L !== mine) return;
-    report('podgląd korekty: ' + e);
-    mine.said = 'Nie udało się przygotować podglądu. ' + e;
-    drawLight();
-  } finally { mine.busy = false; }
+    } catch (e) {
+      if (L !== mine) return;
+      report('podgląd korekty: ' + e);
+      // czeka nowsze ustawienie, więc błąd starego nikogo już nie dotyczy
+      if (!mine.again) { mine.said = 'Nie udało się przygotować podglądu. ' + e; drawLight(); }
+    }
+  } while (mine.again);
+  mine.busy = false;
 }
 /** Dobiera ustawienia do ekspozycji. `null` oznacza, że wybiera ją program. */
-async function planLight(ev) {
+function planLight(ev) { return L.planned = findLight(ev); }
+async function findLight(ev) {
   const mine = L, seq = ++L.seq;
   L.said = ev === null ? 'Sprawdzam światło…' : '';
   if (ev !== null) L.ev = ev;
@@ -182,12 +224,13 @@ async function planLight(ev) {
     if (L !== mine || seq !== L.seq) return;
     L.ev = r.exposure;
     L.v = r.light;
-    if (ev === null) {
+    if (ev === null && L.tab === 'light') {
       L.said = !L.ev ? (r.faces ? 'Twarze mają dobrą jasność.' : 'Zdjęcie ma dobrą jasność.')
         : `${r.faces ? 'Twarze' : 'Zdjęcie'} ${r.faces ? 'będą' : 'będzie'} ${L.ev > 0 ? 'jaśniejsze' : 'ciemniejsze'} o ${decimal(Math.abs(L.ev))} EV.`;
     }
     drawLight();
     previewLight();
+    if (L.tab === 'color') drawSheet();
   } catch (e) {
     if (L !== mine || seq !== L.seq) return;
     report('dobór światła: ' + e);
@@ -200,7 +243,7 @@ async function planLight(ev) {
 function openLight(id, tab = 'light') {
   const x = S.shots[id];
   if (!x?.jpg) return;
-  L = { id, tab, v: { ...FLAT }, c: { ...DULL }, sheets: 0, ev: 0, own: { highlights: 0, shadows: 0 }, said: '', seq: 0, src: null, original: url('view', id) };
+  L = { id, tab, v: { ...FLAT }, c: { ...DULL }, hues: 0, sheets: 0, tiles: new Map(), ev: 0, own: { highlights: 0, shadows: 0 }, said: '', seq: 0, src: null, original: url('view', id) };
   S.zoom = null;
   $('lightName').textContent = x.name;
   $('light').hidden = false;
@@ -210,8 +253,9 @@ function openLight(id, tab = 'light') {
 }
 function closeLight() {
   clearTimeout(L.full);
+  hideGone();
   if (L.src) URL.revokeObjectURL(L.src);
-  if (L.sheet) URL.revokeObjectURL(L.sheet.src);
+  new Set([...L.tiles.values()].map(t => t.src)).forEach(u => URL.revokeObjectURL(u));
   L = null;
   $('light').hidden = true;
   $('lightPhoto').removeAttribute('src');
@@ -219,8 +263,12 @@ function closeLight() {
 }
 async function saveLight(over) {
   if (L.wait || untouched()) return;
-  const { id, v, c } = L, turn = S.turn;
+  const mine = L, turn = S.turn;
   L.wait = true; drawLight();
+  // światło może się jeszcze dobierać, a ma się zapisać to, co pokazują suwaki
+  await L.planned;
+  if (L !== mine) return;
+  const { id, v, c } = L;
   try {
     await busy(over ? 'Nadpisuję i oceniam zdjęcie' : 'Zapisuję i oceniam kopię', async () => {
       const { rel, shot } = await invoke('save_light', { turn, id, light: { ...v }, color: { ...c }, over });
@@ -254,7 +302,7 @@ $('light').addEventListener('input', e => {
   if (!L || L.wait) return;
   const [part, k] = e.target.id.split('-');
   L.quick = true;
-  if (part === 'color') { L.seq++; tint({ [k]: +e.target.value }); }
+  if (part === 'color') { L.hues++; tint({ [k]: +e.target.value }); }
   else if (k === 'exposure') planLight(+e.target.value);
   else if (k) { L.own[k] = +e.target.value; planLight(L.ev); }
 });
@@ -266,6 +314,8 @@ $('light').addEventListener('dblclick', e => {
 $('light').addEventListener('click', e => {
   e.stopPropagation(); // zdarzenia głównego okna nie dotyczą tej strony
   const b = e.target.closest('button'); if (!b || !L || L.wait) return;
+  // po kliknięciu myszą spacja i Enter mają znów dotyczyć całego okna, a nie przycisku
+  if (e.detail) b.blur();
   if ('mode' in b.dataset) {
     const k = b.parentNode.dataset.tone;
     // suwak zaczyna od tego, co widać, więc przejście na „Ręcznie” nie zmienia zdjęcia
@@ -274,12 +324,13 @@ $('light').addEventListener('click', e => {
     remember(); planLight(L.ev);
   }
   else if (b.dataset.tab) showTab(b.dataset.tab);
-  else if ('look' in b.dataset) { L.seq++; tint({ style: b.dataset.look }); }
+  else if ('look' in b.dataset) { L.hues++; tint({ style: b.dataset.look }); }
   else if (b.dataset.forget) forgetLut(b.dataset.forget);
   else if (b.id === 'lutLoad') loadLut();
+  else if (b.id === 'lutUndo') undoLut();
   else if (b.id === 'colorMore') { S.more = !S.more; remember(); drawLight(); }
   else if (b.id === 'lightAuto') autoLight();
-  else if (b.id === 'lightZero' && L.tab === 'color') { L.seq++; tint({ ...DULL }); }
+  else if (b.id === 'lightZero' && L.tab === 'color') { L.hues++; tint({ ...DULL }); }
   else if (b.id === 'lightZero') { L.seq++; Object.assign(L, { v: { ...FLAT }, own: { highlights: 0, shadows: 0 } }); S.tones = { highlights: 'plain', shadows: 'plain' }; remember(); planLight(0); }
   else if (b.id === 'lightCopy') saveLight(false);
   else if (b.id === 'lightOver') saveLight(true);
@@ -288,6 +339,7 @@ $('light').addEventListener('click', e => {
 $('lightHold').addEventListener('pointerdown', e => { e.currentTarget.setPointerCapture(e.pointerId); holdLight(true); });
 for (const t of ['pointerup', 'pointercancel']) $('lightHold').addEventListener(t, () => holdLight(false));
 document.addEventListener('keydown', e => {
+  if (L?.gone && !L.wait && e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); return undoLut(); }
   if (!L || L.wait || e.ctrlKey || e.altKey || e.metaKey) return;
   const k = e.key.toLowerCase(), act = { escape: closeLight, enter: () => saveLight(false), a: autoLight, ' ': () => holdLight(true), [S.keys.light]: () => showTab('light'), [S.keys.color]: () => showTab('color') }[k];
   if (!act || k === 'enter' && e.target.closest('button') || k === ' ' && e.target.closest('button:not(#lightHold)')) return;

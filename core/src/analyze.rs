@@ -5,6 +5,7 @@
 use crate::{crop, faces, light, meta};
 use fast_image_resize as fir;
 use image::{DynamicImage, ImageDecoder, RgbImage, codecs::jpeg::JpegDecoder, metadata::Orientation};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -114,24 +115,34 @@ pub fn shrink_gray(rgb: &RgbImage, w: usize, h: usize) -> Gray {
 
 /// Zmniejszenie w kolorze przez uśrednianie.
 pub fn shrink_rgb(rgb: &RgbImage, w: u32, h: u32) -> RgbImage {
-    let row = rgb.width() as usize * 3;
     let cols = spans(rgb.width() as usize, w as usize);
-    let mut out = Vec::with_capacity((w * h * 3) as usize);
-    let mut sum = vec![0u32; row];
-    for (y0, y1) in spans(rgb.height() as usize, h as usize) {
-        sum.fill(0);
-        for y in y0..y1 {
-            sum.iter_mut().zip(&rgb.as_raw()[y * row..][..row]).for_each(|(s, v)| *s += u32::from(*v));
-        }
-        let px = sum.as_chunks::<3>().0;
-        for &(a, b) in &cols {
-            let n = ((b - a) * (y1 - y0)) as u32;
-            for c in 0..3 {
-                out.push(((px[a..b].iter().map(|p| p[c]).sum::<u32>() + n / 2) / n) as u8);
-            }
-        }
-    }
+    let out = spans(rgb.height() as usize, h as usize).into_iter().flat_map(|y| shrink_row(rgb, &cols, y)).collect();
     RgbImage::from_raw(w, h, out).expect("rozmiar bufora wynika z wymiarów")
+}
+
+/// To samo na wszystkich rdzeniach. Nie dla oceny katalogu, która i tak zajmuje je wszystkie innymi zdjęciami.
+pub(crate) fn shrink_rgb_fast(rgb: &RgbImage, w: u32, h: u32) -> RgbImage {
+    let cols = spans(rgb.width() as usize, w as usize);
+    let out: Vec<Vec<u8>> = spans(rgb.height() as usize, h as usize).into_par_iter().map(|y| shrink_row(rgb, &cols, y)).collect();
+    RgbImage::from_raw(w, h, out.concat()).expect("rozmiar bufora wynika z wymiarów")
+}
+
+/// Jeden wiersz pomniejszenia z wierszy `y0..y1`.
+fn shrink_row(rgb: &RgbImage, cols: &[(usize, usize)], (y0, y1): (usize, usize)) -> Vec<u8> {
+    let row = rgb.width() as usize * 3;
+    let mut sum = vec![0u32; row];
+    for y in y0..y1 {
+        sum.iter_mut().zip(&rgb.as_raw()[y * row..][..row]).for_each(|(s, v)| *s += u32::from(*v));
+    }
+    let px = sum.as_chunks::<3>().0;
+    cols.iter().flat_map(|&(a, b)| {
+        let n = ((b - a) * (y1 - y0)) as u32;
+        let mut all = [n / 2; 3];
+        for p in &px[a..b] {
+            for c in 0..3 { all[c] += p[c]; }
+        }
+        all.map(|v| (v / n) as u8)
+    }).collect()
 }
 
 /// Średni kwadrat laplasjanu w polach `tile` × `tile`.
@@ -417,18 +428,71 @@ pub fn turn(mut img: DynamicImage, o: u16) -> DynamicImage {
 
 /// `icc` to profil kolorów oryginału. Bez niego Adobe RGB wyglądałoby na wyblakłe.
 fn encode(img: &RgbImage, icc: Option<&[u8]>, exif: Option<&[u8]>, q: u8, sampling: jpeg_encoder::SamplingFactor) -> Result<Vec<u8>, String> {
+    encode_part(img.as_raw(), img.dimensions(), icc, exif, q, sampling, 0)
+}
+
+/// `every`: co ile bloków znacznik wznowienia, zero to bez znaczników.
+fn encode_part(px: &[u8], (w, h): (u32, u32), icc: Option<&[u8]>, exif: Option<&[u8]>, q: u8, sampling: jpeg_encoder::SamplingFactor, every: u16) -> Result<Vec<u8>, String> {
     let size = |v: u32| u16::try_from(v).map_err(|_| "obraz jest za duży na JPG".to_string());
     let mut b = Vec::new();
     let mut e = jpeg_encoder::Encoder::new(&mut b, q);
     e.set_sampling_factor(sampling);
+    e.set_restart_interval(every);
     if let Some(exif) = exif {
         e.add_app_segment(1, exif.to_vec()).map_err(|e| e.to_string())?;
     }
     if let Some(icc) = icc {
         e.add_icc_profile(icc).map_err(|e| e.to_string())?;
     }
-    e.encode(img.as_raw(), size(img.width())?, size(img.height())?, jpeg_encoder::ColorType::Rgb).map_err(|e| e.to_string())?;
+    e.encode(px, size(w)?, size(h)?, jpeg_encoder::ColorType::Rgb).map_err(|e| e.to_string())?;
     Ok(b)
+}
+
+/// Ten sam JPG co z `encode`, ale poziome pasy zdjęcia liczą się równolegle. Rozdziela je zwykły znacznik wznowienia
+/// (RST), po którym zapis i tak zaczyna się od nowa, więc pasy można złożyć bez żadnej różnicy w obrazie.
+fn encode_fast(img: &RgbImage, icc: Option<&[u8]>, exif: Option<&[u8]>, q: u8, half: bool) -> Result<Vec<u8>, String> {
+    let sampling = if half { jpeg_encoder::SamplingFactor::F_2_2 } else { jpeg_encoder::SamplingFactor::F_1_1 };
+    let (w, h) = img.dimensions();
+    let block = if half { 16 } else { 8 };
+    let (across, down) = (w.div_ceil(block), h.div_ceil(block));
+    // odstęp między znacznikami mieści się w 16 bitach
+    let rows = down.div_ceil(32).min(65_535 / across.max(1));
+    if rows == 0 || down <= rows || h > 65_535 {
+        return encode(img, icc, exif, q, sampling);
+    }
+    let strip = (rows * block) as usize;
+    let parts = img.as_raw().par_chunks(strip * w as usize * 3).enumerate().map(|(i, px)| {
+        let first = i == 0;
+        encode_part(px, (w, (px.len() / 3 / w as usize) as u32), icc.filter(|_| first), exif.filter(|_| first), q, sampling, (rows * across) as u16)
+    }).collect::<Result<Vec<_>, _>>()?;
+    let mut out = Vec::with_capacity(parts.iter().map(Vec::len).sum());
+    for (i, p) in parts.iter().enumerate() {
+        let (size, data) = scan_start(p).ok_or("Nie udało się zapisać JPG")?;
+        if i == 0 {
+            out.extend_from_slice(&p[..data]);
+            // nagłówek pierwszego pasa opisuje odtąd całe zdjęcie
+            out[size..size + 2].copy_from_slice(&(h as u16).to_be_bytes());
+        } else {
+            out.extend([0xFF, 0xD0 + ((i - 1) % 8) as u8]);
+        }
+        out.extend_from_slice(&p[data..p.len() - 2]);
+    }
+    out.extend([0xFF, 0xD9]);
+    Ok(out)
+}
+
+/// Gdzie w JPG jest zapisana wysokość i gdzie zaczynają się dane obrazu.
+fn scan_start(b: &[u8]) -> Option<(usize, usize)> {
+    let (mut at, mut size) = (2, None);
+    loop {
+        let (kind, len) = (*b.get(at + 1)?, u16::from_be_bytes([*b.get(at + 2)?, *b.get(at + 3)?]) as usize);
+        match kind {
+            0xC0 | 0xC1 => size = Some(at + 5),
+            0xDA => return b.ends_with(&[0xFF, 0xD9]).then_some((size?, at + 2 + len)),
+            _ => {}
+        }
+        at += 2 + len;
+    }
 }
 
 /// Zmniejszenie do podglądu, jeszcze przed obrotem. `None`, gdy oryginał jest nie większy.
@@ -462,8 +526,16 @@ struct Loaded {
     icc: Option<Vec<u8>>,
 }
 
+/// Więcej niż w największych aparatach i panoramach.
+const MOST_PIXELS: u64 = 400_000_000;
+
 pub(crate) fn decode(b: &[u8]) -> Result<(RgbImage, Option<Vec<u8>>), String> {
     let mut d = JpegDecoder::new(std::io::Cursor::new(b)).map_err(|e| e.to_string())?;
+    let (w, h) = d.dimensions();
+    // uszkodzony plik może podawać 65 535 × 65 535, a na to zabrakłoby pamięci i program by się zamknął
+    if u64::from(w) * u64::from(h) > MOST_PIXELS {
+        return Err(format!("zdjęcie jest za duże: {w} × {h}"));
+    }
     let icc = d.icc_profile().ok().flatten();
     Ok((DynamicImage::from_decoder(d).map_err(|e| e.to_string())?.into_rgb8(), icc))
 }
@@ -479,7 +551,12 @@ pub fn upright(b: &[u8]) -> Result<(RgbImage, Option<Vec<u8>>), String> {
 
 /// JPG najwyższej jakości, bez zmniejszania koloru, z danymi `exif` oryginału.
 pub fn encode_copy(img: &RgbImage, icc: Option<&[u8]>, exif: Option<&[u8]>) -> Result<Vec<u8>, String> {
-    encode(img, icc, exif, 100, jpeg_encoder::SamplingFactor::F_1_1)
+    encode_fast(img, icc, exif, 100, false)
+}
+
+/// Podgląd zmieniany na żywo, liczony na wszystkich rdzeniach.
+pub fn encode_live(img: &RgbImage, icc: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    encode_fast(img, icc, None, 85, true)
 }
 
 /// `b` to JPG z pliku `path` albo podgląd z RAW-a.
@@ -560,6 +637,42 @@ pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Złożony z pasów plik jest co do bajta taki, jaki koder zapisałby sam, z danymi i przy każdym rozmiarze.
+    #[test]
+    fn strips_make_the_same_jpg() {
+        let icc = vec![7u8; 500];
+        let exif = [&b"Exif\0\0"[..], &[1; 60]].concat();
+        for (w, h) in [(1, 1), (7, 9), (64, 8), (200, 257), (333, 600), (16, 2000), (900, 512)] {
+            let img = RgbImage::from_fn(w, h, |x, y| image::Rgb([((x * 7) ^ (y * 3)) as u8, (x + y * 5) as u8, (x * y / 9) as u8]));
+            for half in [false, true] {
+                let (block, sampling) = if half { (16, jpeg_encoder::SamplingFactor::F_2_2) } else { (8, jpeg_encoder::SamplingFactor::F_1_1) };
+                let fast = encode_fast(&img, Some(&icc), Some(&exif), 90, half).unwrap();
+                let rows = h.div_ceil(block).div_ceil(32);
+                let every = if h.div_ceil(block) > rows { (rows * w.div_ceil(block)) as u16 } else { 0 };
+                assert!(fast == encode_part(img.as_raw(), (w, h), Some(&icc), Some(&exif), 90, sampling, every).unwrap(), "{w} {h} {half}");
+                // i ten sam obraz co bez znaczników
+                assert!(decode(&fast).unwrap() == decode(&encode(&img, Some(&icc), None, 90, sampling).unwrap()).unwrap(), "{w} {h} {half}");
+            }
+        }
+    }
+
+    #[test]
+    fn shrinking_on_all_cores_gives_the_same() {
+        let img = RgbImage::from_fn(701, 433, |x, y| image::Rgb([(x * y) as u8, x as u8, (x ^ y) as u8]));
+        for (w, h) in [(640, 395), (100, 62), (1, 1)] {
+            assert!(shrink_rgb(&img, w, h) == shrink_rgb_fast(&img, w, h));
+        }
+    }
+
+    /// Uszkodzony plik nie może zająć całej pamięci.
+    #[test]
+    fn a_false_giant_is_refused() {
+        let mut b = encode(&RgbImage::new(64, 64), None, None, 80, jpeg_encoder::SamplingFactor::F_1_1).unwrap();
+        let (at, _) = scan_start(&b).unwrap();
+        b[at..at + 4].copy_from_slice(&[0xFF; 4]);
+        assert!(decode(&b).unwrap_err().contains("za duże"));
+    }
     fn noise(w: usize, h: usize) -> Gray {
         // plamy różnej wielkości: szczegóły w każdej skali
         let mut r = 1u32;

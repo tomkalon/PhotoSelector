@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Manager, State, http};
+use tauri::{AppHandle, Manager, State, http};
 
 struct Project {
     root: PathBuf,
@@ -80,6 +80,7 @@ struct Lit {
     small: photoselector_core::RgbImage,
     icc: Option<Vec<u8>>,
     scene: Scene,
+    around: light::Around,
 }
 
 struct Moved {
@@ -161,7 +162,7 @@ fn initial() -> Option<String> {
 }
 
 #[tauri::command(async)]
-fn open(path: String, session: Option<bool>, app: Shared, handle: AppHandle) -> Result<Opened, String> {
+fn open(path: String, session: Option<bool>, app: Shared) -> Result<Opened, String> {
     let _operation = lock(&app.operation);
     let _task = log::task(format!("wczytywanie katalogu {path}"));
     let started = std::time::Instant::now();
@@ -193,12 +194,12 @@ fn open(path: String, session: Option<bool>, app: Shared, handle: AppHandle) -> 
     }
     let path = root.to_string_lossy().into_owned();
     let (a, list) = (app.inner().clone(), shots.clone());
-    std::thread::spawn(move || run_analysis(&a, &handle, turn, &root, &list));
+    std::thread::spawn(move || run_analysis(&a, turn, &root, &list));
     let crashed = app.crashed.swap(false, Ordering::SeqCst);
     Ok(Opened { root: path, turn, shots, errors, marks, restorable, legacy, stale, gone, grown, crashed })
 }
 
-fn run_analysis(app: &App, handle: &AppHandle, turn: u64, root: &std::path::Path, shots: &[Shot]) {
+fn run_analysis(app: &App, turn: u64, root: &std::path::Path, shots: &[Shot]) {
     // Ograniczamy równoczesne dekodowanie zdjęć w pełnej rozdzielczości.
     let n = std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(2)).clamp(1, 6);
     let started = std::time::Instant::now();
@@ -240,11 +241,28 @@ fn run_analysis(app: &App, handle: &AppHandle, turn: u64, root: &std::path::Path
     if app.turn.load(Ordering::SeqCst) == turn {
         log::write("OCENA", &format!("{} ujęć w {:.1} s, wątki: {n}", shots.len(), started.elapsed().as_secs_f32()));
     }
-    let _ = handle.emit("analyzed", turn);
 }
 
 #[tauri::command(async)]
 fn snapshot(level: u8, app: Shared) -> Option<Snapshot> {
+    // porównania zdjęć liczymy obok, bo na `project` czekają obrazy, oznaczenia i oceny
+    loop {
+        let turn = app.turn.load(Ordering::SeqCst);
+        let jobs = {
+            let p = lock(&app.project);
+            let p = p.as_ref()?;
+            series::missing(&p.shots, &p.info, series::level(level), &p.pairs)
+        };
+        // kilka świeżo ocenionych zdjęć nie jest warte kolejnego obiegu
+        if jobs.len() < 8 {
+            break;
+        }
+        let done: Vec<f32> = app.thumb_pool.install(|| jobs.par_iter().map(alike::Job::run).collect());
+        let mut p = lock(&app.project);
+        if let Some(p) = p.as_mut().filter(|_| app.turn.load(Ordering::SeqCst) == turn) {
+            jobs.iter().zip(done).for_each(|(j, v)| p.pairs.put(j, v));
+        }
+    }
     let mut p = lock(&app.project);
     let p = p.as_mut()?;
     Some(Snapshot {
@@ -468,7 +486,7 @@ fn lit(app: &App, turn: u64, id: usize) -> Result<Arc<Lit>, String> {
     let (img, icc) = analyze::upright(&app.store.view(&root, &file)?.0)?;
     let img = analyze::screen(&img)?.unwrap_or(img);
     let small = analyze::shrink_to(&img, QUICK)?.unwrap_or_else(|| img.clone());
-    let l = Arc::new(Lit { scene: Scene::new(&img, noise), file, root, img, small, icc });
+    let l = Arc::new(Lit { scene: Scene::new(&img, noise), around: light::Around::new(&img), file, root, img, small, icc });
     *last = Some(l.clone());
     Ok(l)
 }
@@ -494,8 +512,8 @@ fn light_view(turn: u64, id: usize, light: Light, color: Color, quick: bool, app
     let grade = color::grade(&app, &light, &color)?;
     let l = lit(&app, turn, id)?;
     let mut img = if quick { &l.small } else { &l.img }.clone();
-    light::develop(&mut img, &light, &grade);
-    Ok(tauri::ipc::Response::new(analyze::encode_view(img, l.icc.as_deref(), 1)?))
+    light::develop_with(&mut img, &light, &grade, Some(&l.around));
+    Ok(tauri::ipc::Response::new(analyze::encode_live(&img, l.icc.as_deref())?))
 }
 
 /// Zapisuje poprawione zdjęcie jako kopię albo w miejscu starego, które trafia do Kosza.
@@ -730,7 +748,7 @@ fn main() {
                 });
             });
         })
-        .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, crop_ideas, save_crop, light_plan, light_view, save_light, color::color_styles, color::color_sheet, color::color_plan, color::lut_load, color::lut_remove, fullscreen, version, check_update, install_update, release_page, report, show_log,
+        .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, crop_ideas, save_crop, light_plan, light_view, save_light, color::color_styles, color::color_sheet, color::color_plan, color::lut_load, color::lut_remove, color::lut_undo, fullscreen, version, check_update, install_update, release_page, report, show_log,
             library::library, library::library_refresh, library::library_add, library::library_main, library::library_remove, library::library_heart, library::library_star, library::library_shot, library::library_reveal, library::library_adopt, library::library_forget,
             library::transfer_check, library::transfer, library::transfer_undo, library::transfer_close, library::library_purge, library::library_purge_raws, library::library_restore, library::library_undrop,
             backup::backup_save, backup::backup_open, backup::backup_load,

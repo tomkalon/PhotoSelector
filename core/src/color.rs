@@ -50,7 +50,7 @@ impl Color {
     pub fn grade(&self, lut: Option<&Cube>) -> Grade {
         let styled = !self.style.is_empty() && self.power > 0.0;
         let plain = [self.warm, self.tint, self.contrast, self.saturation].iter().all(|v| *v == 0.0);
-        let cube = (styled || !plain).then(|| Cube::bake(|c| {
+        let cube = (styled || !plain).then(|| Baked::new(|c| {
             let mut c = c;
             if self.warm != 0.0 || self.tint != 0.0 {
                 c = balance(c, self.warm, self.tint);
@@ -71,7 +71,7 @@ impl Color {
 /// Kolor gotowy do nałożenia.
 #[derive(Default)]
 pub struct Grade {
-    pub(crate) cube: Option<Cube>,
+    pub(crate) cube: Option<Baked>,
     pub(crate) clarity: f32,
     pub(crate) vignette: f32,
 }
@@ -191,9 +191,57 @@ pub struct Cube {
     /// Najszybciej zmienia się czerwony, potem zielony.
     table: Vec<[f32; 3]>,
     from: [f32; 3],
-    to: [f32; 3],
+    /// Odwrotność długości zakresu.
+    unit: [f32; 3],
     /// Krzywa każdego kanału, nakładana przed tablicą, i jej zakres.
     first: Option<Line>,
+}
+
+/// Kolor między punktami tablicy o boku `n`, dla położenia `p` od 0 do `n - 1`.
+#[inline(always)]
+fn mix<const C: usize>(table: &[[f32; C]], n: usize, p: [f32; 3]) -> [f32; C] {
+    let k = p.map(|p| (p as usize).min(n - 2));
+    let [r, g, b]: [f32; 3] = std::array::from_fn(|i| p[i] - k[i] as f32);
+    let base = k[0] + n * (k[1] + n * k[2]);
+    // kolejność osi od największej reszty do najmniejszej, bez rozgałęzień, których procesor nie umie przewidzieć
+    let (rg, gb, rb) = (r >= g, g >= b, r >= b);
+    let one = |x: bool, size: usize| usize::from(x) * size;
+    let first = one(rg & rb, 1) + one(!rg & gb, n) + one(!(rg & rb) & !(!rg & gb), n * n);
+    let last = one(!rg & !rb, 1) + one(rg & !gb, n) + one(!(!rg & !rb) & !(rg & !gb), n * n);
+    let (top, low) = (r.max(g).max(b), r.min(g).min(b));
+    let mid = r + g + b - top - low;
+    let all = 1 + n + n * n;
+    // to się dzieje miliony razy na zdjęcie, więc cztery punkty bierzemy jednym zakresem
+    let cell = &table[base..=base + all];
+    let (p0, p1, p2, p3) = (&cell[0], &cell[first], &cell[all - last], &cell[all]);
+    std::array::from_fn(|i| p0[i] * (1.0 - top) + p1[i] * (top - mid) + p2[i] * (mid - low) + p3[i] * low)
+}
+
+/// Wszystkie ustawienia koloru w jednej tablicy. Wartości są od razu w poziomach JPG, a czwarta liczba
+/// tylko wyrównuje do rozmiaru, który procesor liczy naraz.
+pub(crate) struct Baked(Vec<[f32; 4]>);
+
+impl Baked {
+    /// Tyle wynosi położenie w tablicy dla pełnej jasności kanału.
+    pub(crate) const TOP: f32 = (SIDE - 1) as f32;
+
+    fn new(f: impl Fn([f32; 3]) -> [f32; 3] + Sync) -> Self {
+        let at = |i: usize| i as f32 / Self::TOP;
+        Self((0..SIDE * SIDE).into_par_iter().flat_map_iter(|i| {
+            let f = &f;
+            (0..SIDE).map(move |r| {
+                let [r, g, b] = f([at(r), at(i % SIDE), at(i / SIDE)]).map(|v| v.clamp(0.0, 1.0) * 255.0);
+                [r, g, b, 0.0]
+            })
+        }).collect())
+    }
+
+    /// Poziomy JPG dla jasności kanałów od 0 do `TOP`.
+    #[inline(always)]
+    pub(crate) fn at(&self, p: [f32; 3]) -> [u8; 3] {
+        let [r, g, b, _] = mix(&self.0, SIDE, p);
+        [r, g, b].map(|v| (v + 0.5) as u8)
+    }
 }
 
 /// Najwięcej punktów na bok w pliku. Programy zapisują 17, 33 albo 65.
@@ -202,15 +250,6 @@ const MOST: usize = 65;
 const SIDE: usize = 49;
 
 impl Cube {
-    fn bake(f: impl Fn([f32; 3]) -> [f32; 3] + Sync) -> Self {
-        let at = |i: usize| i as f32 / (SIDE - 1) as f32;
-        let table = (0..SIDE * SIDE).into_par_iter().flat_map_iter(|i| {
-            let f = &f;
-            (0..SIDE).map(move |r| f([at(r), at(i % SIDE), at(i / SIDE)]).map(|v| v.clamp(0.0, 1.0)))
-        }).collect();
-        Self { n: SIDE, table, from: [0.0; 3], to: [1.0; 3], first: None }
-    }
-
     /// Kolor z tablicy. Między punktami liczy po czworościanach, więc szarość zostaje szarością.
     pub(crate) fn at(&self, mut c: [f32; 3]) -> [f32; 3] {
         if let Some((line, from, to)) = &self.first {
@@ -226,20 +265,8 @@ impl Cube {
         }
         let n = self.n;
         let side = (n - 1) as f32;
-        let mut base = 0;
-        let mut axes = [(0.0f32, 0usize); 3];
-        for (i, size) in [1, n, n * n].into_iter().enumerate() {
-            let p = ((c[i] - self.from[i]) / (self.to[i] - self.from[i])).clamp(0.0, 1.0) * side;
-            let k = (p as usize).min(n - 2);
-            base += k * size;
-            axes[i] = (p - k as f32, size);
-        }
-        if axes[0].0 < axes[1].0 { axes.swap(0, 1); }
-        if axes[1].0 < axes[2].0 { axes.swap(1, 2); }
-        if axes[0].0 < axes[1].0 { axes.swap(0, 1); }
-        let [(a, x), (b, y), (d, z)] = axes;
-        let (p0, p1, p2, p3) = (self.table[base], self.table[base + x], self.table[base + x + y], self.table[base + x + y + z]);
-        std::array::from_fn(|i| p0[i] * (1.0 - a) + p1[i] * (a - b) + p2[i] * (b - d) + p3[i] * d)
+        let p: [f32; 3] = std::array::from_fn(|i| ((c[i] - self.from[i]) * self.unit[i]).clamp(0.0, 1.0) * side);
+        mix(&self.table, n, p)
     }
 
     /// Czyta tekst pliku `.cube` (Adobe i DaVinci Resolve).
@@ -296,7 +323,7 @@ impl Cube {
             return Err("Plik LUT ma nieprawidłowy zakres.".into());
         }
         let table = rows.split_off(first);
-        Ok(Self { n: size[1].unwrap_or(0), table, from: b.0, to: b.1, first: (first > 0).then_some((rows, a.0, a.1)) })
+        Ok(Self { n: size[1].unwrap_or(0), table, from: b.0, unit: std::array::from_fn(|i| 1.0 / (b.1[i] - b.0[i])), first: (first > 0).then_some((rows, a.0, a.1)) })
     }
 }
 
@@ -307,6 +334,8 @@ const FILE: u64 = 24_000_000;
 pub struct Luts {
     dir: PathBuf,
     read: Mutex<HashMap<String, Arc<Cube>>>,
+    /// Ostatnio usunięty plik. Cofnięcie działa nawet po opróżnieniu Kosza.
+    gone: Mutex<Option<(String, Vec<u8>)>>,
 }
 
 /// Czy nazwa z kopii danych może być nazwą pliku. Nie może wskazać innego miejsca.
@@ -326,7 +355,7 @@ fn text(path: &Path) -> Result<String, String> {
 
 impl Luts {
     pub fn new(store: &store::Store) -> Self {
-        Self { dir: store.luts_dir(), read: Mutex::default() }
+        Self { dir: store.luts_dir(), read: Mutex::default(), gone: Mutex::default() }
     }
 
     /// Nazwy wczytanych plików, alfabetycznie.
@@ -363,22 +392,39 @@ impl Luts {
         let base: String = path.file_stem().unwrap_or_default().to_string_lossy().chars().take(100).collect();
         let base = Some(base.trim_matches(['.', ' '])).filter(|n| is_name(n)).unwrap_or("LUT");
         let old = files(&self.dir);
-        if let Some(name) = old.iter().find(|(_, p)| std::fs::read(p).is_ok_and(|b| b == text.as_bytes())).map(|(n, _)| n.clone()) {
+        if let Some(name) = old.iter().find(|(_, p)| std::fs::metadata(p).is_ok_and(|m| m.len() == text.len() as u64) && std::fs::read(p).is_ok_and(|b| b == text.as_bytes())).map(|(n, _)| n.clone()) {
             return Ok(name);
         }
-        let taken = |n: &str| old.keys().any(|o| o.to_lowercase() == n.to_lowercase());
-        let name = std::iter::once(base.to_string()).chain((2..).map(|i| format!("{base} ({i})"))).find(|n| !taken(n)).unwrap_or_default();
+        let name = self.free(base);
         store::write(&self.dir.join(format!("{name}.cube")), text.as_bytes()).map_err(|e| format!("Nie udało się zapisać stylu: {e}"))?;
         crate::lock(&self.read).insert(name.clone(), Arc::new(cube));
         Ok(name)
     }
 
-    /// Przenosi plik stylu do Kosza Windows.
+    /// Przenosi plik stylu do Kosza Windows. Do zamknięcia programu ostatnie usunięcie da się cofnąć.
     pub fn remove(&self, name: &str) -> Result<(), String> {
         let path = files(&self.dir).remove(name).ok_or_else(|| format!("Nie ma już stylu „{name}”."))?;
+        let data = std::fs::read(&path).map_err(|e| format!("Nie udało się usunąć stylu: {e}"))?;
         trash::delete(path).map_err(|e| format!("Nie udało się usunąć stylu: {e}"))?;
         crate::lock(&self.read).remove(name);
+        *crate::lock(&self.gone) = Some((name.into(), data));
         Ok(())
+    }
+
+    /// Przywraca ostatnio usunięty styl i zwraca jego nazwę. Kopia w Koszu zostaje.
+    pub fn undo(&self, name: &str) -> Result<String, String> {
+        let mut gone = crate::lock(&self.gone);
+        let (name, data) = gone.as_ref().filter(|(n, _)| n == name).ok_or_else(|| format!("Stylu „{name}” nie da się już przywrócić. Poszukaj go w Koszu Windows."))?;
+        let name = self.free(name);
+        store::write(&self.dir.join(format!("{name}.cube")), data).map_err(|e| format!("Nie udało się przywrócić stylu: {e}"))?;
+        *gone = None;
+        Ok(name)
+    }
+
+    /// Podana nazwa albo, gdy jest zajęta, ta sama z numerem.
+    fn free(&self, base: &str) -> String {
+        let old: Vec<String> = files(&self.dir).into_keys().map(|n| n.to_lowercase()).collect();
+        std::iter::once(base.to_string()).chain((2..).map(|i| format!("{base} ({i})"))).find(|n| !old.contains(&n.to_lowercase())).unwrap_or_default()
     }
 
     /// Po wczytaniu kopii danych pod starą nazwą może być inny plik.
@@ -479,8 +525,8 @@ mod tests {
             let (mut worst, mut sum, mut n) = (0.0f32, 0.0f32, 0.0f32);
             for i in 0..20_000u64 {
                 let p = [i * 7919 % 256, i * 104_729 % 256, i * 1_299_709 % 256].map(|v| v as f32 / 255.0);
-                let (a, b) = (exact(p), cube.at(p));
-                let far = (0..3).map(|i| (a[i] - b[i]).abs() * 255.0).fold(0.0, f32::max);
+                let (a, b) = (exact(p), mix(&cube.0, SIDE, p.map(|v| v * Baked::TOP)));
+                let far = (0..3).map(|i| (a[i] * 255.0 - b[i]).abs()).fold(0.0, f32::max);
                 worst = worst.max(far);
                 sum += far;
                 n += 1.0;
@@ -532,6 +578,18 @@ mod tests {
         let of = |s: &str| again.of(&Color { style: s.into(), ..Color::default() });
         assert!(of("lut:Klisza").unwrap().is_some() && of("mono").unwrap().is_none() && of("").unwrap().is_none());
         assert!(of("lut:..\\Klisza").is_err() && of("lut:brak").is_err() && of("obcy").is_err());
+        // usunięcie da się cofnąć raz; po próbie sprzątamy z Kosza tylko plik tego testu
+        let path = store.luts_dir().join("Klisza.cube");
+        let before = std::fs::read(&path).unwrap();
+        assert!(luts.undo("Klisza").is_err());
+        luts.remove("Klisza").unwrap();
+        assert!(luts.list() == ["klisza (2)"] && luts.get("Klisza").is_err());
+        assert!(luts.undo("klisza (2)").is_err());
+        assert_eq!(luts.undo("Klisza").unwrap(), "Klisza");
+        assert!(luts.undo("Klisza").is_err() && std::fs::read(&path).unwrap() == before && luts.get("Klisza").unwrap().n == 2);
+        let mine: Vec<_> = trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path() == path).collect();
+        assert_eq!(mine.len(), 1);
+        trash::os_limited::purge_all(mine).unwrap();
         assert!(is_name("Kodak 2383 (D65)") && ["", "..", "a/b", "a\\b", "C:x", "x ", "a\n"].iter().all(|n| !is_name(n)));
         std::fs::remove_dir_all(&dir).unwrap();
     }

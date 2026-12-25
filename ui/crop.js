@@ -234,6 +234,7 @@ function shape() {
 $('crop').addEventListener('click', e => {
   e.stopPropagation(); // zdarzenia głównego okna nie dotyczą kadrowania
   const b = e.target.closest('button'); if (!b || !C || C.wait) return;
+  if (e.detail) b.blur(); // żeby Enter zapisał kadr, a nie kliknął przycisk jeszcze raz
   if (b.dataset.idea) choose(b.dataset.idea);
   else if ('ratio' in b.dataset) { C.ratio = b.dataset.ratio; C.said = ''; shape(); }
   else if (b.id === 'cropSwap') { C.tall = !C.tall; shape(); }

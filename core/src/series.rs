@@ -1,5 +1,5 @@
 //! Serie podobnych zdjęć: kolejne ujęcia z jednego aparatu, bliskie w czasie i podobne.
-use crate::alike::Pairs;
+use crate::alike::{Job, Pairs};
 use crate::analyze::Analysis;
 use crate::crop;
 use crate::scan::{self, Shot};
@@ -34,6 +34,18 @@ pub fn similarity(a: &[f32], b: &[f32]) -> f32 {
 /// Zwraca serie jako listy numerów ujęć, w kolejności czasu. Każde ujęcie jest w dokładnie jednej.
 /// Zapisany kadr zawsze trafia do serii swojego oryginału, nawet gdy po obrocie nie jest już podobny.
 pub fn group(shots: &[Shot], info: &[Option<Analysis>], l: Level, pairs: &mut Pairs) -> Vec<Vec<usize>> {
+    walk(shots, info, l, &mut |i, j| pairs.get(info, i, j))
+}
+
+/// Porównania, których `group` będzie potrzebować, a nikt ich jeszcze nie policzył. Można je policzyć wcześniej i na wielu wątkach.
+pub fn missing(shots: &[Shot], info: &[Option<Analysis>], l: Level, pairs: &Pairs) -> Vec<Job> {
+    let mut out = Vec::new();
+    // każde zdjęcie porównujemy z poprzednim z tego samego aparatu, bez względu na wynik wcześniejszych porównań
+    walk(shots, info, l, &mut |i, j| { out.extend(pairs.job(info, i, j)); 0.0 });
+    out
+}
+
+fn walk(shots: &[Shot], info: &[Option<Analysis>], l: Level, alike: &mut dyn FnMut(usize, usize) -> f32) -> Vec<Vec<usize>> {
     let mut out: Vec<Vec<usize>> = Vec::new();
     // ostatnia seria danego aparatu, żeby zdjęcia z dwóch aparatów się nie rozcinały
     let mut last: std::collections::HashMap<&str, (usize, usize)> = Default::default();
@@ -55,7 +67,7 @@ pub fn group(shots: &[Shot], info: &[Option<Analysis>], l: Level, pairs: &mut Pa
         let open = last.get(s.camera.as_str()).copied().filter(|&(_, j)| {
             let (Some(a), Some(b), Some(x), Some(y)) = (s.time, shots[j].time, &info[i], &info[j]) else { return false };
             let need = l.moved.map(|m| if a - b <= BURST { SCENE } else { m });
-            a - b <= l.gap && (similarity(&x.sig, &y.sig) >= l.same || need.is_some_and(|n| pairs.get(info, i, j) >= n))
+            a - b <= l.gap && (similarity(&x.sig, &y.sig) >= l.same || need.is_some_and(|n| alike(i, j) >= n))
         });
         match open {
             Some((g, _)) => out[g].push(i),
@@ -99,6 +111,15 @@ mod tests {
             Found { path: Path::new("root").join(&rel), file: FileRef { rel, size: 1, mtime: 1 }, meta: Meta { time: Some(*t), camera: "X".into(), ..Meta::default() } }
         }).collect());
         let info: Vec<_> = looks.into_iter().enumerate().map(|(i, (_, a))| Some(Analysis { sig: (0..4).map(|k| f32::from(u8::from(k == i))).collect(), ..a })).collect();
+        // policzone wcześniej daje to samo, a potem nie ma już czego liczyć
+        for n in 0..3 {
+            let (mut ready, mut plain) = (Pairs::default(), Pairs::default());
+            let jobs = missing(&shots, &info, level(n), &ready);
+            assert_eq!(jobs.len(), [0, 2, 3][usize::from(n)]);
+            jobs.iter().for_each(|j| ready.put(j, j.run()));
+            assert!(missing(&shots, &info, level(n), &ready).is_empty());
+            assert_eq!(group(&shots, &info, level(n), &mut ready), group(&shots, &info, level(n), &mut plain));
+        }
         let mut pairs = Pairs::default();
         let mut sizes = |n| group(&shots, &info, level(n), &mut pairs).iter().map(Vec::len).collect::<Vec<_>>();
         assert_eq!((sizes(0), sizes(1), sizes(2)), (vec![1, 1, 1, 1], vec![2, 1, 1], vec![3, 1]));

@@ -78,7 +78,7 @@ fn load(app: &App, b: &Backup, settings: Settings) -> Result<PathBuf, String> {
         let before = match old {
             Ok(data) => app.store.keep_backup(BEFORE, &data)?,
             // uszkodzone dane to właśnie powód, żeby wczytać kopię, więc zachowujemy je bez zmian
-            Err(_) => app.store.backup("przed-wczytaniem-kopii")?,
+            Err(_) => app.store.backup_all("przed-wczytaniem-kopii")?,
         };
         b.restore(&app.store).map(|()| before)
     })?;

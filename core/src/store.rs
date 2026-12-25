@@ -369,6 +369,18 @@ impl Store {
         };
         copy().map(|()| to.clone()).map_err(|e| format!("Nie udało się zrobić kopii oznaczeń: {e}"))
     }
+    /// To samo razem ze stylami, które wczytanie kopii danych mogłoby zastąpić.
+    pub fn backup_all(&self, version: &str) -> Result<PathBuf, String> {
+        let to = self.backup(version)?;
+        let copy = || -> std::io::Result<()> {
+            std::fs::create_dir_all(to.join("luts"))?;
+            for (name, e) in files(&self.luts_dir()).filter(|(n, _)| n.ends_with(".cube")) {
+                std::fs::copy(e.path(), to.join("luts").join(name))?;
+            }
+            Ok(())
+        };
+        copy().map(|()| to.clone()).map_err(|e| format!("Nie udało się zrobić kopii stylów: {e}"))
+    }
     pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
     }

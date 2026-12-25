@@ -526,7 +526,7 @@ function fit() {
   }
   const want = (whole ? h : (h - 24) * 2 / 3 + 12) * aspect(S.cur);
   const most = lay === 'n1' ? w - Math.max(260, w * .26) : w * (lay[0] === 'p' ? .55 : .68);
-  requestAnimationFrame(() => b.querySelectorAll('.photo').forEach(p => p.classList.toggle('slim', p.clientWidth < 520)));
+  requestAnimationFrame(() => b.querySelectorAll('.photo').forEach(p => p.classList.toggle('slim', p.clientWidth < 600)));
   b.style.setProperty('--big', Math.round(Math.max(w * .4, Math.min(want, most))) + 'px');
 }
 

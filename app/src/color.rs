@@ -51,7 +51,7 @@ pub fn color_sheet(turn: u64, id: usize, light: Light, styles: Vec<String>, app:
         img.into_raw()
     }).collect();
     let sheet = RgbImage::from_raw(w, h * tiles.len() as u32, tiles.concat()).ok_or("Nie udało się przygotować stylów")?;
-    Ok(tauri::ipc::Response::new(analyze::encode_view(sheet, l.icc.as_deref(), 1)?))
+    Ok(tauri::ipc::Response::new(analyze::encode_live(&sheet, l.icc.as_deref())?))
 }
 
 /// Barwa i kontrast dobrane do zdjęcia po korekcie światła.
@@ -102,4 +102,12 @@ pub fn lut_remove(style: String, app: Shared) -> Result<(), String> {
     app.luts.remove(name)?;
     log::write("STYL", &format!("usunięto {name}"));
     Ok(())
+}
+
+/// Cofa ostatnie usunięcie stylu.
+#[tauri::command(async)]
+pub fn lut_undo(style: String, app: Shared) -> Result<String, String> {
+    let name = app.luts.undo(style.strip_prefix(OWN).unwrap_or(&style))?;
+    log::write("STYL", &format!("przywrócono {name}"));
+    Ok(format!("{OWN}{name}"))
 }
