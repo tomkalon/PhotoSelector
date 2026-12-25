@@ -22,6 +22,11 @@
   <label><span>Pokazuj zdjęcia</span><select id="show"><option value="jpg">tylko JPG</option><option value="raw">tylko z RAW</option><option value="all">wszystkie</option></select></label>
   <p class="dim" id="showHelp"></p>
   <label><span>Sprawdzaj przy starcie, czy jest nowa wersja</span><input type="checkbox" id="updates"></label>
+  <div id="copy">
+    <h3>Kopia danych</h3>
+    <p class="dim">Ustawienia, oznaczenia, ulubione i lista folderów w jednym pliku. Bez zdjęć.</p>
+    <div class="twin"><button id="copySave" class="soft">Zapisz kopię</button><button id="copyLoad" class="soft">Wczytaj kopię</button></div>
+  </div>
   <h3>Skróty klawiszowe</h3>
   <p class="dim" id="keyhelp"></p>
   <dl id="keys"></dl>
@@ -126,6 +131,11 @@
   <p id="summary"></p>
   <p class="dim">Pliki z listy trafią do Kosza systemu Windows.</p>
   <div class="actions"><button id="cancel" class="soft" autofocus>Anuluj</button><button id="confirmPurge" class="warn">Przenieś do Kosza</button></div>
+</dialog>
+<dialog id="ask" aria-labelledby="askTitle">
+  <h2 id="askTitle"></h2>
+  <div id="askText"></div>
+  <div class="actions"><button id="askNo" class="soft" autofocus>Anuluj</button><button id="askYes"></button></div>
 </dialog>
 <dialog id="look" tabindex="-1" aria-label="Zdjęcie">
   <div class="view"></div>

@@ -1,5 +1,6 @@
 //! Silnik PhotoSelector: odczyt metadanych, parowanie JPG+RAW, ocena zdjęć, serie, kosz.
 pub mod analyze;
+pub mod backup;
 pub mod crop;
 pub mod faces;
 pub mod library;

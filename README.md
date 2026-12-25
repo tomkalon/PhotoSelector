@@ -46,6 +46,9 @@ istniejącego. Domyślnie zdjęcia są przenoszone, można też wybrać kopiowan
 - Oznaczenia, oceny i serduszka idą za zdjęciem.
 - **Cofnij** przywraca zdjęcia na dawne miejsca, a kopie przenosi do Kosza. Działa do zamknięcia komunikatu.
 
+**Katalog główny** w ustawieniach to folder, w którym domyślnie powstają nowe sesje, także z aparatu. Trafia też na listę
+folderów biblioteki. Przy każdej sesji można nadal wybrać inne miejsce.
+
 Gdy dysk jest odłączony, jego sesje widać dalej, ale nie można ich otworzyć do selekcji ani przenosić.
 Tak samo jest z sesjami z folderu, którego już nie ma. Mają wtedy napis **Brak folderu**.
 
@@ -165,6 +168,12 @@ Przycisk **Odrzucone** w bibliotece (4) zbiera odrzucone zdjęcia ze wszystkich 
 Zaznacz część zdjęć, żeby przenieść tylko je albo cofnąć ich odrzucenie. Filtry też zawężają listę. Zdjęcia z odłączonego
 dysku zostają na liście. **Przywróć ostatnio usunięte** działa do zamknięcia programu.
 
+### Usuwanie samych RAW-ów
+
+**Usuń RAW-y** przy sesji w bibliotece przenosi do Kosza RAW-y tej jednej sesji, a JPG-i zostawia razem z oznaczeniami.
+Przycisk jest na scenie sesji i nad jej zdjęciami w widoku **Wszystkie zdjęcia**. Najpierw pojawia się pytanie z liczbą
+i rozmiarem plików. RAW-y zdjęć „Do edycji” i RAW-y bez JPG zostają zawsze. **Przywróć** cofa ostatnie usunięcie.
+
 ## Kadrowanie JPG
 
 Przycisk kadrowania na dużym zdjęciu (**C**) otwiera podgląd: obrócone zdjęcie, jasny prostokąt
@@ -259,6 +268,17 @@ Wydanie nowej wersji:
 
 Repozytorium z wydaniami wskazuje `REPO` w `app/src/update.rs`. Musi być publiczne.
 
+## Kopia danych
+
+**Zapisz kopię** w ustawieniach tworzy jeden plik z ustawieniami, oznaczeniami, ulubionymi, historią i listą folderów.
+Zdjęć w nim nie ma, są za to ścieżki do nich i nazwy plików. **Wczytaj kopię** zastępuje obecne dane tymi z pliku.
+Dotychczasowe dane program najpierw zapisuje do `%LOCALAPPDATA%\pl.photoselector.app\backup\przed-wczytaniem-kopii.json`,
+a ten plik też da się wczytać.
+
+Gdy zdjęcia leżą teraz pod inną ścieżką, na przykład na nowym komputerze, dodaj ich folder do biblioteki.
+Program odszuka je po nazwie, rozmiarze i dacie i zapyta, czy przypisać im oznaczenia. Działa to, gdy dysk
+z dawną literą jest w komputerze, a dawnego folderu już na nim nie ma.
+
 ## Gdy coś pójdzie źle
 
 Przycisk **Pokaż dziennik błędów** w ustawieniach pokazuje plik z zapisem błędów i awarii
@@ -271,6 +291,7 @@ przerwany. Dziennik zawiera ścieżki do zdjęć i nie jest nigdzie wysyłany.
 - Para to ta sama nazwa, data z EXIF (z ułamkiem sekundy) i aparat. Gdy coś się nie zgadza, pliki nie są łączone.
 - Inne kopie i obróbki tego samego ujęcia nigdy nie są usuwane razem z parą.
 - Biblioteka sama niczego nie przenosi ani nie zmienia. Pliki zmieniają miejsce tylko po użyciu **Dodaj do folderu**.
+- **Usuń RAW-y** nie rusza RAW-a, którego JPG zmienił się lub zniknął.
 - Usuwanie odbywa się wyłącznie przez Kosz. Na dyskach bez Kosza apka odmawia.
 - Przed przeniesieniem sprawdź ścieżki w zakładce **Odrzucone**. Tu też możesz przywrócić ostatnią partię z bieżącej sesji po otwarciu odpowiedniego katalogu. Gdy plik o danej nazwie już istnieje, przywracanie zostanie zatrzymane.
 - Nowe oznaczenia uwzględniają ścieżki, rozmiary i czasy modyfikacji plików ujęcia. Dogranie RAW-a do oznaczonego JPG rozszerza oznaczenie na oba pliki. Przy starszych oznaczeniach do usunięcia, zapisanych według samej ścieżki, aplikacja pokazuje ostrzeżenie.

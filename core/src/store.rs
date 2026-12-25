@@ -188,7 +188,7 @@ fn replace(path: &Path, data: &[u8], safe: bool) -> std::io::Result<()> {
     r
 }
 
-fn files(dir: &Path) -> impl Iterator<Item = (String, DirEntry)> + use<> {
+pub(crate) fn files(dir: &Path) -> impl Iterator<Item = (String, DirEntry)> + use<> {
     std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| (e.file_name().to_string_lossy().into_owned(), e))
 }
 
@@ -345,7 +345,7 @@ impl Store {
         let _ = write(&self.dir.join("last.txt"), root.to_string_lossy().as_bytes());
     }
     /// Kopia oznaczeń i historii przed aktualizacją programu, w `backup/<wersja>`.
-    pub fn backup(&self, version: &str) -> Result<(), String> {
+    pub fn backup(&self, version: &str) -> Result<PathBuf, String> {
         let to = self.dir.join("backup").join(version);
         let copy = || -> std::io::Result<()> {
             std::fs::create_dir_all(to.join("marks"))?;
@@ -357,10 +357,16 @@ impl Store {
             }
             Ok(())
         };
-        copy().map_err(|e| format!("Nie udało się zrobić kopii oznaczeń: {e}"))
+        copy().map(|()| to.clone()).map_err(|e| format!("Nie udało się zrobić kopii oznaczeń: {e}"))
     }
-    fn marks_path(&self, root: &Path) -> PathBuf {
-        self.dir.join("marks").join(hash(&root.to_string_lossy().to_lowercase())).with_extension("json")
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+    pub(crate) fn marks_dir(&self) -> PathBuf {
+        self.dir.join("marks")
+    }
+    pub(crate) fn marks_path(&self, root: &Path) -> PathBuf {
+        self.marks_dir().join(hash(&root.to_string_lossy().to_lowercase())).with_extension("json")
     }
     /// Oznaczenia według ścieżki pliku źródłowego.
     pub fn marks(&self, root: &Path) -> Result<Marks, String> {
@@ -439,7 +445,7 @@ impl Store {
         by.into_iter().map(|(file, (_, m))| Ok((file, serde_json::to_vec(&m).map_err(|e| e.to_string())?))).collect()
     }
     /// Zapisuje wszystkie pliki albo żaden.
-    fn commit(&self, files: Vec<(PathBuf, Vec<u8>)>) -> Result<(), String> {
+    pub(crate) fn commit(&self, files: Vec<(PathBuf, Vec<u8>)>) -> Result<(), String> {
         let mut done: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
         for (path, data) in files {
             let old = std::fs::read(&path).ok();
@@ -447,7 +453,7 @@ impl Store {
                 for (path, old) in done {
                     let _ = match old { Some(b) => write(&path, &b), None => std::fs::remove_file(&path) };
                 }
-                return Err(format!("Nie udało się zapisać oznaczeń: {e}"));
+                return Err(format!("Nie udało się zapisać danych: {e}"));
             }
             done.push((path, old));
         }
@@ -467,6 +473,11 @@ impl Store {
     /// Zmienia oznaczenia pojedynczych zdjęć według pełnych ścieżek. `root` to sesja, do której trafiają nowe.
     pub fn place_marks(&self, root: &Path, changes: &[(PathBuf, Option<Placed>)]) -> Result<(), String> {
         self.commit(self.spread(&[root], None, changes)?)
+    }
+    /// Zapisuje kopię danych zrobioną przed wczytaniem innej, w `backup`.
+    pub fn keep_backup(&self, name: &str, data: &[u8]) -> Result<PathBuf, String> {
+        let to = self.dir.join("backup");
+        std::fs::create_dir_all(&to).and_then(|()| write(&to.join(name), data)).map(|()| to.join(name)).map_err(|e| format!("Nie udało się zachować obecnych danych: {e}"))
     }
     /// Zapisuje plik z danymi biblioteki obok oznaczeń.
     pub fn save_file<T: Serialize>(&self, name: &str, value: &T, safe: bool) -> Result<(), String> {

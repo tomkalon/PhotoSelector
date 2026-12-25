@@ -813,6 +813,49 @@ async function busy(text, f) {
   $('busytext').textContent = text; $('busy').hidden = false;
   try { return await f(); } finally { $('busy').hidden = true; }
 }
+/** Pytanie przed zmianą, której nie da się łatwo cofnąć. Zwraca zgodę; Esc i „Anuluj” to odmowa. */
+let answer = null;
+function ask({ title, text, yes, warn }) {
+  $('askTitle').textContent = title;
+  $('askText').innerHTML = text.map((t, i) => `<p${i ? ' class="dim"' : ''}>${esc(t)}</p>`).join('');
+  $('askYes').textContent = yes; $('askYes').className = warn ? 'warn' : 'main';
+  $('ask').showModal();
+  return new Promise(r => answer = r);
+}
+const reply = v => { const r = answer; answer = null; if ($('ask').open) $('ask').close(); r?.(v); };
+$('askYes').onclick = () => reply(true);
+$('askNo').onclick = () => reply(false);
+$('ask').addEventListener('close', () => { if (!$('ask').open) reply(false); });
+
+/* Kopia danych: plik zapisuje i czyta program, a ustawienia interfejsu dokładamy stąd. */
+const KEPT_KEYS = ['settings', 'library', 'versions', 'importMake', 'importFormat'];
+const settingsNow = () => Object.fromEntries(KEPT_KEYS.map(k => [k, localStorage.getItem(k)]).filter(x => x[1] != null));
+const saved = async () => { while (pending.length) await new Promise(r => setTimeout(r, 50)); };
+async function saveCopy() {
+  try {
+    await saved();
+    const d = new Date(), date = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+    const path = await busy('Zapisuję kopię danych', () => invoke('backup_save', { name: `PhotoSelector-kopia-${date}.json`, settings: settingsNow() }));
+    if (path) { S.note = `Zapisano kopię danych: ${path}`; note(); }
+  } catch (e) { showError(e); }
+}
+async function loadCopy() {
+  try {
+    const a = await busy('Wybierz plik z kopią danych', () => invoke('backup_open'));
+    if (!a) return;
+    options(false);
+    if (!await ask({ title: 'Wczytać kopię danych?', yes: 'Wczytaj', text: [
+      `Kopia z ${day(a.time)}. Oznaczone zdjęcia: ${a.marked}, ulubione: ${a.hearts}, foldery: ${a.places.length}.`,
+      'Zastąpi obecne ustawienia, oznaczenia, ulubione i listę folderów. Zdjęć nie rusza.',
+      'Obecne dane program najpierw zapisze do osobnego pliku, więc będzie można do nich wrócić.'] })) return;
+    await saved();
+    const r = await busy('Wczytuję kopię danych', () => invoke('backup_load', { settings: settingsNow() }));
+    for (const k of KEPT_KEYS) if (typeof r.settings[k] === 'string') localStorage.setItem(k, r.settings[k]); else localStorage.removeItem(k);
+    sessionStorage.setItem('note', `Wczytano kopię danych. Poprzednie dane są w pliku: ${r.before}`);
+    location.reload();
+  } catch (e) { showError(e); }
+}
+
 /** Wpis w dzienniku błędów. Sam nie może powodować kolejnych. */
 let reports = 0;
 function report(text) {
@@ -889,7 +932,7 @@ function filterOnly(value) {
   S.only = value; S.dirty = true; remember(); selectVisible(); render();
 }
 document.addEventListener('click', e => {
-  if (!$('tools').hidden && !e.target.closest('#tools,#more,[data-a=tools]')) options(false);
+  if (!$('tools').hidden && e.target.isConnected && !e.target.closest('#tools,#more,[data-a=tools]')) options(false);
   if (e.target.closest('.tools,.quick,.kinbar') && !e.target.closest('button')) return;
   const b = e.target.closest('button,[data-zoom]'); if (!b || !$('busy').hidden) return;
   const d = b.dataset;
@@ -926,6 +969,8 @@ document.addEventListener('click', e => {
   else if (d.reveal) reveal([+d.reveal]);
   else if (d.lonely) dropLonely(d.lonely);
   else if (b.id === 'revealAll') reveal(marked('edit').filter(i => S.shots[i].raw));
+  else if (b.id === 'copySave') saveCopy();
+  else if (b.id === 'copyLoad') loadCopy();
   else if (b.id === 'log') invoke('show_log').catch(showError);
   else if (d.drop) drop(+d.drop);
   else if (d.zoom) { const r = b.getBoundingClientRect(); S.zoom = S.zoom ? null : { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; render(); }
@@ -967,7 +1012,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'F11') { e.preventDefault(); if (!e.repeat) fullscreen(!S.full); return; }
   if (S.lib) { if ($('busy').hidden) (IM.open ? camKey : libKey)(e); return; }
-  if (!$('crop').hidden || !$('light').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open) return;
+  if (!$('crop').hidden || !$('light').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open || $('ask').open) return;
   const k = e.key.toLowerCase();
   if (k === 'escape' && !$('tools').hidden) return options(false);
   if (k === 'escape' && S.details) return toggle('info');
@@ -1015,7 +1060,9 @@ async function start() {
   S.version = v;
   if (v) { $('version').textContent = `Wersja ${v}`; localStorage.setItem('version', v); }
   checkUpdate().catch(e => report('sprawdzanie wersji: ' + e));
-  const p = await invoke('initial'), note = v && old && old !== v ? `Program jest teraz w wersji ${v}. Oznaczenia i ustawienia zostały bez zmian.` : '';
+  const said = sessionStorage.getItem('note');
+  sessionStorage.removeItem('note');
+  const p = await invoke('initial'), note = said || (v && old && old !== v ? `Program jest teraz w wersji ${v}. Oznaczenia i ustawienia zostały bez zmian.` : '');
   // katalog z wiersza poleceń otwieramy od razu do selekcji
   if (!p || !await select(p, note, { session: false })) await openLibrary(p ? S.note : note);
 }

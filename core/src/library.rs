@@ -27,6 +27,8 @@ pub type Index = BTreeMap<PathBuf, Vec<Entry>>;
 #[serde(default)]
 pub struct Saved {
     pub places: Vec<PathBuf>,
+    /// Katalog główny: tu domyślnie powstają nowe sesje. Zawsze leży w którymś z `places`.
+    pub main: Option<PathBuf>,
     /// Ulubione zdjęcia według `heart`.
     pub photos: BTreeSet<String>,
     /// Ulubione sesje, ścieżki małymi literami.
@@ -58,6 +60,18 @@ impl Saved {
         self.places.retain(|p| !inside(p, place));
         self.places.push(place.to_path_buf());
         true
+    }
+    /// Ustawia katalog główny i w razie potrzeby dodaje go do biblioteki.
+    pub fn set_main(&mut self, main: Option<&Path>) {
+        if let Some(p) = main {
+            self.add(p);
+        }
+        self.main = main.map(Path::to_path_buf);
+    }
+    /// Usuwa folder z listy, a razem z nim katalog główny, który w nim leżał.
+    pub fn remove(&mut self, gone: impl Fn(&Path) -> bool) {
+        self.places.retain(|p| !gone(p));
+        self.main = self.main.take().filter(|m| self.places.iter().any(|p| inside(m, p)));
     }
     pub fn opened(&mut self, session: &Path, now: u64) {
         self.recent.retain(|(p, _)| low(p) != low(session));
@@ -189,6 +203,15 @@ mod tests {
         assert!(s.add(Path::new("D:\\Z\\2026")) && s.add(Path::new("D:\\Zima")) && !s.add(Path::new("d:\\z\\2026\\las")));
         assert!(s.add(Path::new("D:\\Z")));
         assert_eq!(s.places, [Path::new("D:\\Zima"), Path::new("D:\\Z")]);
+        // katalog główny znika razem z folderem, w którym leży
+        s.set_main(Some(Path::new("D:\\Z\\2027")));
+        assert_eq!((s.places.len(), s.main.as_deref()), (2, Some(Path::new("D:\\Z\\2027"))));
+        s.remove(|p| p == Path::new("D:\\Zima"));
+        assert!(s.main.is_some());
+        s.remove(|p| p == Path::new("D:\\Z"));
+        assert!(s.main.is_none() && s.places.is_empty());
+        s.set_main(Some(Path::new("D:\\Z")));
+        assert_eq!(s.places, [Path::new("D:\\Z")]);
         s.opened(Path::new("D:\\Z\\a"), 1);
         s.opened(Path::new("D:\\Z\\b"), 2);
         s.opened(Path::new("d:\\z\\A"), 3);

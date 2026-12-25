@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Okno PhotoSelector: polecenia dla interfejsu i podawanie obrazów.
+mod backup;
 mod camera;
 mod library;
 mod log;
@@ -45,6 +46,8 @@ struct App {
     crashed: AtomicBool,
     /// Zdjęcie otwarte w poprawianiu światła, już zdekodowane.
     lit: Mutex<Option<Arc<Lit>>>,
+    /// Wybrana i sprawdzona kopia danych, która czeka na zgodę.
+    backup: Mutex<Option<photoselector_core::backup::Backup>>,
     /// Nowsza wersja znaleziona przy starcie.
     release: Mutex<Option<update::Release>>,
 }
@@ -59,7 +62,7 @@ impl App {
         let view_pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, 6);
         let thumb_pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
-        Ok(App { views: Mutex::default(), thumbs: Mutex::default(), view_pool, thumb_pool, session, library: library::Library::new(&store), camera: Default::default(), store, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None), lit: Mutex::new(None) })
+        Ok(App { views: Mutex::default(), thumbs: Mutex::default(), view_pool, thumb_pool, session, library: library::Library::new(&store), camera: Default::default(), store, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None), lit: Mutex::new(None), backup: Mutex::new(None) })
     }
     fn queue(&self, small: bool) -> &Mutex<Vec<Job>> {
         if small { &self.thumbs } else { &self.views }
@@ -138,8 +141,12 @@ struct Snapshot {
 }
 
 #[tauri::command(async)]
-fn pick() -> Option<String> {
-    rfd::FileDialog::new().set_title("Wybierz katalog ze zdjęciami").pick_folder().map(|p| p.to_string_lossy().into_owned())
+fn pick(app: Shared) -> Option<String> {
+    let mut dialog = rfd::FileDialog::new().set_title("Wybierz katalog ze zdjęciami");
+    if let Some(main) = app.library.saved().ok().and_then(|s| s.main).filter(|p| p.is_dir()) {
+        dialog = dialog.set_directory(main);
+    }
+    dialog.pick_folder().map(|p| p.to_string_lossy().into_owned())
 }
 
 /// Katalog z wiersza poleceń. Bez niego program zaczyna od biblioteki.
@@ -544,7 +551,7 @@ fn install_update(app: Shared, handle: AppHandle) -> Result<(), String> {
     // po uzyskaniu blokady nic już nie zapisuje oznaczeń ani nie przenosi plików
     let operation = lock(&app.operation);
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    app.store.backup(update::VERSION).and_then(|()| update::replace(&exe, &data, |new| update::try_out(new, &release.version, std::time::Duration::from_secs(60)))).inspect_err(|e| log::write("BŁĄD", &format!("aktualizacja: {e}")))?;
+    app.store.backup(update::VERSION).and_then(|_| update::replace(&exe, &data, |new| update::try_out(new, &release.version, std::time::Duration::from_secs(60)))).inspect_err(|e| log::write("BŁĄD", &format!("aktualizacja: {e}")))?;
     log::write("AKTUALIZACJA", &format!("z {} do {}", update::VERSION, release.version));
     let _ = update::NEXT.set(exe);
     // do zamknięcia okna nikt nie może zacząć nowego zapisu
@@ -703,8 +710,9 @@ fn main() {
             });
         })
         .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, save_crop, light_plan, light_view, save_light, fullscreen, version, check_update, install_update, release_page, report, show_log,
-            library::library, library::library_refresh, library::library_add, library::library_remove, library::library_heart, library::library_star, library::library_shot, library::library_reveal, library::library_adopt, library::library_forget,
-            library::transfer_check, library::transfer, library::transfer_undo, library::transfer_close, library::library_purge, library::library_restore, library::library_undrop,
+            library::library, library::library_refresh, library::library_add, library::library_main, library::library_remove, library::library_heart, library::library_star, library::library_shot, library::library_reveal, library::library_adopt, library::library_forget,
+            library::transfer_check, library::transfer, library::transfer_undo, library::transfer_close, library::library_purge, library::library_purge_raws, library::library_restore, library::library_undrop,
+            backup::backup_save, backup::backup_open, backup::backup_load,
             camera::camera, camera::camera_makes, camera::camera_connect, camera::camera_choose, camera::camera_leave, camera::camera_halt, camera::camera_resume, camera::camera_fetch])
         .build(tauri::generate_context!());
     match window {

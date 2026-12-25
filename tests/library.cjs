@@ -25,7 +25,7 @@ function fake({ kind }) {
   if (kind === 'many') for (let i = 0; i < 300; i++) fill(`${ROOT}\\Rok ${2016 + i % 10}\\Sesja ${i + 1}`, 0, `${2016 + i % 10}-${String(1 + i % 12).padStart(2, '0')}-10`, 100, i % 3 / 2, i % 40 === 0);
   else if (kind !== 'empty' && kind !== 'loading') plan.forEach(([n, ...x]) => fill(ROOT + '\\' + n, 0, ...x));
   if (kind === 'offline') fill(DISK + '\\Stare lata', 1, '2024-08-01', 60, .3, 0);
-  let rev = 1, moved = null, job = null, scan = null, turn = 0, open = null;
+  let main = null, rev = 1, moved = null, job = null, scan = null, turn = 0, open = null;
   Object.assign(window, { calls: [], T: { sessions, shots, places, bump: () => rev++, job: j => job = j, scan: s => scan = s, moved: m => moved = m } });
   if (kind === 'loading') { places.length = 0; places.push({ path: ROOT, offline: false }); scan = [340, 1200]; }
   const rel = i => ({ rel: 'JPG\\' + shots[i][1] + '.JPG', size: 1e7 });
@@ -42,17 +42,22 @@ function fake({ kind }) {
     switch (method) {
       case 'initial': return null;
       case 'version': return '0.3.0';
-      case 'library': if (!(Number.isInteger(args.rev) && args.rev >= 0)) throw 'zły numer listy: ' + args.rev; return JSON.parse(JSON.stringify({ rev, stamp: 7, data: args.rev !== rev ? { places, sessions, cams, lenses, shots: shots.filter(Boolean), errors: [] } : null, scan, refreshing: !!scan, job, moved, restorable: !!window.bin }));
+      case 'library': if (!(Number.isInteger(args.rev) && args.rev >= 0)) throw 'zły numer listy: ' + args.rev; return JSON.parse(JSON.stringify({ rev, stamp: 7, data: args.rev !== rev ? { places, main, sessions, cams, lenses, shots: shots.filter(Boolean), errors: [] } : null, scan, refreshing: !!scan, job, moved, restorable: !!window.bin }));
       case 'pick': return window.picked ?? null;
       case 'library_add': { if (places.some(p => p.path === args.path)) return false; places.push({ path: args.path, offline: false }); fill(args.path + '\\Nowa', places.length - 1, '2026-08-01', 12, 0, 0); rev++; return true; }
       case 'library_remove': { places.splice(places.findIndex(p => p.path === args.path), 1); if (!places.length) { sessions.length = shots.length = 0; } rev++; return; }
+      case 'library_main': main = args.path; if (main && !places.some(p => (main + '\\').startsWith(p.path + '\\'))) places.push({ path: main, offline: false }); rev++; return;
+      case 'library_purge_raws': { const own = args.ids.map(id => shots[id - 1]); if (own.some(x => !x[12] || x[7] === 'edit')) throw 'Lista zmieniła się w międzyczasie. Niczego nie usunięto.'; window.bin = own.map(x => [x, [...x]]); own.forEach(x => { x[10] -= x[12]; x[11] = 1; x[12] = 0; }); window.binned = own.length; rev++; return { moved: own.map(x => x[1]), failed: [], warnings: [] }; }
+      case 'backup_save': return window.target ?? null;
+      case 'backup_open': return window.copyFile ?? null;
+      case 'backup_load': return { settings: { settings: '{"level":2,"show":"all"}', library: '{"layout":"wall"}' }, before: 'C:\\Dane\\backup\\przed.json' };
       case 'library_heart': shots[args.id - 1][8] = args.on; return;
       case 'library_star': sessions.find(s => s.id === args.id).star = args.on; return;
       case 'library_shot': { const x = shots[args.id - 1]; return { session: sessions[x[2]].root, shot: { id: 0, name: x[1], jpg: rel(args.id - 1), raw: { rel: 'RAW\\' + x[1] + '.RAF', size: 3e7 }, settings: { focal: 35, aperture: 1.4, exposure: .004, iso: 400 } } }; }
       case 'library_adopt': { const n = moved.shots; moved = null; rev++; return n; }
       case 'library_forget': moved = null; return;
       case 'library_purge': { const own = args.ids.map(id => shots[id - 1]); if (own.some(x => x[7] !== 'drop')) throw 'Lista zmieniła się w międzyczasie. Niczego nie zmieniono.'; window.bin = own.map(x => [x, [...x]]); own.forEach(x => { x[7] = null; x[2] = 0; x[11] = 0; }); window.gone = own; for (const x of own) shots[x[0] - 1] = null; rev++; return { moved: own.flatMap(x => args.raw ? ['a.jpg', 'a.raf'] : ['a.jpg']), failed: [], warnings: [] }; }
-      case 'library_restore': { for (const [, old] of window.bin) shots[old[0] - 1] = old; const n = window.bin.length * 2; window.bin = null; rev++; return [n, null]; }
+      case 'library_restore': { for (const [, old] of window.bin) shots[old[0] - 1] = old; const n = window.binned ?? window.bin.length * 2; window.bin = window.binned = null; rev++; return [n, null]; }
       case 'library_undrop': args.ids.forEach(id => shots[id - 1][7] = null); rev++; return;
       case 'transfer_check': { if (args.order.name === 'Portrety') throw 'Taki folder już tu jest. Wybierz go w zakładce „Istniejący folder”.'; const skip = args.order.target == null ? 0 : args.order.ids.filter(id => sessions[shots[id - 1][2]].id === args.order.target).length; return { go: args.order.ids.length - skip, skip, need: args.order.move ? 0 : 4e7 * args.order.ids.length, free: 5e11 }; }
       case 'transfer': {
@@ -741,9 +746,95 @@ async function versions(browser) {
   await t.end();
 }
 
+/** Katalog główny, usuwanie RAW-ów jednej sesji i kopia danych. */
+async function settings(browser) {
+  const t = await start(browser, 'normal'), { page, key, text, at, calls, shot } = t;
+  await page.waitForSelector('#library .stage h1');
+  // RAW-y sesji: 340 zdjęć, z tego 27 „Do edycji”, a dwa RAW-y nie mają JPG
+  await at(() => { for (const x of T.shots.filter(x => x[2] === 0).slice(-2)) Object.assign(x, { 11: 2, 12: 0 }); T.bump(); return again(); });
+  const asked = async () => { await page.waitForSelector('#ask[open]'); return text('#askText'); };
+  await page.click(go('raws:100000'));
+  const said = await asked(), n = await at(() => B.sessions[0].raws.length);
+  assert.ok(said.includes('Ania i Marek') && said.includes(`${n} plik`) && said.includes('„Do edycji” (27)') && said.includes('RAW-y bez JPG (2)'), said);
+  assert.equal(n, 340 - 27 - 2);
+  await shot('raw-pytanie');
+  // Esc i Anuluj niczego nie ruszają, a skróty biblioteki pod oknem nie działają
+  await key('2'); await key('Escape');
+  await page.waitForSelector('#ask:not([open])', { state: 'attached' });
+  await page.click(go('raws:100000')); await asked(); await page.click('#askNo');
+  assert.deepEqual([(await calls('library_purge_raws')).length, await at(() => B.view)], [0, 'sessions']);
+  await page.click(go('raws:100000')); await asked(); await page.click('#askYes');
+  await page.waitForSelector('#library .slot');
+  assert.equal((await calls('library_purge_raws'))[0].ids.length, n);
+  assert.ok((await text('#library .slot')).startsWith(`W Koszu Windows: ${n} plik`));
+  await page.waitForSelector(go('raws:100000'), { state: 'detached' });
+  await shot('raw-usuniete');
+  await page.evaluate(() => { B.restorable = true; renderLib(); });
+  await page.click(go('unbin'));
+  await page.waitForSelector(go('raws:100000'));
+  assert.equal(await page.locator('#library .slot').count(), 0);
+  // ten sam przycisk przy sesji na liście zdjęć, także w najmniejszym oknie
+  for (const [w, h] of [[1440, 900], [900, 600]]) for (const l of ['scene', 'wall']) {
+    await page.setViewportSize({ width: w, height: h });
+    await at(l => { B.layout = l; ACTS.see(100001); }, l);
+    await page.waitForSelector(go('raws:100001'));
+    await shot(`raw-${l}-${w}`);
+    assert.ok(await page.locator(go('raws:100001')).evaluate(e => { const a = e.getBoundingClientRect(), b = e.parentNode.querySelector('[data-a^=many]').getBoundingClientRect(); return a.right <= innerWidth && (a.left >= b.right || a.top >= b.bottom - 9); }));
+    await at(() => { B.view = 'sessions'; renderLib(); });
+    if (l === 'scene') { await shot('raw-scena-' + w); assert.ok(await page.locator('#library .acts').evaluate(e => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth)); }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await at(() => { B.layout = 'scene'; renderLib(); });
+
+  // katalog główny jest domyślnym miejscem nowych sesji
+  const main = 'D:\\Foto';
+  await at(p => { ACTS.tools(); window.picked = p; }, main);
+  await page.click('#places [data-main="1"]');
+  await page.waitForFunction(p => B.main === p, main);
+  assert.deepEqual((await calls('library_main')).at(-1), { path: main });
+  assert.ok((await text('#places')).includes(main));
+  await shot('ustawienia');
+  await at(() => { options(false); B.picked.add(1); renderLib(); openInto(); });
+  assert.equal(await page.locator('#intoPlaces [aria-pressed=true]').getAttribute('data-into'), main);
+  await page.click('#intoCancel');
+  await page.click(go('none'));
+  await page.click(go('camera'));
+  assert.equal(await page.locator('#camPlaces [aria-pressed=true]').getAttribute('data-into'), main);
+  await at(() => { camClose(); ACTS.tools(); });
+  await page.click('#places [data-main=""]');
+  await page.waitForFunction(() => B.main === null);
+  // rezygnacja w oknie wyboru niczego nie zmienia
+  await at(() => { window.picked = null; });
+  await page.click('#places [data-main="1"]');
+  assert.equal((await calls('library_main')).length, 2);
+
+  // kopia danych
+  await at(() => { localStorage.setItem('settings', '{"level":0}'); window.target = 'D:\\kopia.json'; });
+  await page.click('#copySave');
+  await page.waitForFunction(() => S.note.includes('D:\\kopia.json'));
+  const save = (await calls('backup_save'))[0];
+  assert.match(save.name, /^PhotoSelector-kopia-\d{4}-\d\d-\d\d\.json$/);
+  assert.equal(save.settings.settings, '{"level":0}');
+  assert.ok(!('version' in save.settings));
+  await page.click('#copyLoad');
+  assert.ok(await page.locator('#ask').isHidden());
+  await at(() => { window.copyFile = { time: 1798000000, version: '0.4.0', places: ['C:\\Zdjęcia'], marked: 120, hearts: 7 }; });
+  await page.click('#copyLoad');
+  assert.ok((await asked()).includes('Oznaczone zdjęcia: 120, ulubione: 7, foldery: 1'));
+  await shot('kopia-pytanie');
+  await page.click('#askNo');
+  assert.equal((await calls('backup_load')).length, 0);
+  await at(() => { ACTS.tools(); window.old = true; });
+  await page.click('#copyLoad'); await asked(); await page.click('#askYes');
+  await page.waitForFunction(() => !window.old && typeof B !== 'undefined' && B.ready && S.note);
+  assert.ok((await at(() => S.note)).includes('przed.json'));
+  assert.deepEqual(await at(() => [S.level, S.show, B.layout, sessionStorage.getItem('note')]), [2, 'all', 'wall', null]);
+  await t.end();
+}
+
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
-  const all = { browse, photos, drops, states, moved, small, camera, versions, many }, wanted = process.argv.slice(2);
+  const all = { browse, photos, drops, states, moved, small, camera, versions, settings, many }, wanted = process.argv.slice(2);
   try {
     const done = await Promise.allSettled(Object.entries(all).filter(([n]) => !wanted.length || wanted.includes(n)).map(async ([n, f]) => { try { await f(browser); } catch (e) { e.message = n + ': ' + e.message; throw e; } }));
     const bad = done.filter(d => d.status === 'rejected');

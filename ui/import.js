@@ -106,7 +106,7 @@ const camFolder = () => camHome() ? 'Tam, gdzie są JPG' : IM.fresh ? $('camName
 const camReady = () => camHome() || (IM.fresh ? !!IM.place && !!$('camName').value.trim() && !IM.wrong : !!camTarget());
 function defaults() {
   const all = reachable();
-  if (!all.includes(IM.place)) { const near = [B.lastPlace, B.hero?.dir, B.hero?.root]; IM.place = near.find(x => all.includes(x)) ?? all[0] ?? null; camCheck(); }
+  if (!all.includes(IM.place)) { const near = [B.lastPlace, B.main, B.hero?.dir, B.hero?.root]; IM.place = near.find(x => all.includes(x)) ?? all[0] ?? null; camCheck(); }
   if (!$('camName').value && !IM.named) { $('camName').value = camTitle(); IM.named = true; camCheck(); }
 }
 /** Pyta program, czy taki folder da się utworzyć. */

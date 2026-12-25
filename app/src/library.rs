@@ -1,16 +1,12 @@
 //! Biblioteka w oknie: lista sesji i zdjęć, odświeżanie w tle oraz przenoszenie do innych folderów.
 use crate::{App, Shared, log, shell};
-use photoselector_core::{library::{self, Index, Progress, Saved}, lock, moves::{self, Lost, Shots}, scan::{self, FileRef, Shot}, store::{self, Fate, Mark, Placed}, transfer::{self, Put}, trashing};
+use photoselector_core::{backup::{INDEX, LOST, SAVED, SCORES, Scores}, library::{self, Index, Progress, Saved}, lock, moves::{self, Lost, Shots}, scan::{self, FileRef, Shot}, store::{self, Fate, Mark, Placed}, transfer::{self, Put}, trashing};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-const SAVED: &str = "library.json";
-const INDEX: &str = "index.json";
-const SCORES: &str = "scores.json";
-const LOST: &str = "moves.json";
 /// Tyle zaginionych ujęć pamiętamy. Większość to zdjęcia po prostu usunięte.
 const LOST_LIMIT: usize = 20_000;
 /// Co tyle ujęć zapisujemy oznaczenia przeniesionych zdjęć.
@@ -78,6 +74,8 @@ type Row = (u32, String, usize, i64, f32, usize, usize, Option<Mark>, bool, Opti
 #[derive(Default, Serialize)]
 struct Data {
     places: Vec<PlaceRow>,
+    /// Katalog główny, w którym domyślnie powstają nowe sesje.
+    main: Option<PathBuf>,
     sessions: Vec<SessionRow>,
     cams: Vec<String>,
     lenses: Vec<String>,
@@ -120,6 +118,8 @@ struct Job {
 
 struct Binned {
     items: trashing::Items,
+    /// Do Kosza poszły same RAW-y, a ich JPG zostały.
+    raws: bool,
     /// Sesja i pliki ujęcia, najpierw ten, przy którym zapisano oznaczenie.
     shots: Vec<(PathBuf, Vec<PathBuf>)>,
     /// Ujęcia zapisane w historii jako usunięte JPG.
@@ -152,7 +152,7 @@ pub struct Answer {
     restorable: bool,
 }
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -170,7 +170,7 @@ impl Library {
         if let Err(e) = &saved {
             log::write("BŁĄD", &format!("biblioteka: {e}"));
         }
-        let scores = app.read_file::<(u32, BTreeMap<String, f32>)>(SCORES).ok().flatten().filter(|s| s.0 == store::VERSION).map(|s| s.1).unwrap_or_default();
+        let scores = app.read_file::<Scores>(SCORES).ok().flatten().filter(|s| s.0 == store::VERSION).map(|s| s.1).unwrap_or_default();
         Self {
             saved: Mutex::new(saved), index: Mutex::new(app.read_file(INDEX).ok().flatten().unwrap_or_default()), scores: Mutex::new(scores),
             offline: Mutex::default(), gone: Mutex::default(), lost: Mutex::new(app.read_file(LOST).unwrap_or_else(|e| { log::write("BŁĄD", &e); None }).unwrap_or_default()), offer: Mutex::default(), view: Mutex::default(), rev: AtomicU64::new(0), building: Mutex::new(()), refreshing: AtomicBool::new(false), again: AtomicBool::new(false),
@@ -191,6 +191,45 @@ impl Library {
         let v = lock(&self.view).clone();
         let (s, i) = *v.spots.get(&id)?;
         Some((v.sessions[s].root.clone(), v.sessions[s].shots[i].source().clone()))
+    }
+    pub fn saved(&self) -> Result<Saved, String> {
+        lock(&self.saved).clone()
+    }
+    /// Podmienia dane na dysku przez `replace` i wczytuje je od nowa. W tym czasie nic innego ich nie zapisuje.
+    pub fn reload<T>(&self, app: &App, replace: impl FnOnce(&Result<Saved, String>) -> Result<T, String>) -> Result<T, String> {
+        struct Quiet<'a>(&'a AtomicBool);
+        impl Drop for Quiet<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        // odświeżanie zapisuje listę plików, więc czekamy na jego koniec i nie dajemy zacząć następnego
+        let started = std::time::Instant::now();
+        while self.refreshing.swap(true, Ordering::SeqCst) {
+            if started.elapsed().as_secs() > 60 {
+                return Err("Biblioteka właśnie się odświeża. Spróbuj jeszcze raz za chwilę.".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let _quiet = Quiet(&self.refreshing);
+        let mut job = lock(&self.job);
+        if job.as_ref().is_some_and(|j| !j.row.ended) {
+            return Err("Poczekaj, aż skończy się przenoszenie zdjęć.".into());
+        }
+        let mut saved = lock(&self.saved);
+        let done = replace(&saved)?;
+        let new = Self::new(&app.store);
+        *saved = lock(&new.saved).clone();
+        *lock(&self.index) = std::mem::take(&mut *lock(&new.index));
+        *lock(&self.scores) = std::mem::take(&mut *lock(&new.scores));
+        *lock(&self.lost) = std::mem::take(&mut *lock(&new.lost));
+        lock(&self.offline).clear();
+        lock(&self.gone).clear();
+        // cofanie dotyczy danych, których już nie ma
+        *job = None;
+        *lock(&self.offer) = None;
+        *lock(&self.binned) = None;
+        Ok(done)
     }
     fn change(&self, app: &App, f: impl FnOnce(&mut Saved)) -> Result<(), String> {
         let mut saved = lock(&self.saved);
@@ -221,7 +260,7 @@ impl Library {
     }
 
     /// Składa listę dla interfejsu z tego, co już wiadomo. Nie dotyka folderów ze zdjęciami.
-    fn build(&self, app: &App) {
+    pub fn build(&self, app: &App) {
         let _one = lock(&self.building);
         let (saved, mut errors) = match &*lock(&self.saved) { Ok(s) => (s.clone(), vec![]), Err(e) => (Saved::default(), vec![e.clone()]) };
         let history = app.store.history().unwrap_or_else(|e| {
@@ -270,7 +309,7 @@ impl Library {
             list.sort_by_key(|x| x.1);
             list.into_iter().map(|x| x.0).collect()
         });
-        (v.data.cams, v.data.lenses, v.data.errors) = (cams, lenses, errors);
+        (v.data.cams, v.data.lenses, v.data.errors, v.data.main) = (cams, lenses, errors, saved.main);
         *lock(&self.view) = Arc::new(v);
         self.rev.fetch_add(1, Ordering::SeqCst);
     }
@@ -489,7 +528,7 @@ impl Library {
                     }
                 }
             }
-            s.places.retain(|p| !places.contains(p));
+            s.remove(|p| places.iter().any(|x| x == p));
         })?;
         let done: HashSet<&PathBuf> = found.iter().map(|(l, ..)| &l.files[0].0).collect();
         let mut lost = lock(&self.lost);
@@ -587,10 +626,24 @@ pub fn add(app: &Arc<App>, path: &Path) -> Result<bool, String> {
     Ok(added)
 }
 
+/// Ustawia katalog główny: folder, w którym domyślnie powstają nowe sesje. Trafia też do biblioteki.
+#[tauri::command(async)]
+pub fn library_main(path: Option<PathBuf>, app: Shared) -> Result<(), String> {
+    let path = path.map(|p| std::path::absolute(p).map_err(|e| e.to_string())).transpose()?;
+    if let Some(p) = path.as_ref().filter(|p| !p.is_dir()) {
+        return Err(format!("Nie ma folderu {}", p.display()));
+    }
+    app.library.change(&app, |s| s.set_main(path.as_deref()))?;
+    log::write("BIBLIOTEKA", &path.map_or_else(|| "bez katalogu głównego".into(), |p| format!("katalog główny: {}", p.display())));
+    app.library.build(&app);
+    refresh(app.inner());
+    Ok(())
+}
+
 /// Usuwa folder z biblioteki. Zdjęcia, oznaczenia i ulubione zostają.
 #[tauri::command(async)]
 pub fn library_remove(path: PathBuf, app: Shared) -> Result<(), String> {
-    app.library.change(&app, |s| s.places.retain(|p| *p != path))?;
+    app.library.change(&app, |s| s.remove(|p| p == path))?;
     log::write("BIBLIOTEKA", &format!("usunięto z listy {}", path.display()));
     app.library.build(&app);
     refresh(app.inner());
@@ -631,6 +684,22 @@ pub fn library_reveal(id: u32, app: Shared) -> Result<(), String> {
     shell::reveal(&[root.join(f.rel)]).map(|_| ())
 }
 
+#[cfg(test)]
+impl Library {
+    /// Dodaje folder i od razu go wczytuje.
+    pub fn start(&self, app: &App, place: &Path) {
+        self.change(app, |s| { s.add(place); }).unwrap();
+        self.scan(app);
+    }
+    /// Ile przeniesionych zdjęć czeka na zgodę.
+    pub fn found(&self) -> usize {
+        lock(&self.offer).as_ref().map_or(0, |o| o.shots)
+    }
+}
+#[cfg(test)]
+pub fn marked(root: &Path, name: &str, mark: Mark) -> (PathBuf, Option<Placed>) {
+    (root.join(name), Some(placed(mark, &[root.join(name)])))
+}
 /// Numer sesji w tym folderze i liczba jej ujęć.
 #[cfg(test)]
 pub fn session_at(app: &App, root: &Path) -> Option<(u32, usize)> {
@@ -1020,20 +1089,91 @@ fn purge(app: &App, ids: &[u32], raw: bool) -> Result<trashing::Report, String> 
             }
         }
         // Po przeniesieniu nawet błąd zapisu oznaczeń nie może zgubić opcji przywracania.
-        *lock(&app.library.binned) = (!rep.items.is_empty()).then(|| Binned { items: std::mem::take(&mut rep.items), shots: kept, gone: gone.clone() });
+        *lock(&app.library.binned) = (!rep.items.is_empty()).then(|| Binned { items: std::mem::take(&mut rep.items), raws: false, shots: kept, gone: gone.clone() });
         if let Err(e) = app.store.change_history(|h| h.extend(gone.into_iter().map(|i| (i, Fate::Gone)))) {
             rep.warnings.push(e);
         }
-        for (place, files) in lock(&app.library.index).iter_mut() {
-            files.retain(|e| !moved.contains(&place.join(&e.file.rel)));
-        }
-        let _ = app.store.save_file(INDEX, &*lock(&app.library.index), false);
-        app.library.build(app);
+        unlist(app, &moved);
     }
+    tell(&rep);
+    Ok(rep)
+}
+
+/// Usuwa z listy pliki, które trafiły do Kosza.
+fn unlist(app: &App, moved: &HashSet<PathBuf>) {
+    for (place, files) in lock(&app.library.index).iter_mut() {
+        files.retain(|e| !moved.contains(&place.join(&e.file.rel)));
+    }
+    let _ = app.store.save_file(INDEX, &*lock(&app.library.index), false);
+    app.library.build(app);
+}
+fn tell(rep: &trashing::Report) {
     log::write("KOSZ", &format!("z biblioteki przeniesiono plików {}, pominięto {}", rep.moved.len(), rep.failed.len()));
     for e in rep.failed.iter().chain(&rep.warnings) {
         log::write("BŁĄD", &format!("Kosz: {e}"));
     }
+}
+
+/// Przenosi do Kosza same RAW-y podanych par, a JPG zostają. RAW-ów bez JPG i zdjęć „Do edycji” nie przyjmuje.
+#[tauri::command(async)]
+pub fn library_purge_raws(ids: Vec<u32>, app: Shared) -> Result<trashing::Report, String> {
+    let rep = purge_raws(&app, &ids)?;
+    refresh(app.inner());
+    Ok(rep)
+}
+
+/// Ujęcie, jego RAW i oznaczenie.
+type Pair<'a> = (&'a Shot, &'a FileRef, Option<Mark>);
+
+fn purge_raws(app: &App, ids: &[u32]) -> Result<trashing::Report, String> {
+    let _operation = lock(&app.operation);
+    if app.library.working() {
+        return Err("Poczekaj na koniec przenoszenia zdjęć.".into());
+    }
+    let v = lock(&app.library.view).clone();
+    let mut by: BTreeMap<&Path, Vec<Pair>> = BTreeMap::new();
+    let mut alone = vec![];
+    for id in ids.iter().collect::<HashSet<_>>() {
+        let pair = v.spots.get(id).and_then(|&(s, i)| {
+            let (s, x) = (&v.sessions[s], &v.sessions[s].shots[i]);
+            let mark = s.marks.get(&x.source().rel).copied();
+            if mark == Some(Mark::Edit) {
+                return None;
+            }
+            Some((s.root.as_path(), x, x.jpg.as_ref()?, x.raw.as_ref()?, mark))
+        });
+        let (root, x, jpg, raw, mark) = pair.ok_or("Lista zmieniła się w międzyczasie. Niczego nie usunięto.")?;
+        // gdy JPG zniknął poza programem, RAW jest jedynym plikiem tego zdjęcia
+        if scan::stat(&root.join(&jpg.rel)).is_ok_and(|s| s == (jpg.size, jpg.mtime)) {
+            by.entry(root).or_default().push((x, raw, mark));
+        } else {
+            alone.push(format!("{}: JPG zmienił się lub zniknął, RAW został", root.join(&raw.rel).display()));
+        }
+    }
+    let _task = log::task(format!("przenoszenie RAW-ów do Kosza, plików {}", ids.len()));
+    let files: Vec<(&Path, Vec<Vec<FileRef>>)> = by.iter().map(|(root, list)| (*root, list.iter().map(|x| vec![x.1.clone()]).collect())).collect();
+    let mut rep = trashing::to_bin_all(&files.iter().map(|(root, f)| (*root, &f[..])).collect::<Vec<_>>())?;
+    rep.failed.extend(alone);
+    if !rep.moved.is_empty() {
+        let moved: HashSet<PathBuf> = rep.moved.iter().map(PathBuf::from).collect();
+        let mut kept = vec![];
+        for (root, list) in &by {
+            let mut changes = Changes::new();
+            for (x, _, mark) in list.iter().filter(|x| moved.contains(&root.join(&x.1.rel))) {
+                kept.push((root.to_path_buf(), x.files().map(|f| root.join(&f.rel)).collect()));
+                // oznaczenie obejmowało oba pliki, więc bez tej zmiany przestałoby obowiązywać
+                if let Some(mark) = mark {
+                    changes.push((root.join(&x.source().rel), Some(Placed::new(root, &Shot { raw: None, ..(*x).clone() }, *mark))));
+                }
+            }
+            if !changes.is_empty() && let Err(e) = app.store.place_marks(root, &changes) {
+                rep.warnings.push(e);
+            }
+        }
+        *lock(&app.library.binned) = (!rep.items.is_empty()).then(|| Binned { items: std::mem::take(&mut rep.items), raws: true, shots: kept, gone: vec![] });
+        unlist(app, &moved);
+    }
+    tell(&rep);
     Ok(rep)
 }
 
@@ -1053,9 +1193,18 @@ fn unbin(app: &App) -> Result<(usize, Option<String>), String> {
     let n = trashing::restore(&b.items)?;
     log::write("KOSZ", &format!("przywrócono do biblioteki plików {n}"));
     let mut warning = app.store.change_history(|h| b.gone.iter().for_each(|i| { h.remove(i); })).err();
+    // same RAW-y wracają do zdjęć, które przez ten czas mogły dostać inne oznaczenie
+    let now: HashMap<PathBuf, Mark> = if b.raws {
+        app.library.build(app);
+        lock(&app.library.view).sessions.iter().flat_map(|s| s.marks.iter().map(|(rel, m)| (s.root.join(rel), *m))).collect()
+    } else {
+        HashMap::new()
+    };
     let mut by: BTreeMap<&Path, Changes> = BTreeMap::new();
     for (root, files) in &b.shots {
-        by.entry(root).or_default().push((files[0].clone(), Some(placed(Mark::Drop, files))));
+        if let Some(mark) = if b.raws { now.get(&files[0]).copied() } else { Some(Mark::Drop) } {
+            by.entry(root).or_default().push((files[0].clone(), Some(placed(mark, files))));
+        }
     }
     for (root, changes) in by {
         if let Err(e) = app.store.place_marks(root, &changes) {
@@ -1165,6 +1314,28 @@ mod tests {
         assert_eq!(unbin(&app).unwrap(), (4, None));
         app.library.scan(&app);
         assert!(there() == [true; 5] && shown(Some(Mark::Drop)).len() == 2);
+
+        // same RAW-y z par: JPG zostaje razem ze swoim oznaczeniem, a „Do edycji” i sam JPG nie wchodzą w grę
+        let b: Vec<PathBuf> = ["x.jpg", "x.raf"].iter().map(|n| place.join("b").join(n)).collect();
+        app.store.place_marks(&place.join("b"), &[(b[0].clone(), Some(placed(Mark::Edit, &b)))]).unwrap();
+        app.library.build(&app);
+        let (pair, edit, single) = (shown(Some(Mark::Drop))[0], shown(Some(Mark::Edit))[0], shown(None)[0]);
+        for wrong in [edit, single] {
+            assert!(purge_raws(&app, &[pair, wrong]).is_err() && there() == [true; 5]);
+        }
+        let rep = purge_raws(&app, &[pair]).unwrap();
+        assert!(rep.moved.len() == 1 && rep.failed.is_empty() && rep.warnings.is_empty(), "{rep:?}");
+        assert_eq!((there(), shown(Some(Mark::Drop)).len()), ([true, false, true, true, true], 1));
+        // oznaczenie zmienione przed przywróceniem zostaje
+        let jpg = place.join("a").join("x.jpg");
+        app.store.place_marks(&place.join("a"), &[(jpg.clone(), Some(placed(Mark::Keep, std::slice::from_ref(&jpg))))]).unwrap();
+        assert_eq!(unbin(&app).unwrap(), (1, None));
+        app.library.scan(&app);
+        assert_eq!((there(), shown(Some(Mark::Keep)).len(), shown(Some(Mark::Drop)).len()), ([true; 5], 1, 0));
+        // RAW, którego JPG zniknął w międzyczasie, zostaje
+        std::fs::remove_file(&jpg).unwrap();
+        let rep = purge_raws(&app, &shown(Some(Mark::Keep))).unwrap();
+        assert!(rep.moved.is_empty() && rep.failed.len() == 1 && place.join("a").join("x.raf").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

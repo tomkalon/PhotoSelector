@@ -1,0 +1,190 @@
+//! Kopia danych programu w jednym pliku: ustawienia, oznaczenia, ulubione i lista folderów. Nigdy zdjęcia.
+use crate::library::{Index, Saved};
+use crate::moves::Lost;
+use crate::store::{self, History, Marks, Store};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::time::{Duration, UNIX_EPOCH};
+
+pub const SAVED: &str = "library.json";
+pub const INDEX: &str = "index.json";
+pub const SCORES: &str = "scores.json";
+pub const LOST: &str = "moves.json";
+const HISTORY: &str = "history.json";
+const LAST: &str = "last.txt";
+
+const PROGRAM: &str = "PhotoSelector";
+/// Podnieść, gdy starszy program nie poradzi sobie z nowym plikiem.
+const FORMAT: u32 = 1;
+
+/// Oceny z numerem sposobu oceniania.
+pub type Scores = (u32, BTreeMap<String, f32>);
+
+/// Oznaczenia jednego katalogu. Czas zmiany rozstrzyga, które są nowsze, gdy katalogi się pokrywają.
+#[derive(Serialize, Deserialize)]
+struct Page {
+    changed: u64,
+    marks: Marks,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Backup {
+    program: String,
+    format: u32,
+    /// Wersja programu, który zapisał kopię.
+    pub version: String,
+    /// Kiedy, w sekundach.
+    pub time: u64,
+    /// Ustawienia interfejsu, nazwa i treść.
+    pub settings: BTreeMap<String, String>,
+    pub library: Saved,
+    history: History,
+    pages: BTreeMap<String, Page>,
+    lost: Vec<Lost>,
+    index: Index,
+    scores: Scores,
+    last: Option<String>,
+}
+
+/// Tyle da się sprawdzić, zanim wiadomo, czy reszta pliku jest zrozumiała.
+#[derive(Deserialize)]
+struct Head {
+    program: String,
+    format: u32,
+}
+
+/// Nazwa pliku oznaczeń bez końcówki. Kopia mogła powstać poza programem, więc nie może wskazać innego miejsca.
+fn is_page(name: &str) -> bool {
+    name.len() == 16 && name.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+impl Backup {
+    /// Uszkodzony plik oznaczeń to błąd, żeby kopia nie była niepełna bez wiedzy użytkownika.
+    pub fn collect(store: &Store, library: Saved, settings: BTreeMap<String, String>, version: &str, time: u64) -> Result<Self, String> {
+        let mut pages = BTreeMap::new();
+        for (name, e) in store::files(&store.marks_dir()) {
+            let Some(id) = name.strip_suffix(".json").filter(|n| is_page(n)) else { continue };
+            let changed = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+            let Some(marks) = store.read_file(&format!("marks/{name}"))? else { continue };
+            pages.insert(id.to_string(), Page { changed, marks });
+        }
+        Ok(Self {
+            program: PROGRAM.into(), format: FORMAT, version: version.into(), time, settings, library, history: store.history()?, pages,
+            lost: store.read_file(LOST)?.unwrap_or_default(),
+            // z dysku da się je odtworzyć, więc uszkodzone nie przeszkadzają
+            index: store.read_file(INDEX).ok().flatten().unwrap_or_default(), scores: store.read_file(SCORES).ok().flatten().unwrap_or_default(),
+            last: std::fs::read_to_string(store.path(LAST)).ok(),
+        })
+    }
+    pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
+        serde_json::to_vec(self).map_err(|e| e.to_string())
+    }
+    pub fn read(data: &[u8]) -> Result<Self, String> {
+        const OTHER: &str = "To nie jest kopia danych PhotoSelectora albo plik jest uszkodzony.";
+        let head: Head = serde_json::from_slice(data).map_err(|_| OTHER)?;
+        if head.program != PROGRAM {
+            return Err(OTHER.into());
+        }
+        if head.format > FORMAT {
+            return Err("Tę kopię zapisała nowsza wersja programu. Najpierw zaktualizuj PhotoSelector.".into());
+        }
+        let b: Self = serde_json::from_slice(data).map_err(|e| format!("Plik z kopią jest uszkodzony: {e}"))?;
+        if !b.pages.keys().all(|n| is_page(n)) {
+            return Err("Plik z kopią jest uszkodzony.".into());
+        }
+        Ok(b)
+    }
+    /// Zdjęcia z oznaczeniem, każde raz, także gdy oznaczono je z kilku katalogów.
+    pub fn marked(&self) -> usize {
+        // ta sama nazwa, rozmiar i data to to samo zdjęcie widziane z innego katalogu
+        self.pages.values().flat_map(|p| &p.marks).map(|(rel, m)| {
+            let name = std::path::Path::new(rel).file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+            (name, match m { store::SavedMark::Shot { files, .. } => files.first().map(|f| (f.size, f.mtime)), store::SavedMark::Legacy(_) => None })
+        }).collect::<std::collections::BTreeSet<_>>().len()
+    }
+    /// Zastępuje dane programu tymi z kopii. Przy błędzie zostają dotychczasowe.
+    pub fn restore(&self, store: &Store) -> Result<(), String> {
+        fn json<T: Serialize>(v: &T) -> Result<Vec<u8>, String> {
+            serde_json::to_vec(v).map_err(|e| e.to_string())
+        }
+        let page = |id: &str| store.marks_dir().join(id).with_extension("json");
+        let extra: Vec<_> = store::files(&store.marks_dir()).filter_map(|(n, _)| n.strip_suffix(".json").filter(|n| is_page(n) && !self.pages.contains_key(*n)).map(page)).collect();
+        let mut files = vec![(store.path(SAVED), json(&self.library)?), (store.path(HISTORY), json(&self.history)?), (store.path(LOST), json(&self.lost)?),
+            (store.path(INDEX), json(&self.index)?), (store.path(SCORES), json(&self.scores)?)];
+        // zbędne pliki najpierw opróżniamy razem z resztą, a kasujemy dopiero po udanym zapisie całości
+        files.extend(extra.iter().map(|p| (p.clone(), b"{}".to_vec())));
+        for (id, p) in &self.pages {
+            files.push((page(id), json(&p.marks)?));
+        }
+        store.commit(files)?;
+        for p in extra {
+            let _ = std::fs::remove_file(p);
+        }
+        for (id, p) in &self.pages {
+            let _ = std::fs::File::options().write(true).open(page(id)).and_then(|f| f.set_modified(UNIX_EPOCH + Duration::from_millis(p.changed)));
+        }
+        if let Some(p) = &self.last {
+            store.set_last_root(std::path::Path::new(p));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{Fate, Mark, SavedMark};
+    use std::path::{Path, PathBuf};
+
+    fn fresh(name: &str) -> (PathBuf, Store) {
+        let dir = std::env::temp_dir().join(format!("photoselector-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        (dir.clone(), Store::new(dir).unwrap())
+    }
+    fn marks(key: &str, mark: Mark) -> Marks {
+        Marks::from([(key.into(), SavedMark::Legacy(mark))])
+    }
+
+    #[test]
+    fn copy_replaces_everything_and_keeps_the_order_of_changes() {
+        let ((a, from), (b, to)) = (fresh("kopia-a"), fresh("kopia-b"));
+        let (wide, narrow) = (Path::new("C:\\x"), Path::new("C:\\x\\Las"));
+        from.save_marks(narrow, &marks("1.jpg", Mark::Keep), []).unwrap();
+        from.save_marks(wide, &marks("Las\\1.jpg", Mark::Drop), []).unwrap();
+        // starszy zapis nie może po wczytaniu kopii wygrać z nowszym
+        let old = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        std::fs::File::options().write(true).open(from.marks_path(wide)).unwrap().set_modified(old).unwrap();
+        from.change_history(|h| { h.insert("ujęcie".into(), Fate::Edit); }).unwrap();
+        let library = Saved { places: vec![wide.into()], main: Some(wide.into()), ..Default::default() };
+        let settings = BTreeMap::from([("settings".to_string(), "{\"level\":2}".to_string())]);
+        let data = Backup::collect(&from, library.clone(), settings.clone(), "9.9.9", 5).unwrap().to_bytes().unwrap();
+
+        to.save_marks(Path::new("D:\\inne"), &marks("2.jpg", Mark::Edit), []).unwrap();
+        let copy = Backup::read(&data).unwrap();
+        assert_eq!((copy.version.as_str(), copy.time, copy.marked()), ("9.9.9", 5, 1));
+        assert_eq!(copy.settings, settings);
+        copy.restore(&to).unwrap();
+        assert_eq!(to.read_file::<Saved>(SAVED).unwrap(), Some(library));
+        assert_eq!(to.history().unwrap()["ujęcie"], Fate::Edit);
+        assert!(to.marks(Path::new("D:\\inne")).unwrap().is_empty() && !to.marks_path(Path::new("D:\\inne")).exists());
+        assert!(matches!(to.marks(narrow).unwrap()["1.jpg"], SavedMark::Legacy(Mark::Keep)));
+        assert_eq!(std::fs::metadata(to.marks_path(wide)).unwrap().modified().unwrap(), old);
+        assert!(std::fs::metadata(to.marks_path(narrow)).unwrap().modified().unwrap() > old);
+
+        // cudze, nowsze i podrobione pliki odrzucamy, zanim cokolwiek zmienią
+        for bad in ["", "{}", "[1]", r#"{"program":"Inny","format":1}"#] {
+            assert!(Backup::read(bad.as_bytes()).err().unwrap().starts_with("To nie jest"), "{bad}");
+        }
+        assert!(Backup::read(br#"{"program":"PhotoSelector","format":2}"#).err().unwrap().contains("nowsza wersja"));
+        assert!(Backup::read(&data[..data.len() / 2]).is_err());
+        let text = String::from_utf8(data).unwrap();
+        let id = from.marks_path(wide).file_stem().unwrap().to_string_lossy().into_owned();
+        assert!(Backup::read(text.replace(&id, "../../../history").as_bytes()).err().unwrap().contains("uszkodzony"));
+        // uszkodzonych oznaczeń nie pomijamy po cichu
+        std::fs::write(from.marks_path(wide), "{").unwrap();
+        assert!(Backup::collect(&from, Saved::default(), BTreeMap::new(), "", 0).is_err());
+        for d in [a, b] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+}
