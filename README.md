@@ -184,8 +184,15 @@ i rozmiarem plików. RAW-y zdjęć „Do edycji” i RAW-y bez JPG zostają zaws
 ## Kadrowanie JPG
 
 Przycisk kadrowania na dużym zdjęciu (**C**) otwiera podgląd: obrócone zdjęcie, jasny prostokąt
-z tym, co zostanie, i obok gotowy wynik. Program sam proponuje obrót i kadr, a Ty możesz przesunąć
-ramkę, zmienić proporcje i obrót (strzałki ← → co 0,1°) albo dobrać kadr od nowa (**A**).
+z tym, co zostanie, i obok gotowy wynik.
+
+Pod zdjęciem są gotowe propozycje: samo wyprostowanie, trójpodział, złoty podział, kompozycja centralna,
+ciaśniejszy kadr na ludziach, pion 4:5 i szeroki 16:9. Kliknięcie ustawia ramkę. Zieloną kropką program oznacza
+kadr, który poleca (klawisz **A** do niego wraca). Gdy zdjęcie jest już dobrze skadrowane, poleca **Bez zmian**.
+Zasady, której nie da się spełnić bez ucinania ludzi, nie ma na liście. Bez twarzy na zdjęciu program kieruje
+się miejscem, w którym jest najwięcej szczegółów, więc może źle wskazać temat.
+
+Każdy kadr możesz poprawić: przesunąć ramkę, zmienić proporcje i obrót (strzałki ← → co 0,1°).
 
 **Zapisz kopię** (Enter) tworzy obok oryginału nowy plik z dopiskiem `_kadr`, z zachowanymi danymi
 EXIF i profilem kolorów. Oryginał się nie zmienia. Kadr od razu dostaje ocenę i pojawia się obok oryginału, w tej samej

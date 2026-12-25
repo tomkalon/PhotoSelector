@@ -396,11 +396,23 @@ fn edit(turn: u64, id: usize, app: Shared) -> Result<(), String> {
 /// Propozycja kadru, liczona z podglądu dopiero po otwarciu kadrowania.
 #[tauri::command(async)]
 fn frame(turn: u64, id: usize, ratio: Option<f32>, pattern: crop::Pattern, app: Shared) -> Result<crop::Suggestion, String> {
-    let (root, file) = jpg(&app, turn, id)?;
+    let (img, tilt) = framed(&app, turn, id)?;
+    Ok(crop::suggest(&img, tilt, ratio, pattern))
+}
+
+/// Kadry do wyboru na pasku pod zdjęciem.
+#[tauri::command(async)]
+fn crop_ideas(turn: u64, id: usize, pattern: crop::Pattern, app: Shared) -> Result<crop::Ideas, String> {
+    let (img, tilt) = framed(&app, turn, id)?;
+    Ok(crop::ideas(&img, tilt, pattern))
+}
+
+/// Podgląd zdjęcia do kadrowania i przechył zmierzony przy ocenie.
+fn framed(app: &App, turn: u64, id: usize) -> Result<(photoselector_core::RgbImage, Option<f32>), String> {
+    let (root, file) = jpg(app, turn, id)?;
     let _task = log::task(format!("propozycja kadru {}", root.join(&file.rel).display()));
     let tilt = lock(&app.project).as_ref().filter(|_| app.turn.load(Ordering::SeqCst) == turn).and_then(|p| p.info.get(id)?.as_ref().map(|a| a.tilt));
-    let (img, _) = analyze::upright(&app.store.view(&root, &file)?.0)?;
-    Ok(crop::suggest(&img, tilt, ratio, pattern))
+    Ok((analyze::upright(&app.store.view(&root, &file)?.0)?.0, tilt))
 }
 
 #[derive(Serialize)]
@@ -711,7 +723,7 @@ fn main() {
                 });
             });
         })
-        .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, save_crop, light_plan, light_view, save_light, fullscreen, version, check_update, install_update, release_page, report, show_log,
+        .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, crop_ideas, save_crop, light_plan, light_view, save_light, fullscreen, version, check_update, install_update, release_page, report, show_log,
             library::library, library::library_refresh, library::library_add, library::library_main, library::library_remove, library::library_heart, library::library_star, library::library_shot, library::library_reveal, library::library_adopt, library::library_forget,
             library::transfer_check, library::transfer, library::transfer_undo, library::transfer_close, library::library_purge, library::library_purge_raws, library::library_restore, library::library_undrop,
             backup::backup_save, backup::backup_open, backup::backup_load,

@@ -325,10 +325,22 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 /* Kadrowanie: całe okno. Poza ramką zdjęcie jest przyciemnione. */
 #crop,#light{position:fixed;inset:0;z-index:25;display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:20px;padding:20px;background:#101114}
 #cropArea,#lightArea{min-height:0;padding:26px;border-radius:26px;overflow:hidden;background:#17181c}
+#cropLeft{min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:16px}
 #cropStage{position:relative;height:100%}
+#cropIdeas{display:flex;align-items:flex-start;gap:12px;padding:15px 18px 11px;border-radius:26px;overflow-x:auto;scrollbar-width:thin}
+#cropIdeas button{--tall:clamp(76px,13vh,190px);flex:var(--q) 1 0;min-width:max-content;max-width:calc(var(--q)*var(--tall));padding:0;background:none;color:#dcdee2;font-size:13px;font-weight:600;text-align:left;white-space:nowrap}
+#cropIdeas .shot{position:relative;display:block;width:100%;max-width:calc(var(--q)*var(--tall));aspect-ratio:var(--q);margin-bottom:8px;overflow:hidden;border-radius:12px;background:#26282e;box-shadow:0 0 0 1px rgba(255,255,255,.14)}
+#cropIdeas .shot img{position:absolute;max-width:none}
+#cropIdeas button:hover .shot{box-shadow:0 0 0 2px rgba(255,255,255,.5)}
+#cropIdeas button[aria-pressed=true]{color:#fff;font-weight:800}#cropIdeas button[aria-pressed=true] .shot{box-shadow:0 0 0 3px #fff}
+#cropIdeas button:focus-visible{outline:none}#cropIdeas button:focus-visible .shot{outline:2px solid #fff;outline-offset:4px}
+#cropIdeas .best::after{content:"";position:absolute;left:8px;top:8px;width:12px;height:12px;border-radius:50%;background:var(--keep);box-shadow:0 0 0 3px rgba(12,13,16,.6)}
+#cropIdeas button:disabled{opacity:.45}
 #cropPhoto,#cropFrame{position:absolute;left:50%;top:50%;max-width:none}
 #cropFrame{box-shadow:0 0 0 2px #fff,0 0 0 200vmax rgba(12,13,16,.7);cursor:move;touch-action:none}
 #cropFrame .thirds{position:absolute;inset:0;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);pointer-events:none}
+#cropFrame[data-rule=golden] .thirds{grid-template:38.2fr 23.6fr 38.2fr/38.2fr 23.6fr 38.2fr}
+#cropFrame[data-rule=center] .thirds{grid-template:1fr 1fr 0/1fr 1fr 0}
 #cropFrame .thirds i{box-shadow:0 0 0 .5px rgba(255,255,255,.5)}
 #cropFrame b{position:absolute;width:44px;height:44px;display:grid;place-items:center}
 #cropFrame b::after{content:"";width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.5)}
@@ -346,7 +358,9 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 #cropResult{position:relative;overflow:hidden;border-radius:6px;box-shadow:0 10px 30px rgba(0,0,0,.4)}
 #cropResult img{position:absolute;max-width:none}
 #cropSize{text-align:center}
-#cropSaid,#lightSaid{font-weight:600;min-height:41px}
+#lightSaid{font-weight:600;min-height:41px}
+#cropWhy{min-height:88px}#cropWhy div{display:flex;align-items:center;gap:10px;margin-bottom:3px}#cropPick{font-size:18px;letter-spacing:-.015em}
+#cropBest{height:24px;padding:0 11px;border-radius:12px;background:var(--keep);color:#0d2a1d;font-size:12px;font-weight:800;line-height:24px}#cropBest[hidden]{display:none}
 #crop .twin,#light .twin,#copy .twin{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 #crop .twin .soft,#light .twin .soft{height:40px;padding:0 8px;gap:8px}
 #crop label,#light label{display:flex;justify-content:space-between;font-weight:700}
@@ -356,7 +370,7 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 #crop .last,#light .last{margin-top:auto;display:grid;gap:10px}
 #crop .last .twin{grid-template-columns:1fr 1.6fr}
 #crop .last .twin button{height:52px;border-radius:26px;font-size:16px}
-@media(max-height:760px){#cropRoom{height:90px}#cropNote,#lightNote{display:none}#crop aside,#light aside{gap:9px}}
+@media(max-height:760px){#cropRoom{height:90px}#cropWhy{min-height:66px}#cropNote,#lightNote{display:none}#crop aside,#light aside{gap:9px}}
 #lightArea{position:relative;display:grid}
 #lightPhoto{width:100%;height:100%;min-height:0;object-fit:contain}
 #lightTag{position:absolute;left:40px;top:40px}

@@ -404,6 +404,114 @@ impl Scene {
         2.0 * cut + 0.8 * body + 1.6 * level + 0.6 * side + 0.7 * (0.72 - fill).max(0.0) + 0.35 * lost + 0.2 * (1.0 - zoom)
     }
 
+    /// Temat zdjęcia: środek twarzy, a bez ludzi miejsce, wokół którego skupiają się szczegóły.
+    fn subject(&self) -> (f32, f32) {
+        let mean = |points: &mut dyn Iterator<Item = (f32, f32, f32)>| {
+            let (x, y, n) = points.fold((0.0, 0.0, 0.0), |s, p| (s.0 + p.0 * p.2, s.1 + p.1 * p.2, s.2 + p.2));
+            if n > 0.0 { (x / n, y / n) } else { (0.0, 0.0) }
+        };
+        if self.faces.is_empty() {
+            mean(&mut self.interest.iter().map(|p| (p.0, p.1, p.2 * p.2)))
+        } else {
+            mean(&mut self.faces.iter().map(|f| (f[0], f[1], 1.0)))
+        }
+    }
+
+    /// Ile ważnych twarzy mieści się w całości, z miejscem na włosy i choć część ramion.
+    fn kept(&self, c: Area) -> usize {
+        self.faces.iter().filter(|&&[x, y, w, h]| x - 2.4 * w >= c[0] && x + 2.4 * w <= c[2] && y - 1.6 * h >= c[1] && y + 1.6 * h <= c[3]).count()
+    }
+
+    /// Najlepszy kadr z tematem dokładnie w jednym z miejsc `spots` (ułamki kadru i kara za gorsze miejsce).
+    /// `sizes` to najmniejszy i największy rozmiar względem całego zdjęcia. `None`, gdy taki kadr wychodzi poza zdjęcie.
+    fn place(&self, ratio: f32, spots: &[(f32, f32, f32)], sizes: [f32; 2]) -> Option<Area> {
+        let ((mw, mh), (sx, sy)) = (self.largest(ratio), self.subject());
+        let steps = ((sizes[1] - sizes[0]) / 0.02).round().max(0.0) as usize;
+        let mut best: Option<(f32, Area)> = None;
+        for k in (0..=steps).map(|i| sizes[1] - 0.02 * i as f32) {
+            let (hw, hh) = (mw * k, mh * k);
+            let (ex, ey) = self.turn.extent(hw, hh);
+            for &(fx, fy, worse) in spots {
+                let (x, y) = (sx + (1.0 - 2.0 * fx) * hw, sy + (1.0 - 2.0 * fy) * hh);
+                let (px, py) = self.turn.back(x, y);
+                if px.abs() + ex > self.w / 2.0 || py.abs() + ey > self.h / 2.0 {
+                    continue;
+                }
+                let area = [x - hw, y - hh, x + hw, y + hh];
+                let cost = self.cost(area, k * k) + worse;
+                if best.is_none_or(|b| cost < b.0) {
+                    best = Some((cost, area));
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    fn crop(&self, a: Area, angle: f32) -> Crop {
+        Crop { angle, x: (a[0] + a[2]) / 2.0 / self.w, y: (a[1] + a[3]) / 2.0 / self.h, w: (a[2] - a[0]) / self.w, h: (a[3] - a[1]) / self.h }
+    }
+
+    /// Kadry do wyboru dla zdjęcia o proporcjach `ratio`. Zasada, której nie da się spełnić bez ucinania ludzi, jest pomijana.
+    fn ideas(&self, ratio: f32, angle: f32) -> Ideas {
+        let people = !self.faces.is_empty();
+        let (mw, mh) = self.largest(ratio);
+        let whole = [-mw, -mh, mw, mh];
+        let all = self.kept(whole);
+        // człowiekowi zostawiamy głowę w górnej części kadru, widok może mieć temat także niżej
+        let rows = |line: f32| -> Vec<(f32, f32)> {
+            if people { vec![(line, 0.0), (0.42, 0.06), (0.47, 0.1)] } else { vec![(line, 0.0), (1.0 - line, 0.0), (0.5, 0.06)] }
+        };
+        let cross = |line: f32| -> Vec<(f32, f32, f32)> { [line, 1.0 - line].into_iter().flat_map(|x| rows(line).into_iter().map(move |(y, k)| (x, y, k))).collect() };
+        let middle: Vec<_> = if people { [0.38, 0.42, 0.46, 0.5].map(|y| (0.5, y, 0.0)).to_vec() } else { vec![(0.5, 0.5, 0.0)] };
+        let sizes = [if people { 0.56 } else { 0.66 }, 1.0];
+        let mut areas = Vec::new();
+        if angle != 0.0 {
+            areas.push((Kind::Level, Some(whole)));
+        }
+        areas.push((Kind::Thirds, self.place(ratio, &cross(1.0 / 3.0), sizes)));
+        areas.push((Kind::Golden, self.place(ratio, &cross(0.382), sizes)));
+        areas.push((Kind::Center, self.place(ratio, &middle, sizes)));
+        if let Some(p) = self.people() {
+            // tyle, żeby zmieścili się ludzie, ale nie mniej niż mniej więcej jedna dziesiąta zdjęcia
+            let k = (((p[2] - p[0]) / 2.0 / mw).max((p[3] - p[1]) / 2.0 / mh) * 1.04).max(0.32);
+            if k < 0.85 {
+                let near: Vec<_> = [0.5, 1.0 / 3.0, 2.0 / 3.0].into_iter().flat_map(|x| [1.0 / 3.0, 0.38, 0.44].map(|y| (x, y, 0.0))).collect();
+                areas.push((Kind::Close, self.place(ratio, &near, [k, (k + 0.1).min(0.9)])));
+            }
+        }
+        // format inny niż w zdjęciu; szeroki pas z pionowego zdjęcia to już prawie nic
+        let shape = |kind, r: f32| ((ratio - r).abs() > 0.03).then(|| self.compose(r, angle)).map(|c| {
+            let (x, y, w, h) = (c.x * self.w, c.y * self.h, c.w * self.w / 2.0, c.h * self.h / 2.0);
+            (kind, Some([x - w, y - h, x + w, y + h]))
+        });
+        areas.extend(shape(Kind::Tall, 0.8));
+        areas.extend(shape(Kind::Wide, 16.0 / 9.0).filter(|_| ratio > 1.0));
+
+        let (sx, sy) = self.subject();
+        let mut list: Vec<(Idea, f32)> = Vec::new();
+        for (kind, a) in areas.into_iter().filter_map(|(k, a)| Some((k, a?))) {
+            let crop = self.crop(a, angle);
+            let same = |b: &Crop| [crop.x - b.x, crop.y - b.y, crop.w - b.w, crop.h - b.h].iter().all(|v| v.abs() < 0.012);
+            if self.kept(a) < all || angle == 0.0 && same(&Crop::FULL) || list.iter().any(|i| same(&i.0.crop)) {
+                continue;
+            }
+            let spot = [(sx - a[0]) / (a[2] - a[0]), (sy - a[1]) / (a[3] - a[1])];
+            // inne proporcje to wybór użytkownika, a zbliżenie to inne zdjęcie, więc program sam ich nie poleca
+            let cost = if matches!(kind, Kind::Level | Kind::Thirds | Kind::Golden | Kind::Center) { self.cost(a, (a[2] - a[0]).powi(2) / (4.0 * mw * mw)) } else { f32::MAX };
+            list.push((Idea { kind, crop, spot }, cost));
+        }
+        let plain = self.cost(whole, 1.0) - self.gain();
+        let base = if angle == 0.0 { Kind::Keep } else { Kind::Level };
+        let best = list.iter().filter(|i| i.1 < plain).min_by(|a, b| a.1.total_cmp(&b.1)).map_or(base, |i| i.0.kind);
+        list.push((Idea { kind: Kind::Keep, crop: Crop::FULL, spot: [0.5, 0.5] }, f32::MAX));
+        Ideas { best, faces: self.faces.len(), list: list.into_iter().map(|i| i.0).collect() }
+    }
+
+    /// Drobna poprawa nie jest warta ruszania kadru, który wybrał fotograf.
+    fn gain(&self) -> f32 {
+        if self.faces.is_empty() && self.pattern == Pattern::Auto { 0.05 } else { 0.03 }
+    }
+
     /// Kadr o proporcjach `ratio`: szerokość do wysokości.
     fn compose(&self, ratio: f32, angle: f32) -> Crop {
         let (mw, mh) = self.largest(ratio);
@@ -433,11 +541,43 @@ impl Scene {
                 }
             }
         }
-        // drobna poprawa nie jest warta ruszania kadru, który wybrał fotograf
-        let least = if self.faces.is_empty() && self.pattern == Pattern::Auto { 0.05 } else { 0.03 };
-        let a = best.filter(|b| b.0 < plain - least).map_or([-mw, -mh, mw, mh], |b| b.1);
-        Crop { angle, x: (a[0] + a[2]) / 2.0 / self.w, y: (a[1] + a[3]) / 2.0 / self.h, w: (a[2] - a[0]) / self.w, h: (a[3] - a[1]) / self.h }
+        self.crop(best.filter(|b| b.0 < plain - self.gain()).map_or([-mw, -mh, mw, mh], |b| b.1), angle)
     }
+}
+
+/// Rodzaj propozycji kadru.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// Samo wyprostowanie.
+    Level,
+    Thirds,
+    Golden,
+    Center,
+    /// Ciaśniej na ludziach.
+    Close,
+    /// Pion 4:5.
+    Tall,
+    /// Szeroki 16:9.
+    Wide,
+    /// Zdjęcie bez zmian.
+    Keep,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Idea {
+    pub kind: Kind,
+    pub crop: Crop,
+    /// Miejsce tematu w tym kadrze, w ułamkach szerokości i wysokości.
+    pub spot: [f32; 2],
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Ideas {
+    /// Kadr, który program poleca. `Keep`, gdy zdjęcie jest już dobrze skadrowane.
+    pub best: Kind,
+    pub faces: usize,
+    pub list: Vec<Idea>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -453,18 +593,28 @@ pub struct Suggestion {
 /// `tilt` to przechył zmierzony przy ocenie. Podgląd różni się od oryginału na tyle, że drugi pomiar
 /// potrafi dać inny wynik i zdjęcie opisane jako krzywe nie byłoby prostowane.
 pub fn suggest(img: &RgbImage, tilt: Option<f32>, ratio: Option<f32>, pattern: Pattern) -> Suggestion {
+    let (scene, angle) = look(img, tilt, pattern);
+    let ratio = ratio.filter(|r| r.is_finite() && (0.2..=5.0).contains(r)).unwrap_or(img.width() as f32 / img.height() as f32);
+    // proporcje podajemy dla oryginału, a pomniejszony obraz różni się od nich o ułamek piksela
+    let c = scene.compose(ratio * (scene.w / scene.h) / (img.width() as f32 / img.height() as f32), angle);
+    let kept = scene.faces.iter().filter(|f| (f[0] - c.x * scene.w).abs() + f[2] <= c.w * scene.w / 2.0 && (f[1] - c.y * scene.h).abs() + f[3] <= c.h * scene.h / 2.0).count();
+    Suggestion { crop: c, faces: scene.faces.len(), kept }
+}
+
+/// Kilka kadrów do wyboru, według zasad kompozycji i w popularnych formatach. `tilt` jak w [`suggest`].
+pub fn ideas(img: &RgbImage, tilt: Option<f32>, pattern: Pattern) -> Ideas {
+    let (scene, angle) = look(img, tilt, pattern);
+    scene.ideas(scene.w / scene.h, angle)
+}
+
+fn look(img: &RgbImage, tilt: Option<f32>, pattern: Pattern) -> (Scene, f32) {
     let (w, h) = faces::input_size(img.width(), img.height());
     let small = shrink_rgb(img, w, h);
     let g = gray(&small);
     let angle = tilt.filter(|a| a.is_finite() && a.abs() <= MAX_TILT).unwrap_or_else(|| straighten(&g));
     // bez modelu zostaje kadrowanie według szczegółów
     let found = faces::detect(&small).unwrap_or_default();
-    let scene = Scene::new(&g, &found, angle, pattern);
-    let ratio = ratio.filter(|r| r.is_finite() && (0.2..=5.0).contains(r)).unwrap_or(img.width() as f32 / img.height() as f32);
-    // proporcje podajemy dla oryginału, a pomniejszony obraz różni się od nich o ułamek piksela
-    let c = scene.compose(ratio * (scene.w / scene.h) / (img.width() as f32 / img.height() as f32), angle);
-    let kept = scene.faces.iter().filter(|f| (f[0] - c.x * scene.w).abs() + f[2] <= c.w * scene.w / 2.0 && (f[1] - c.y * scene.h).abs() + f[3] <= c.h * scene.h / 2.0).count();
-    Suggestion { crop: c, faces: scene.faces.len(), kept }
+    (Scene::new(&g, &found, angle, pattern), angle)
 }
 
 /// Obrócony i przycięty obraz w oryginalnej rozdzielczości.
@@ -610,6 +760,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn ideas_follow_their_rules_and_never_cut_people() {
+        let g = analyze::gray(&building(3.0));
+        let face = |x: f32, y: f32| Face { x, y, w: 0.06, h: 0.1, eyes: [(x, y); 2], score: 0.9 };
+        for list in [vec![], vec![face(0.55, 0.45)], vec![face(0.05, 0.4), face(0.85, 0.45)], vec![face(0.45, 0.4), face(0.56, 0.42)]] {
+            for angle in [0.0, -3.0, 7.5] {
+                let s = Scene::new(&g, &list, angle, Pattern::Auto);
+                let r = s.ideas(1.5, angle);
+                assert!(r.list.iter().any(|i| i.kind == r.best) && r.list.last().unwrap().kind == Kind::Keep, "{r:?}");
+                assert_eq!(r.list.iter().any(|i| i.kind == Kind::Level), angle != 0.0);
+                let all = s.kept([-s.largest(1.5).0, -s.largest(1.5).1, s.largest(1.5).0, s.largest(1.5).1]);
+                for i in &r.list {
+                    let (c, near) = (i.crop, |t: f32| (i.spot[0] - t).abs().min((i.spot[0] - 1.0 + t).abs()) < 0.002);
+                    assert!(c.fits(900.0, 600.0), "{i:?}");
+                    let (x, y, w, h) = (c.x * 900.0, c.y * 600.0, c.w * 450.0, c.h * 300.0);
+                    assert!(i.kind == Kind::Keep || s.kept([x - w, y - h, x + w, y + h]) >= all, "{i:?}");
+                    match i.kind {
+                        Kind::Thirds => assert!(near(1.0 / 3.0), "{i:?}"),
+                        Kind::Golden => assert!(near(0.382), "{i:?}"),
+                        Kind::Center => assert!(near(0.5), "{i:?}"),
+                        Kind::Tall => assert!((w / h - 0.8).abs() < 0.01, "{i:?}"),
+                        Kind::Wide => assert!((w / h - 16.0 / 9.0).abs() < 0.01, "{i:?}"),
+                        Kind::Close => assert!(!list.is_empty() && c.w < 0.9, "{i:?}"),
+                        Kind::Level | Kind::Keep => {}
+                    }
+                }
+            }
+        }
+        // osoba na środku ma do wyboru wszystkie zasady
+        let kinds: Vec<_> = Scene::new(&g, &[face(0.47, 0.4)], 0.0, Pattern::Auto).ideas(1.5, 0.0).list.iter().map(|i| i.kind).collect();
+        assert_eq!(kinds, [Kind::Thirds, Kind::Golden, Kind::Center, Kind::Close, Kind::Tall, Kind::Wide, Kind::Keep]);
     }
 
     #[test]

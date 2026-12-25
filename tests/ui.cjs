@@ -345,6 +345,12 @@ async function extras(browser) {
       if (method === 'open') return { root: args.path, shots, turn: 1, errors: [], marks: {}, legacy: [], gone: [] };
       if (method === 'snapshot') return { turn: 1, info, failed: {}, series: args.level === 0 ? [[0], [1], [2]] : [window.grew ? [0, 3, 1, 2] : [0, 1, 2]] };
       if (method === 'charts') return { hist: [], map: [], cols: 0 };
+      if (method === 'crop_ideas') {
+        if (window.fail) throw new Error('test propozycji');
+        while (window.hold) await new Promise(r => setTimeout(r, 20));
+        const at = (kind, angle, x, y, w, h, spot = [.5, .5]) => ({ kind, crop: { angle, x, y, w, h }, spot });
+        return { best: window.fine ? 'keep' : 'level', faces: 1, list: [at('level', -2, 0, 0, .9, .9), at('thirds', -2, .1, 0, .7, .7, [1 / 3, 1 / 3]), at('golden', -2, .05, 0, .75, .75, [.382, .45]), at('center', -2, 0, 0, .8, .8), at('close', -2, 0, .1, .4, .4), at('tall', -2, 0, 0, .4, .75), at('wide', -2, 0, 0, .9, .7594), at('keep', 0, 0, 0, 1, 1)] };
+      }
       if (method === 'frame') return { crop: { angle: -2, x: 0, y: 0, w: .9, h: .9 }, faces: 3, kept: args.ratio === 1 ? 2 : 3 };
       if (method === 'light_plan') { const e = args.exposure ?? .5, v = t => t.own ?? { plain: 0, keep: -.4, auto: .3 }[t]; return { exposure: e, faces: 2, light: { exposure: e, highlights: v(args.tones.highlights), shadows: v(args.tones.shadows), saturation: 0 } }; }
       if (method === 'light_view') return new TextEncoder().encode('obraz').buffer;
@@ -439,6 +445,29 @@ async function extras(browser) {
   const crop = () => page.evaluate(() => ({ ...C.r, ok: inside(C.r) }));
   let c = await crop();
   near(c.a, -2); near(c.w / c.h, 1.5); assert.ok(c.ok);
+  // pasek propozycji: polecana jest wybrana, a klik ustawia ramkę, linie i proporcje
+  const idea = k => page.locator(`#cropIdeas [data-idea=${k}]`), picked = () => page.evaluate(() => [...document.querySelectorAll('#cropIdeas [aria-pressed=true]')].map(b => b.dataset.idea).join());
+  assert.deepEqual(await page.locator('#cropIdeas button').allTextContents(), ['Wyprostowane', 'Trójpodział', 'Złoty podział', 'Centralna', 'Bliżej', 'Pion 4:5', 'Szeroki 16:9', 'Bez zmian']);
+  assert.deepEqual([await picked(), await text('#cropPick'), await page.locator('#cropBest').isVisible(), await idea('level').getAttribute('aria-label')], ['level', 'Wyprostowane', true, 'Wyprostowane, polecany']);
+  await idea('thirds').click();
+  c = await crop();
+  near(c.w, 4200, 1); near(c.x, 600, 1); assert.ok(c.ok);
+  assert.deepEqual([await picked(), await text('#cropSaid'), await page.locator('#cropBest').isVisible()], ['thirds', 'Twarz jest na przecięciu linii trójpodziału. Wyprostowano o 2,0°.', false]);
+  // miniatura pokazuje dokładnie to, co ramka: zdjęcie w tej samej skali i miejscu
+  const mini = await page.evaluate(() => { const s = document.querySelector('[data-idea=thirds] .shot'), i = s.firstElementChild, k = s.clientWidth / C.r.w; return [i.offsetWidth / (C.W * k), i.offsetHeight / (C.H * k), i.offsetLeft / k, i.offsetTop / k]; });
+  near(mini[0], 1, .02); near(mini[1], 1, .02); near(mini[2], 4200 / 2 - 600, 40); near(mini[3], 2800 / 2, 40);
+  await idea('golden').click();
+  assert.ok((await text('#cropSaid')).startsWith('Twarz jest na linii złotego podziału') && await page.locator('#cropFrame').getAttribute('data-rule') === 'golden');
+  await idea('tall').click();
+  c = await crop();
+  near(c.w / c.h, .8);
+  assert.deepEqual([await page.locator('[data-ratio="1.25"]').getAttribute('aria-pressed'), await text('[data-ratio="1.25"]')], ['true', '4:5']);
+  await idea('wide').click();
+  assert.deepEqual([await page.locator('#cropRatios [aria-pressed=true]').textContent(), (await crop()).h < 3100], ['16:9', true]);
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/crop-ideas.png' });
+  // klawisz A wraca do polecanego kadru
+  await key('a');
+  assert.equal(await picked(), 'level');
   const frame = async () => page.locator('#cropFrame').boundingBox();
   const f = await frame();
   // ramka na ekranie jest prosta i ma proporcje kadru, a zdjęcie jest obrócone
@@ -448,6 +477,7 @@ async function extras(browser) {
   await page.mouse.down(); await page.mouse.move(f.x + 3000, f.y + 3000); await page.mouse.up();
   c = await crop();
   assert.ok(c.ok && c.x > 50 && c.y > 50);
+  assert.deepEqual([await picked(), await text('#cropPick')], ['', 'Twój kadr']);
   near(c.w, 5400, 1);
   const g = await frame();
   await page.mouse.move(g.x, g.y);
@@ -464,8 +494,38 @@ async function extras(browser) {
   await page.mouse.down(); await page.mouse.move(h.x + h.width / 2, h.y + 100); await page.mouse.up();
   c = await crop();
   near(c.w, small.w, 1); assert.ok(c.h < small.h && c.ok);
-  await page.click('#cropWhole');
-  assert.ok(await page.locator('#cropSave').isDisabled());
+  // „Bez zmian” zamyka okno i nic nie zapisuje
+  await idea('keep').click();
+  assert.deepEqual([await text('#cropSave'), await text('#cropNote')], ['Zostaw, jak jest', 'Zdjęcie się nie zmieni i nie powstanie żadna kopia.']);
+  await page.click('#cropSave');
+  assert.ok(await page.locator('#crop').isHidden());
+  assert.equal((await calls('save_crop')).length, 0);
+  // spóźnione propozycje nie nadpisują ręcznej zmiany
+  await page.evaluate(() => window.hold = true);
+  await key('c');
+  assert.ok(await page.locator('#cropIdeas button').first().isDisabled());
+  await page.locator('#cropAngle').fill('5');
+  await page.evaluate(() => window.hold = false);
+  await page.waitForSelector('#cropIdeas [data-idea=keep]');
+  near((await crop()).a, 5); assert.equal(await picked(), '');
+  await key('Escape');
+  // bez propozycji nadal można kadrować ręcznie
+  await page.evaluate(() => window.fail = true);
+  await key('c');
+  await page.waitForFunction(() => document.querySelector('#cropSaid').textContent.includes('test propozycji'));
+  assert.deepEqual(await page.locator('#cropIdeas button').allTextContents(), ['Bez zmian']);
+  await key('Escape');
+  // zdjęcie, w którym nie ma czego poprawiać
+  await page.evaluate(() => { window.fail = false; window.fine = true; });
+  await key('c');
+  await idea('level').waitFor();
+  assert.equal(await page.locator('#cropIdeas button').first().getAttribute('aria-label'), 'Bez zmian, polecany');
+  assert.ok(await picked() === 'keep' && (await text('#cropSaid')).startsWith('Ten kadr jest już dobry'));
+  await key('Enter');
+  assert.ok(await page.locator('#crop').isHidden());
+  await page.evaluate(() => window.fine = false);
+  await key('c');
+  await idea('level').waitFor();
   await page.click('[data-ratio="1"]');
   await page.waitForFunction(() => document.querySelector('#cropSaid').textContent.includes('2 z 3 twarzy'));
   assert.equal((await calls('frame')).at(-1).ratio, 1);

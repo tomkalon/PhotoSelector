@@ -83,23 +83,23 @@
 </div>
 <main id="page" hidden></main>
 <div id="crop" role="dialog" tabindex="-1" aria-modal="true" aria-label="Kadrowanie" hidden>
-  <div id="cropArea"><div id="cropStage">
+  <div id="cropLeft"><div id="cropArea"><div id="cropStage">
     <img id="cropPhoto" alt="" draggable="false">
     <div id="cropFrame" title="Przeciągnij, aby przesunąć kadr"><span class="thirds"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
       <b data-grip="-1 -1"></b><b data-grip="1 -1"></b><b data-grip="-1 1"></b><b data-grip="1 1"></b><b data-grip="0 -1"></b><b data-grip="0 1"></b><b data-grip="-1 0"></b><b data-grip="1 0"></b></div>
   </div></div>
+  <div id="cropIdeas" class="panel" role="group" aria-label="Propozycje kadru"></div></div>
   <aside class="panel">
     <div><h2>Kadrowanie</h2><p id="cropName" class="dim"></p></div>
     <div id="cropRoom" title="Tak będzie wyglądać zapisany plik"><div id="cropResult"><img alt="Podgląd wyniku" draggable="false"></div></div>
     <p id="cropSize" class="dim"></p>
-    <button id="cropAuto" class="soft" title="Zaproponuj kadr od nowa (A)">Dobierz automatycznie</button>
-    <p id="cropSaid" role="status"></p>
+    <div id="cropWhy"><div><h3 id="cropPick"></h3><span id="cropBest" hidden>Polecany</span></div><p id="cropSaid" role="status"></p></div>
     <label for="cropAngle"><span>Obrót</span><b id="cropAngleText"></b></label>
     <input id="cropAngle" type="range" min="-15" max="15" step="0.1" title="Strzałki ← → obracają o 0,1°. Dwa kliknięcia wracają do zera.">
     <div id="cropRatios" role="group" aria-label="Proporcje kadru"></div>
-    <div class="twin"><button id="cropSwap" class="soft"></button><button id="cropWhole" class="soft">Całe zdjęcie</button></div>
+    <button id="cropSwap" class="soft"></button>
     <div class="last"><p id="cropNote" class="dim"></p>
-      <div class="twin"><button id="cropCancel" class="soft" title="Zamknij bez zapisu (Esc)">Anuluj</button><button id="cropSave" class="main" title="Zapisz (Enter)">Zapisz kopię</button></div></div>
+      <div class="twin"><button id="cropCancel" class="soft" title="Zamknij bez zapisu (Esc)">Anuluj</button><button id="cropSave" class="main"></button></div></div>
   </aside>
 </div>
 <div id="light" role="dialog" tabindex="-1" aria-modal="true" aria-label="Światło" hidden>
