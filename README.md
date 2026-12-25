@@ -186,7 +186,8 @@ Strzałki ← → krążą po zdjęciach serii, także po wersjach zwiniętych w
 do następnego zdjęcia bez decyzji, także w dalszych seriach, i pomija zostawione, odrzucone i do edycji. **F** pokazuje
 samo zdjęcie na całym ekranie, w porównaniu oba. Esc wraca do okna. **K** oznacza zdjęcie do
 zachowania, **E** do edycji, **Delete** odrzuca, **Z** cofa ostatnią zmianę. Te i pozostałe klawisze,
-poza strzałkami, F11 i Esc, można zmienić w ustawieniach.
+razem ze strzałkami, można zmienić w ustawieniach. Stałe są tylko F11 i Esc. Zmiana strzałek dotyczy selekcji:
+w bibliotece, przy kadrowaniu i na suwakach działają zawsze tak samo.
 
 - **Zostaw najlepsze, resztę odrzuć** (Enter) zostawia najlepsze zdjęcie i równorzędne z nim, odrzuca
   resztę i przechodzi do następnej nieprzejrzanej serii.

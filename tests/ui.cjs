@@ -498,6 +498,29 @@ async function extras(browser) {
   await page.click('[data-ask=edit]');
   await key('Escape');
   assert.equal(await page.evaluate(() => S.keys.edit), 'e');
+  // strzałki też: nowy klawisz przejmuje ruch, dawna strzałka nic nie robi, a zajęta zamienia się miejscami
+  assert.deepEqual(await page.evaluate(() => ['right', 'left', 'down', 'up'].map(hint)), ['→', '←', '↓', '↑']);
+  await page.click('[data-ask=right]'); await key('j');
+  await page.click('[data-ask=left]'); await key('ArrowUp');
+  assert.deepEqual(await page.evaluate(() => ['right', 'left', 'down', 'up'].map(a => S.keys[a])), ['j', 'arrowup', 'arrowdown', 'arrowleft']);
+  assert.ok((await text('#keyhelp')).includes('poprzednia seria'));
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) { await page.locator('[data-ask=up]').scrollIntoViewIfNeeded(); await page.screenshot({ path: 'target/klawisze.png' }); }
+  await page.click('#more');
+  const place = () => page.evaluate(() => S.cur), from = await place();
+  await key('ArrowRight'); assert.equal(await place(), from);
+  await key('j'); assert.notEqual(await place(), from);
+  await key('ArrowUp'); assert.equal(await place(), from);
+  // po ponownym wczytaniu ustawień zostają, a ustawienia sprzed tej zmiany dostają zwykłe strzałki
+  assert.deepEqual(await page.evaluate(() => {
+    const now = S.keys, saved = localStorage.getItem('settings'), { right, left, down, up, ...old } = DEFAULTS.keys, seen = [];
+    S.keys = { ...DEFAULTS.keys }; recall(); seen.push(S.keys.right, S.keys.left);
+    localStorage.setItem('settings', JSON.stringify({ keys: { ...old, drop: 'j' } })); S.keys = { ...DEFAULTS.keys }; recall(); seen.push(S.keys.drop, S.keys.right, S.keys.left);
+    localStorage.setItem('settings', saved); S.keys = now; return seen;
+  }), ['j', 'arrowup', 'j', 'arrowright', 'arrowleft']);
+  await page.click('#more');
+  await page.click('[data-ask=right]'); await key('ArrowRight');
+  await page.click('[data-ask=left]'); await key('ArrowLeft');
+  assert.deepEqual(await page.evaluate(() => ['right', 'left', 'down', 'up'].map(hint)), ['→', '←', '↓', '↑']);
   await page.click('#more');
   await key('k');
   await page.waitForSelector('#pick:enabled');
@@ -941,6 +964,12 @@ async function versions(browser) {
   await page.setViewportSize({ width: 1440, height: 900 }); await at(() => render());
   await beside(page, shot);
 
+  // serie też można przełączać własnymi klawiszami
+  const row = () => at(() => shown().indexOf(current())), start = await row();
+  await at(() => { S.keys = { ...S.keys, down: 'n', up: 'arrowdown' }; });
+  await page.keyboard.press('n'); assert.equal(await row(), start + 1);
+  await page.keyboard.press('ArrowDown'); assert.equal(await row(), start);
+  await at(() => { S.keys = { ...DEFAULTS.keys }; });
   // długa seria: kopia bez oryginału jest zwykłym zdjęciem
   await page.keyboard.press('ArrowDown');
   assert.deepEqual((await strip()).slice(-3), ['A3_korekta', 'A2', 'A2_korekta']);

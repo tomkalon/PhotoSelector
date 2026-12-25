@@ -8,7 +8,7 @@ const mb = n => n >= 1e9 ? decimal(n / 1e9) + ' GB' : n >= 1e6 ? decimal(n / 1e6
 const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c);
 
 /** Zapamiętywane między uruchomieniami. Pojedyncza wartość spoza listy nie psuje pozostałych. */
-const DEFAULTS = { sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+const DEFAULTS = { sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
 /** @type {SelectionState} */
 const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
@@ -778,9 +778,9 @@ function reset() {
   showOnly(S.show);
   refresh().catch(showError);
 }
-const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', next: 'następne bez decyzji', zoom: 'powiększ', info: 'napisy na zdjęciach', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło', color: 'styl i kolor', sign: 'znak wodny', title: 'okładka sesji', solo: 'samo zdjęcie' };
-const FIXED = { '← →': 'każde zdjęcie serii', '↑ ↓': 'seria', F11: 'całe okno' };
-const NAMES = { ' ': 'Spacja', delete: 'Del', enter: 'Enter', backspace: 'Backspace', insert: 'Ins', pageup: 'PgUp', pagedown: 'PgDn', home: 'Home', end: 'End' };
+const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', next: 'następne bez decyzji', zoom: 'powiększ', info: 'napisy na zdjęciach', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło', color: 'styl i kolor', sign: 'znak wodny', title: 'okładka sesji', solo: 'samo zdjęcie', right: 'następne w serii', left: 'poprzednie w serii', down: 'następna seria', up: 'poprzednia seria' };
+const FIXED = { F11: 'całe okno' };
+const NAMES = { ' ': 'Spacja', delete: 'Del', enter: 'Enter', backspace: 'Backspace', insert: 'Ins', pageup: 'PgUp', pagedown: 'PgDn', home: 'Home', end: 'End', arrowright: '→', arrowleft: '←', arrowdown: '↓', arrowup: '↑' };
 const hint = action => NAMES[S.keys[action]] ?? S.keys[action].toUpperCase();
 /** Klawisz, który można przypisać. Pozostałe mają stałe znaczenie w programie, w oknie albo w systemie. */
 const usable = k => k in NAMES || k.length === 1;
@@ -816,13 +816,13 @@ function step(d, toFree = false) {
     if (id != null) { S.cur = id; return; }
   }
 }
-/** Zdjęcia serii dla strzałek ← →. Ze stosu najpierw wersja z wierzchu, a potem te schowane pod nią. */
+/** Zdjęcia serii w kolejności przechodzenia (domyślnie strzałki ← →). Ze stosu najpierw wersja z wierzchu, a potem te schowane pod nią. */
 const route = series => units(series).flatMap(u => {
   if (u.length < 2 || !isFolded(keyOf(u))) return u;
   const top = front(u.map(id => S.shots[id]), keyOf(u), x => markOf(x.id) === 'drop').id;
   return [top, ...u.filter(id => id !== top)];
 });
-/** Strzałki ← → krążą po serii, żeby dało się porównywać na przemian. Serię zmieniają ↑ ↓, a także ← →, gdy ma jedno zdjęcie. */
+/** Krąży po serii (domyślnie ← →), żeby dało się porównywać na przemian. Gdy seria ma jedno zdjęcie, przechodzi do sąsiedniej. */
 function move(d) {
   const s = current(), l = S.view === 'two' ? ranked(s) : route(s), n = l[(l.indexOf(S.cur) + d + l.length) % l.length];
   if (l.length < 2) step(d); else show(n);
@@ -1079,8 +1079,9 @@ document.addEventListener('keydown', e => {
   if ((S.view !== 'one' && S.view !== 'two') || S.cur == null) return;
   const own = Object.keys(S.keys).find(a => S.keys[a] === k);
   const decide = { keep: () => keep(S.cur), edit: () => toEdit(S.cur), drop: () => drop(S.cur), best, weaker, all: dropAll, next: nextFree };
-  const act = { arrowright: () => move(1), arrowleft: () => move(-1), arrowdown: () => { step(1); render(); }, arrowup: () => { step(-1); render(); } }[k]
-    ?? (own && (() => e.repeat || (decide[own] ?? (() => toggle(own)))()));
+  // przytrzymany klawisz przewija zdjęcia, a każda inna czynność wykonuje się raz
+  const go = { right: () => move(1), left: () => move(-1), down: () => { step(1); render(); }, up: () => { step(-1); render(); } }[own];
+  const act = go ?? (own && (() => e.repeat || (decide[own] ?? (() => toggle(own)))()));
   if (!act || ((k === ' ' || k === 'enter') && e.target.closest('button,input,summary'))) return;
   e.preventDefault(); act();
 });

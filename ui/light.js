@@ -378,7 +378,8 @@ document.addEventListener('keydown', e => {
   if (L?.gone && !L.wait && e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); return undoLut(); }
   if (!L || L.wait || e.ctrlKey || e.altKey || e.metaKey) return;
   const k = e.key.toLowerCase(), act = { escape: closeLight, enter: () => saveLight('keep'), a: autoLight, ' ': () => holdLight(true), [S.keys.light]: () => showTab('light'), [S.keys.color]: () => showTab('color') }[k];
-  if (!act || k === 'enter' && e.target.closest('button') || k === ' ' && e.target.closest('button:not(#lightHold)')) return;
+  // strzałki przypisane do skrótów nie zabierają ich suwakom
+  if (!act || k.startsWith('arrow') && e.target.tagName === 'INPUT' || k === 'enter' && e.target.closest('button') || k === ' ' && e.target.closest('button:not(#lightHold)')) return;
   e.preventDefault(); if (!e.repeat) act();
 });
 document.addEventListener('keyup', e => { if (e.key === ' ' && L?.hold) { e.preventDefault(); holdLight(false); } });
