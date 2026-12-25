@@ -53,6 +53,33 @@ async function panel(page, key) {
   await key('z'); await page.waitForSelector('#pick:enabled');
 }
 
+/** Panel oceny z kompletem miar w wielu rozmiarach: nic nie jest ucięte bez możliwości przewinięcia, a nazwy i punkty się nie łamią. */
+async function measures(page) {
+  const [seen, bad] = await page.evaluate(() => {
+    const old = [S.view, S.info, S.use, S.win], box = document.querySelector('#score'), bad = [];
+    let seen = 0;
+    S.info = S.info.map(a => ({ ...a, sharp: 71, expo: 99, clarity: 62, frame: 100, face: 88, faces: 1, tilt: 0, cut: 0, spot: [.5, .5] }));
+    S.use = Object.fromEntries(Object.keys(S.use).map(k => [k, true])); S.win = { ...S.win, open: false };
+    for (const v of ['one', 'two']) {
+      S.view = v; render();
+      for (const w of [250, 300, 340, 440, 570, 700, 860, 1300, 1590]) for (const h of [130, 150, 168, 200, 240, 300, 380, 450]) {
+        box.style.cssText = `position:fixed;left:0;top:0;width:${w}px;height:${h}px`;
+        const el = document.querySelector('#sheet'), rows = [...el.querySelectorAll('.bars>div')], at = el.getBoundingClientRect(), over = el.scrollHeight - el.clientHeight;
+        el.scrollTop = 0;
+        const first = rows[0].getBoundingClientRect().top - at.top, last = at.bottom - rows.at(-1).getBoundingClientRect().bottom, why = [];
+        if (rows.length !== 6) why.push(`miar ${rows.length}`);
+        if (first < 0) why.push('ucięta góra');
+        if (over > 0 && getComputedStyle(el).overflowY !== 'auto') why.push('bez przewijania');
+        if (v === 'two' && w >= 440 && h >= 150 && last < 0) why.push(`brakuje ${Math.round(-last)} px`);
+        for (const x of rows.flatMap(r => [...r.children])) { const g = document.createRange(); g.selectNodeContents(x); if (x.offsetWidth && x.textContent && g.getClientRects().length > 1) why.push('łamie się ' + x.textContent); }
+        seen++; if (why.length) bad.push(`${v} ${w}×${h}: ${why.join(', ')}`);
+      }
+    }
+    box.style.cssText = ''; [S.view, S.info, S.use, S.win] = old; render();
+    return [seen, bad];
+  });
+  assert.deepEqual([seen, bad], [144, []]);
+}
 /** Porównanie: nic nie leży na zdjęciach ani na sobie, w różnych oknach i proporcjach. */
 async function beside(page, shot) {
   await page.click('[data-view=two]');
@@ -963,6 +990,7 @@ async function versions(browser) {
   }
   await page.setViewportSize({ width: 1440, height: 900 }); await at(() => render());
   await beside(page, shot);
+  await measures(page);
 
   // serie też można przełączać własnymi klawiszami
   const row = () => at(() => shown().indexOf(current())), start = await row();

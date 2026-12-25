@@ -300,7 +300,7 @@ figure{margin:0;flex:1;position:relative;container-type:size}
 .ring svg{width:100%;height:100%;stroke-width:18}
 .ring b{position:absolute;inset:0;display:grid;place-items:center;font-size:46px;letter-spacing:-.05em}
 .bars{display:grid;gap:11px}
-.bars>div{display:grid;grid-template-columns:78px minmax(0,1fr) 28px;align-items:center;gap:8px}
+.bars>div{display:grid;grid-template-columns:90px minmax(0,1fr) 28px;align-items:center;gap:8px}
 .bars b{text-align:right}
 .good{--a:#25b87d;--b:#8af0c0}.mid{--a:#f0a020;--b:#ffe08a}.bad{--a:#f0523f;--b:#ff9a86}
 .bars i{background:linear-gradient(90deg,var(--a),var(--b))}
@@ -312,7 +312,7 @@ figure{margin:0;flex:1;position:relative;container-type:size}
 #sheet .versus{grid-template-columns:1fr 1fr 32px}
 .duo .ring b{font-size:36px}
 .versus>.bars,.both{grid-column:1/-1}
-.versus .bars>div{grid-template-columns:28px minmax(0,1fr) 78px minmax(0,1fr) 28px}
+.versus .bars>div{grid-template-columns:28px minmax(0,1fr) 90px minmax(0,1fr) 28px}
 .versus .bars span:not(.well){text-align:center}
 .versus .bars b:last-child{text-align:left}
 .versus .well:nth-of-type(1){direction:rtl}
@@ -346,17 +346,18 @@ summary{cursor:pointer;font-weight:700}
 }
 /* niski panel */
 @container (max-height:419px){
-  .sheet{overflow:hidden;mask-image:none}
+  /* skrót ma się mieścić cały, a gdy panel jest na to za niski, przewija się zamiast ucinać */
+  .sheet{mask-image:none}
   .extra{display:none}
-  .rate{height:100%;padding:16px 20px;justify-content:space-between;gap:10px}
+  .rate{min-height:100%;padding:clamp(8px,6cqh,16px) 20px;justify-content:space-between;gap:10px}
   .top{grid-template-columns:auto minmax(0,1fr);padding-right:46px}
   .rate .ring{width:104px;margin:0}.rate .ring b{font-size:40px}
-  .bars{gap:9px}
+  .bars{gap:clamp(2px,3.6cqh,9px);line-height:1.25}
   .why p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
   .why svg{height:34px;margin-top:8px}
-  #sheet .versus{height:100%;padding:16px 68px 16px 24px;grid-template-columns:auto auto minmax(0,1fr);align-content:center;gap:20px}
+  #sheet .versus{min-height:100%;padding:clamp(8px,6cqh,16px) 68px clamp(8px,6cqh,16px) 24px;grid-template-columns:auto auto minmax(0,1fr);align-content:center;gap:20px}
   .duo .ring{width:min(96px,52cqh)}.duo .ring b{font-size:32px}
-  .versus>.bars{grid-column:auto;gap:13px}
+  .versus>.bars{grid-column:auto;gap:clamp(2px,3.6cqh,13px)}
   .both{display:none}
 }
 @container (min-width:560px) and (max-height:419px){
@@ -365,7 +366,7 @@ summary{cursor:pointer;font-weight:700}
   .rate>.top{flex:1.35}
   #sheet .top{padding-right:0}
   .rate .ring{width:min(136px,100cqh - 36px)}.rate .ring b{font-size:52px}
-  .rate .bars{gap:13px}
+  .rate .bars{gap:clamp(2px,3.6cqh,13px)}
   .why p{font-size:16px;-webkit-line-clamp:3}
   .why svg{height:min(90px,38cqh)}
 }
@@ -383,21 +384,21 @@ summary{cursor:pointer;font-weight:700}
   .rate{justify-content:center;padding:10px 14px}
 }
 @container (max-width:310px) and (max-height:419px){
-  .top{gap:12px}
+  .top{grid-template-columns:minmax(0,1fr);gap:12px;padding-right:0}
+  .rate .ring{margin:0 auto}
   .rate .ring{width:64px}.rate .ring b{font-size:24px}
-  .rate .bars>div{grid-template-columns:minmax(0,1fr) 24px}
+  .rate .bars>div{grid-template-columns:minmax(0,1fr) 30px}
   .rate .bars{gap:5px}
   .rate .bars .well{display:none}
 }
 @container (max-width:500px) and (max-height:419px){
-  #sheet .versus{gap:12px;padding:12px 62px 12px 14px}
+  #sheet .versus{gap:12px;padding:clamp(8px,6cqh,12px) 62px clamp(8px,6cqh,12px) 14px}
   .duo .ring{width:60px}.duo .ring b{font-size:23px}
   .versus .well{display:none}
-  .versus .bars>div{grid-template-columns:24px minmax(0,1fr) 24px}
+  .versus .bars>div{grid-template-columns:30px minmax(0,1fr) 30px}
 }
 @container (max-width:360px) and (max-height:419px){
-  .sheet{overflow-y:auto}
-  #sheet .versus{height:auto;min-height:100%;grid-template-columns:1fr 1fr 32px;padding:14px}
+  #sheet .versus{grid-template-columns:1fr 1fr 32px;padding:14px}
   .versus>.bars{grid-column:1/-1;gap:9px}
 }
 @container (min-height:270px) and (max-height:419px) and (min-width:461px){
