@@ -51,20 +51,22 @@ impl Color {
     pub fn grade(&self, lut: Option<&Cube>) -> Grade {
         let styled = !self.style.is_empty() && self.power > 0.0;
         let plain = [self.warm, self.tint, self.contrast, self.saturation].iter().all(|v| *v == 0.0);
-        let cube = (styled || !plain).then(|| Baked::new(|c| {
-            let mut c = c;
-            if self.warm != 0.0 || self.tint != 0.0 {
-                c = balance(c, self.warm, self.tint);
-            }
-            if self.contrast != 0.0 {
-                c = c.map(|v| curve(v, self.contrast));
-            }
-            if styled {
-                let s = lut.map_or_else(|| style(&self.style, c), |l| l.at(c));
-                c = std::array::from_fn(|i| c[i] + (s[i] - c[i]) * self.power);
-            }
-            saturated(c, self.saturation)
-        }));
+        let cube = (styled || !plain).then(|| {
+            Baked::new(|c| {
+                let mut c = c;
+                if self.warm != 0.0 || self.tint != 0.0 {
+                    c = balance(c, self.warm, self.tint);
+                }
+                if self.contrast != 0.0 {
+                    c = c.map(|v| curve(v, self.contrast));
+                }
+                if styled {
+                    let s = lut.map_or_else(|| style(&self.style, c), |l| l.at(c));
+                    c = std::array::from_fn(|i| c[i] + (s[i] - c[i]) * self.power);
+                }
+                saturated(c, self.saturation)
+            })
+        });
         Grade { cube, clarity: self.clarity, vignette: self.vignette }
     }
 }
@@ -117,7 +119,9 @@ fn saturate(c: &mut [f32; 3], s: f32) {
     if top - low < 1e-5 {
         return;
     }
-    let k = if s < 0.0 { 1.0 + s } else {
+    let k = if s < 0.0 {
+        1.0 + s
+    } else {
         // największe wzmocnienie, przy którym kolor jeszcze się mieści
         let most = ((1.0 - y) / (top - y)).min(y / (y - low)).max(1.0);
         let room = 1.0 - 1.0 / most;
@@ -180,10 +184,18 @@ pub fn auto(img: &RgbImage) -> Color {
     let [warm, pink] = cast(&small).unwrap_or_default();
     let mut tones: Vec<f32> = small.pixels().map(|p| luma(&p.0)).collect();
     let undo = |cast: f32, ok: f32, unit: f32, most: f32| (-cast.signum() * (cast.abs() - ok).max(0.0) * 0.6 / unit).clamp(-most, most);
-    let mut at = |q: f32| { let i = ((tones.len() - 1) as f32 * q) as usize; *tones.select_nth_unstable_by(i, f32::total_cmp).1 };
+    let mut at = |q: f32| {
+        let i = ((tones.len() - 1) as f32 * q) as usize;
+        *tones.select_nth_unstable_by(i, f32::total_cmp).1
+    };
     let range = at(0.98) - at(0.02);
     let round = |v: f32| if v.abs() < 0.03 { 0.0 } else { (v * 100.0).round() / 100.0 };
-    Color { warm: round(undo(warm, 0.25, 0.8, 0.4)), tint: round(undo(pink, 0.12, 0.64, 0.4)), contrast: round((0.72 - range).clamp(0.0, 0.4)), ..Color::default() }
+    Color {
+        warm: round(undo(warm, 0.25, 0.8, 0.4)),
+        tint: round(undo(pink, 0.12, 0.64, 0.4)),
+        contrast: round((0.72 - range).clamp(0.0, 0.4)),
+        ..Color::default()
+    }
 }
 
 /// Punkty krzywej oraz początek i koniec jej zakresu.
@@ -231,13 +243,18 @@ impl Baked {
 
     fn new(f: impl Fn([f32; 3]) -> [f32; 3] + Sync) -> Self {
         let at = |i: usize| i as f32 / Self::TOP;
-        Self((0..SIDE * SIDE).into_par_iter().flat_map_iter(|i| {
-            let f = &f;
-            (0..SIDE).map(move |r| {
-                let [r, g, b] = f([at(r), at(i % SIDE), at(i / SIDE)]).map(|v| v.clamp(0.0, 1.0) * 255.0);
-                [r, g, b, 0.0]
-            })
-        }).collect())
+        Self(
+            (0..SIDE * SIDE)
+                .into_par_iter()
+                .flat_map_iter(|i| {
+                    let f = &f;
+                    (0..SIDE).map(move |r| {
+                        let [r, g, b] = f([at(r), at(i % SIDE), at(i / SIDE)]).map(|v| v.clamp(0.0, 1.0) * 255.0);
+                        [r, g, b, 0.0]
+                    })
+                })
+                .collect(),
+        )
     }
 
     /// Poziomy JPG dla jasności kanałów od 0 do `TOP`.
@@ -327,7 +344,13 @@ impl Cube {
             return Err("Plik LUT ma nieprawidłowy zakres.".into());
         }
         let table = rows.split_off(first);
-        Ok(Self { n: size[1].unwrap_or(0), table, from: b.0, unit: std::array::from_fn(|i| 1.0 / (b.1[i] - b.0[i])), first: (first > 0).then_some((rows, a.0, a.1)) })
+        Ok(Self {
+            n: size[1].unwrap_or(0),
+            table,
+            from: b.0,
+            unit: std::array::from_fn(|i| 1.0 / (b.1[i] - b.0[i])),
+            first: (first > 0).then_some((rows, a.0, a.1)),
+        })
     }
 }
 
@@ -412,7 +435,14 @@ mod tests {
     fn wheel() -> RgbImage {
         RgbImage::from_fn(256, 96, |x, y| {
             let v = x as u8;
-            image::Rgb(match y / 16 { 0 => [v; 3], 1 => [v, v / 2, v / 3], 2 => [v / 3, v, v / 2], 3 => [v / 2, v / 3, v], 4 => [255, v, v / 2], _ => [v, 90, 200] })
+            image::Rgb(match y / 16 {
+                0 => [v; 3],
+                1 => [v, v / 2, v / 3],
+                2 => [v / 3, v, v / 2],
+                3 => [v / 2, v / 3, v],
+                4 => [255, v, v / 2],
+                _ => [v, 90, 200],
+            })
         })
     }
     fn done(c: &Color, lut: Option<&Cube>) -> RgbImage {
@@ -490,7 +520,10 @@ mod tests {
     /// Tablica zamiast dokładnego wzoru może się pomylić najwyżej o tyle, ile nie widać.
     #[test]
     fn the_table_is_precise() {
-        for c in [Color { warm: 0.7, contrast: 0.8, saturation: 0.5, ..Color::default() }, Color { tint: -0.8, contrast: -0.7, saturation: -0.4, ..Color::default() }] {
+        for c in [
+            Color { warm: 0.7, contrast: 0.8, saturation: 0.5, ..Color::default() },
+            Color { tint: -0.8, contrast: -0.7, saturation: -0.4, ..Color::default() },
+        ] {
             let exact = |p: [f32; 3]| saturated(balance(p, c.warm, c.tint).map(|v| curve(v, c.contrast)), c.saturation);
             let cube = c.grade(None).cube.unwrap();
             let (mut worst, mut sum, mut n) = (0.0f32, 0.0f32, 0.0f32);
@@ -520,8 +553,16 @@ mod tests {
         assert!([0.0, 0.5, 0.9].iter().zip(v).all(|(a, b)| (a - b).abs() < 1e-5), "{v:?}");
         // wartości poza zakresem nie wychodzą poza tablicę
         assert_eq!(c.at([-1.0, 2.0, 0.0]), [0.0, 1.0, 0.0]);
-        for (bad, why) in [("", "nie jest"), ("tekst\nbez liczb", "nie jest"), ("LUT_3D_SIZE 2\n0 0 0", "niepełny"), ("LUT_3D_SIZE 200", "za duży"), ("LUT_3D_SIZE 1", "wiersz 1"),
-            ("LUT_3D_SIZE 2\n0 0", "wiersz 2"), ("LUT_3D_SIZE 2\n0 0 nan", "wiersz 2"), ("LUT_1D_SIZE 2\nDOMAIN_MAX 0 0 0\n0 0 0\n1 1 1", "zakres")] {
+        for (bad, why) in [
+            ("", "nie jest"),
+            ("tekst\nbez liczb", "nie jest"),
+            ("LUT_3D_SIZE 2\n0 0 0", "niepełny"),
+            ("LUT_3D_SIZE 200", "za duży"),
+            ("LUT_3D_SIZE 1", "wiersz 1"),
+            ("LUT_3D_SIZE 2\n0 0", "wiersz 2"),
+            ("LUT_3D_SIZE 2\n0 0 nan", "wiersz 2"),
+            ("LUT_1D_SIZE 2\nDOMAIN_MAX 0 0 0\n0 0 0\n1 1 1", "zakres"),
+        ] {
             assert!(Cube::parse(bad).err().unwrap().contains(why), "{bad}: {:?}", Cube::parse(bad).err());
         }
     }
@@ -567,12 +608,14 @@ mod tests {
 
     #[test]
     fn automatic_colour_fixes_only_clear_problems() {
-        let photo = |cast: [f32; 3], low: f32, high: f32| RgbImage::from_fn(300, 200, |x, y| {
-            let v = low + (high - low) * x as f32 / 299.0;
-            // szare ściany i trochę trawy
-            let c = if y < 140 { [v; 3] } else { [v * 0.5, v, v * 0.3] };
-            image::Rgb(std::array::from_fn(|i| (c[i] * cast[i] * 255.0).clamp(0.0, 255.0) as u8))
-        });
+        let photo = |cast: [f32; 3], low: f32, high: f32| {
+            RgbImage::from_fn(300, 200, |x, y| {
+                let v = low + (high - low) * x as f32 / 299.0;
+                // szare ściany i trochę trawy
+                let c = if y < 140 { [v; 3] } else { [v * 0.5, v, v * 0.3] };
+                image::Rgb(std::array::from_fn(|i| (c[i] * cast[i] * 255.0).clamp(0.0, 255.0) as u8))
+            })
+        };
         assert_eq!(auto(&photo([1.0; 3], 0.02, 0.98)), Color::default());
         // lekko ciepłe zdjęcie zostaje ciepłe
         assert_eq!(auto(&photo([1.0, 0.98, 0.95], 0.02, 0.98)), Color::default());
@@ -589,7 +632,9 @@ mod tests {
     fn values_out_of_range_are_refused() {
         let c = Color::default();
         assert!(c.valid());
-        for bad in [Color { power: 1.1, ..c.clone() }, Color { power: -0.1, ..c.clone() }, Color { warm: f32::NAN, ..c.clone() }, Color { vignette: 2.0, ..c.clone() }] {
+        for bad in
+            [Color { power: 1.1, ..c.clone() }, Color { power: -0.1, ..c.clone() }, Color { warm: f32::NAN, ..c.clone() }, Color { vignette: 2.0, ..c.clone() }]
+        {
             assert!(!bad.valid(), "{bad:?}");
         }
         assert_eq!(serde_json::from_str::<Color>("{}").unwrap(), c);

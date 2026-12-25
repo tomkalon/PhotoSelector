@@ -49,7 +49,9 @@ impl Edit {
     }
     pub fn valid(&self) -> bool {
         // dokładnie sprawdza to dopiero `cut`, bo tu nie znamy rozmiaru zdjęcia
-        let fair = |c: &Crop| [c.angle, c.x, c.y, c.w, c.h].iter().all(|v| v.is_finite()) && c.angle.abs() <= 45.0 && c.w > 0.0 && c.h > 0.0 && c.w <= 1.5 && c.h <= 1.5;
+        let fair = |c: &Crop| {
+            [c.angle, c.x, c.y, c.w, c.h].iter().all(|v| v.is_finite()) && c.angle.abs() <= 45.0 && c.w > 0.0 && c.h > 0.0 && c.w <= 1.5 && c.h <= 1.5
+        };
         self.light.valid() && self.color.valid() && self.crop.as_ref().is_none_or(fair) && self.sign.as_ref().is_none_or(Sign::valid)
     }
     /// Zdjęcie po poprawce, w dowolnym rozmiarze.
@@ -177,11 +179,17 @@ impl Store {
     }
     /// Zapamiętuje poprawki zdjęć z jednego katalogu. `None` albo poprawka bez zmian usuwa zapamiętaną.
     pub fn keep_edits(&self, root: &Path, changes: &[(FileRef, Option<Edit>)]) -> Result<(), String> {
-        self.change_edits(|all| for (f, e) in changes {
-            let key = name(&root.join(&f.rel));
-            match e.as_ref().filter(|e| !e.is_none()) {
-                Some(e) => { all.insert(key, Kept { size: f.size, mtime: f.mtime, edit: e.clone() }); }
-                None => { all.remove(&key); }
+        self.change_edits(|all| {
+            for (f, e) in changes {
+                let key = name(&root.join(&f.rel));
+                match e.as_ref().filter(|e| !e.is_none()) {
+                    Some(e) => {
+                        all.insert(key, Kept { size: f.size, mtime: f.mtime, edit: e.clone() });
+                    }
+                    None => {
+                        all.remove(&key);
+                    }
+                }
             }
         })
     }

@@ -44,7 +44,13 @@ pub fn save(s: &mut Session, handle: u32, name: Option<&str>, dir: &Path, progre
     let part = dir.join(format!("{}.{}.part", item.name, item.size));
     let mut file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&part).map_err(disk)?;
     let old = file.metadata().map_err(disk)?.len();
-    let from = if old > item.size { 0 } else if old == item.size { old } else { s.resume_at(old) };
+    let from = if old > item.size {
+        0
+    } else if old == item.size {
+        old
+    } else {
+        s.resume_at(old)
+    };
     file.set_len(from).and_then(|_| file.seek(SeekFrom::End(0))).map_err(disk)?;
     let mut got = from;
     progress(&item, got);

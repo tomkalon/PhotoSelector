@@ -56,7 +56,8 @@ fn parse(json: &[u8], repo: &str, current: &str) -> Result<Option<Release>, Stri
     if !file.browser_download_url.starts_with(&format!("https://github.com/{repo}/releases/download/")) {
         return Err("nieoczekiwany adres pliku".into());
     }
-    let sha256 = file.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).filter(|d| d.len() == 64).ok_or("wydanie nie ma sumy kontrolnej")?.to_lowercase();
+    let sha256 =
+        file.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).filter(|d| d.len() == 64).ok_or("wydanie nie ma sumy kontrolnej")?.to_lowercase();
     Ok(Some(Release { version: a.tag_name.trim_start_matches('v').to_string(), url: file.browser_download_url, sha256 }))
 }
 
@@ -64,7 +65,8 @@ fn get(url: &str, limit: Duration) -> Result<Option<Vec<u8>>, String> {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     // certyfikaty i szyfrowanie z Windows
     let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(limit)).https_only(true).user_agent("PhotoSelector").tls_config(tls).build().into();
+    let agent: ureq::Agent =
+        ureq::Agent::config_builder().timeout_global(Some(limit)).https_only(true).user_agent("PhotoSelector").tls_config(tls).build().into();
     match agent.get(url).call() {
         Ok(mut r) => r.body_mut().with_config().limit(MAX_SIZE).read_to_vec().map(Some).map_err(|e| e.to_string()),
         Err(ureq::Error::StatusCode(404)) => Ok(None),
@@ -217,7 +219,11 @@ mod tests {
             assert_eq!((std::fs::read_to_string(&exe).unwrap(), std::fs::read_to_string(&old).unwrap()), (new.into(), before.into()));
         }
         // nowy program, który nie działa, niczego nie podmienia i nie zostaje na dysku
-        let e = replace(&exe, b"4", |new| { assert_eq!(std::fs::read(new).unwrap(), b"4"); Err("nie działa".into()) }).unwrap_err();
+        let e = replace(&exe, b"4", |new| {
+            assert_eq!(std::fs::read(new).unwrap(), b"4");
+            Err("nie działa".into())
+        })
+        .unwrap_err();
         assert!(e.contains("nie działa") && e.contains("została dotychczasowa"), "{e}");
         assert_eq!((std::fs::read_to_string(&exe).unwrap(), std::fs::read_to_string(&old).unwrap()), ("3".into(), "2".into()));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);

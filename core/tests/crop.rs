@@ -1,6 +1,11 @@
 //! Zapis kadru na dysku: dane zdjęcia zostają, oryginał się nie zmienia, a kopia jest osobnym zdjęciem w tej samej serii.
 use image::RgbImage;
-use photoselector_core::{analyze, crop::Crop, edit::{Edit, Kit}, meta, scan, series};
+use photoselector_core::{
+    analyze,
+    crop::Crop,
+    edit::{Edit, Kit},
+    meta, scan, series,
+};
 
 fn cut(crop: Crop) -> Edit {
     Edit { crop: Some(crop), ..Edit::default() }
@@ -11,7 +16,10 @@ fn exif(le: bool) -> Vec<u8> {
     let n2 = |v: u16| if le { v.to_le_bytes() } else { v.to_be_bytes() };
     let n4 = |v: u32| if le { v.to_le_bytes() } else { v.to_be_bytes() };
     let entry = |tag: u16, kind: u16, count: u32, value: [u8; 4]| [&n2(tag)[..], &n2(kind), &n4(count), &value].concat();
-    let short = |v: u16| { let b = n2(v); [b[0], b[1], 0, 0] };
+    let short = |v: u16| {
+        let b = n2(v);
+        [b[0], b[1], 0, 0]
+    };
     let mut t = [if le { &b"II"[..] } else { b"MM" }, &n2(42), &n4(8)].concat();
     // IFD0: 8..50, IFD EXIF: 50..92, data: 92..112, miniatura: 112
     t.extend([n2(3).to_vec(), entry(0x0110, 2, 4, *b"X-1\0"), entry(0x0112, 3, 1, short(6)), entry(0x8769, 4, 1, n4(50)), n4(112).to_vec()].concat());

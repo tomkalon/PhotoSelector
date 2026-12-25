@@ -45,10 +45,17 @@ const GRID: usize = 24;
 #[tauri::command(async)]
 pub fn sign_ground(turn: u64, ids: Vec<usize>, app: Shared) -> Vec<Option<Vec<u8>>> {
     let app: &App = &app;
-    app.thumb_pool.install(|| ids.into_par_iter().with_max_len(1).map(|id| {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ground(app, turn, id))).unwrap_or_else(|_| Err("uszkodzony plik".into()))
-            .inspect_err(|e| log::write("BŁĄD", &format!("jasność pod znakiem: {e}"))).ok()
-    }).collect())
+    app.thumb_pool.install(|| {
+        ids.into_par_iter()
+            .with_max_len(1)
+            .map(|id| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ground(app, turn, id)))
+                    .unwrap_or_else(|_| Err("uszkodzony plik".into()))
+                    .inspect_err(|e| log::write("BŁĄD", &format!("jasność pod znakiem: {e}")))
+                    .ok()
+            })
+            .collect()
+    })
 }
 
 fn ground(app: &App, turn: u64, id: usize) -> Result<Vec<u8>, String> {

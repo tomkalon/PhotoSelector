@@ -50,10 +50,14 @@ mod windows {
     }
 
     pub fn main() {
-        let dir = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.parent()?.join("proba-aparatu"))).unwrap_or_else(|| PathBuf::from("proba-aparatu"));
+        let dir =
+            std::env::current_exe().ok().and_then(|p| Some(p.parent()?.parent()?.join("proba-aparatu"))).unwrap_or_else(|| PathBuf::from("proba-aparatu"));
         let photos = dir.join("zdjecia");
         let file = std::fs::create_dir_all(&photos).and_then(|_| File::create(dir.join("raport.txt")));
-        let file = match file { Ok(f) => f, Err(e) => return println!("Nie udało się utworzyć raportu: {e}") };
+        let file = match file {
+            Ok(f) => f,
+            Err(e) => return println!("Nie udało się utworzyć raportu: {e}"),
+        };
         let r = Arc::new(Report { file: Mutex::new(file), start: Instant::now() });
         let stop = STOP.get_or_init(Arc::default).clone();
         // SAFETY: funkcja żyje przez cały czas działania programu.
@@ -63,7 +67,10 @@ mod windows {
             return check(&r, &stop);
         }
         let series = args.iter().find_map(|a| a.parse().ok()).unwrap_or(3).min(50);
-        println!("Próba importu z aparatu.\n\n1. Włącz aparat z kartą. Na telefonie zamknij aplikację Fujifilm.\n2. Komputer na chwilę przejdzie na Wi-Fi aparatu, więc zniknie internet. Na końcu sam wróci.\n3. Pobiorę tylko {series} najnowsze RAW i jeden JPG, razem około 100 MB.\n   Na karcie nic się nie zmieni. Kopie trafią do:\n   {}\n\nNaciśnij Enter, żeby zacząć.", photos.display());
+        println!(
+            "Próba importu z aparatu.\n\n1. Włącz aparat z kartą. Na telefonie zamknij aplikację Fujifilm.\n2. Komputer na chwilę przejdzie na Wi-Fi aparatu, więc zniknie internet. Na końcu sam wróci.\n3. Pobiorę tylko {series} najnowsze RAW i jeden JPG, razem około 100 MB.\n   Na karcie nic się nie zmieni. Kopie trafią do:\n   {}\n\nNaciśnij Enter, żeby zacząć.",
+            photos.display()
+        );
         let _ = std::io::stdin().lock().read_line(&mut String::new());
         match trial(&r, &photos, series, &stop) {
             Ok(()) => r.say("\nPróba zakończona powodzeniem."),
@@ -88,7 +95,8 @@ mod windows {
     fn trial(r: &Arc<Report>, photos: &Path, series: usize, stop: &Arc<AtomicBool>) -> Result<()> {
         r.say("Szukam aparatu przez Bluetooth…");
         let list = ble::find(30, stop)?;
-        let cam = list.iter().max_by_key(|c| c.signal).ok_or(Fault::Needs("Nie znaleziono aparatu. Sprawdź, czy jest włączony i ma włączony Bluetooth.".into()))?;
+        let cam =
+            list.iter().max_by_key(|c| c.signal).ok_or(Fault::Needs("Nie znaleziono aparatu. Sprawdź, czy jest włączony i ma włączony Bluetooth.".into()))?;
         r.say(&format!("Znaleziono {} ({} dBm). Uruchamiam jego Wi-Fi…", cam.name, cam.signal));
         let (net, awake) = ble::wake(cam, stop, &|t| r.note(t))?;
         let wifi = Arc::new(Wifi::new(net, stop.clone())?);
@@ -96,7 +104,13 @@ mod windows {
         let done = work(r, &wifi, photos, series, stop);
         r.note(&format!("Bluetooth na końcu połączony: {}", awake.connected()));
         r.say("Wracam do poprzedniej sieci…");
-        r.say(if !wifi.can_return() { "Przed próbą nie było połączenia Wi-Fi." } else if wifi.back(30) { "Poprzednia sieć działa." } else { "Nie udało się wrócić do poprzedniej sieci. Wybierz ją w Windows." });
+        r.say(if !wifi.can_return() {
+            "Przed próbą nie było połączenia Wi-Fi."
+        } else if wifi.back(30) {
+            "Poprzednia sieć działa."
+        } else {
+            "Nie udało się wrócić do poprzedniej sieci. Wybierz ją w Windows."
+        });
         done
     }
 
@@ -128,7 +142,14 @@ mod windows {
             items.extend(s.info(*h)?);
         }
         let count = |k| items.iter().filter(|i| i.kind == k).count();
-        r.say(&format!("Opisy {} plików: {:.1} s. JPG {}, RAW {}, inne {}", take.len(), t.elapsed().as_secs_f32(), count(Kind::Jpg), count(Kind::Raw), count(Kind::Other)));
+        r.say(&format!(
+            "Opisy {} plików: {:.1} s. JPG {}, RAW {}, inne {}",
+            take.len(),
+            t.elapsed().as_secs_f32(),
+            count(Kind::Jpg),
+            count(Kind::Raw),
+            count(Kind::Other)
+        ));
         for i in items.iter().take(6) {
             r.note(&format!("numer {}, {}, {:?}, {} B, {:?}", i.handle, i.name, i.kind, i.size, i.taken));
         }
@@ -203,7 +224,10 @@ mod windows {
                 }
                 Ok(Saved::Already(_)) => r.note(&format!("{} już było", i.name)),
                 Err(e @ (Fault::Taken(_) | Fault::Refused(..))) => r.say(&format!("\n{}: {e}", i.name)),
-                Err(e) => { println!(); return Err(e); }
+                Err(e) => {
+                    println!();
+                    return Err(e);
+                }
             }
         }
         if !items.is_empty() {

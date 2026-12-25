@@ -101,7 +101,10 @@ fn lines(g: &Gray) -> [Vec<Line>; 2] {
     let last = mags.len() - 1;
     let limit = *mags.select_nth_unstable_by(k.min(last), f32::total_cmp).1;
     let limit = if k == 0 { 0.0 } else { limit };
-    let apart = |a: f32, b: f32| { let d = (a - b).abs(); d.min(180.0 - d) };
+    let apart = |a: f32, b: f32| {
+        let d = (a - b).abs();
+        d.min(180.0 - d)
+    };
     let mut stack = Vec::new();
     for i in 0..edge.len() {
         let (dir, m) = edge[i];
@@ -157,11 +160,16 @@ fn lines(g: &Gray) -> [Vec<Line>; 2] {
 /// Linie zbiegające się w perspektywie mają kąt zależny od odległości od środka, a przechył
 /// aparatu dodaje do wszystkich tyle samo. Szukamy więc kąta, jaki linie mają w środku kadru.
 fn common(family: &[Line], slopes: std::ops::RangeInclusive<i32>) -> (f32, f32, bool) {
-    let fit = |a: f32| slopes.clone().map(|k| {
-        let k = k as f32 * 2.0;
-        // bez zbieżności wystarczy słabszy dowód
-        (1.0 - 0.02 * k.abs()) * family.iter().map(|l| l.weight * (-((l.angle - a - k * l.off) / 0.45).powi(2)).exp()).sum::<f32>()
-    }).fold(0.0, f32::max);
+    let fit = |a: f32| {
+        slopes
+            .clone()
+            .map(|k| {
+                let k = k as f32 * 2.0;
+                // bez zbieżności wystarczy słabszy dowód
+                (1.0 - 0.02 * k.abs()) * family.iter().map(|l| l.weight * (-((l.angle - a - k * l.off) / 0.45).powi(2)).exp()).sum::<f32>()
+            })
+            .fold(0.0, f32::max)
+    };
     let n = (MAX_TILT * 10.0) as i32;
     let all: Vec<(f32, f32)> = (-n..=n).map(|i| i as f32 / 10.0).map(|a| (a, fit(a))).collect();
     let best = all.iter().copied().max_by(|x, y| x.1.total_cmp(&y.1)).unwrap_or_default();
@@ -350,14 +358,21 @@ impl Scene {
         // osoby w tle są dużo mniejsze i nie muszą zostać w kadrze
         let area = |f: &Face| f.w * f.h;
         let big = faces.first().map_or(0.0, area);
-        let faces = faces.iter().filter(|f| area(f) >= 0.12 * big).map(|f| {
-            let (x, y) = turn.go((f.x + f.w / 2.0 - 0.5) * w, (f.y + f.h / 2.0 - 0.5) * h);
-            [x, y, f.w * w / 2.0, f.h * h / 2.0]
-        }).collect();
-        let interest = interest(g).into_iter().map(|(x, y, v)| {
-            let (x, y) = turn.go(x - w / 2.0, y - h / 2.0);
-            (x, y, v)
-        }).collect();
+        let faces = faces
+            .iter()
+            .filter(|f| area(f) >= 0.12 * big)
+            .map(|f| {
+                let (x, y) = turn.go((f.x + f.w / 2.0 - 0.5) * w, (f.y + f.h / 2.0 - 0.5) * h);
+                [x, y, f.w * w / 2.0, f.h * h / 2.0]
+            })
+            .collect();
+        let interest = interest(g)
+            .into_iter()
+            .map(|(x, y, v)| {
+                let (x, y) = turn.go(x - w / 2.0, y - h / 2.0);
+                (x, y, v)
+            })
+            .collect();
         Self { w, h, turn, faces, interest, pattern }
     }
 
@@ -370,7 +385,9 @@ impl Scene {
 
     /// Miejsce potrzebne ludziom: włosy, ramiona i kawałek tułowia.
     fn people(&self) -> Option<Area> {
-        self.faces.iter().map(|&[x, y, w, h]| [x - 3.6 * w, y - 2.4 * h, x + 3.6 * w, y + 8.0 * h])
+        self.faces
+            .iter()
+            .map(|&[x, y, w, h]| [x - 3.6 * w, y - 2.4 * h, x + 3.6 * w, y + 8.0 * h])
             .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
     }
 
@@ -464,7 +481,8 @@ impl Scene {
         let rows = |line: f32| -> Vec<(f32, f32)> {
             if people { vec![(line, 0.0), (0.42, 0.06), (0.47, 0.1)] } else { vec![(line, 0.0), (1.0 - line, 0.0), (0.5, 0.06)] }
         };
-        let cross = |line: f32| -> Vec<(f32, f32, f32)> { [line, 1.0 - line].into_iter().flat_map(|x| rows(line).into_iter().map(move |(y, k)| (x, y, k))).collect() };
+        let cross =
+            |line: f32| -> Vec<(f32, f32, f32)> { [line, 1.0 - line].into_iter().flat_map(|x| rows(line).into_iter().map(move |(y, k)| (x, y, k))).collect() };
         let middle: Vec<_> = if people { [0.38, 0.42, 0.46, 0.5].map(|y| (0.5, y, 0.0)).to_vec() } else { vec![(0.5, 0.5, 0.0)] };
         let sizes = [if people { 0.56 } else { 0.66 }, 1.0];
         let mut areas = Vec::new();
@@ -483,10 +501,12 @@ impl Scene {
             }
         }
         // format inny niż w zdjęciu; szeroki pas z pionowego zdjęcia to już prawie nic
-        let shape = |kind, r: f32| ((ratio - r).abs() > 0.03).then(|| self.compose(r, angle)).map(|c| {
-            let (x, y, w, h) = (c.x * self.w, c.y * self.h, c.w * self.w / 2.0, c.h * self.h / 2.0);
-            (kind, Some([x - w, y - h, x + w, y + h]))
-        });
+        let shape = |kind, r: f32| {
+            ((ratio - r).abs() > 0.03).then(|| self.compose(r, angle)).map(|c| {
+                let (x, y, w, h) = (c.x * self.w, c.y * self.h, c.w * self.w / 2.0, c.h * self.h / 2.0);
+                (kind, Some([x - w, y - h, x + w, y + h]))
+            })
+        };
         areas.extend(shape(Kind::Tall, 0.8));
         areas.extend(shape(Kind::Wide, 16.0 / 9.0).filter(|_| ratio > 1.0));
 
@@ -500,7 +520,11 @@ impl Scene {
             }
             let spot = [(sx - a[0]) / (a[2] - a[0]), (sy - a[1]) / (a[3] - a[1])];
             // inne proporcje to wybór użytkownika, a zbliżenie to inne zdjęcie, więc program sam ich nie poleca
-            let cost = if matches!(kind, Kind::Level | Kind::Thirds | Kind::Golden | Kind::Center) { self.cost(a, (a[2] - a[0]).powi(2) / (4.0 * mw * mw)) } else { f32::MAX };
+            let cost = if matches!(kind, Kind::Level | Kind::Thirds | Kind::Golden | Kind::Center) {
+                self.cost(a, (a[2] - a[0]).powi(2) / (4.0 * mw * mw))
+            } else {
+                f32::MAX
+            };
             list.push((Idea { kind, crop, spot }, cost));
         }
         let plain = self.cost(whole, 1.0) - self.gain();
@@ -600,7 +624,11 @@ pub fn suggest(img: &RgbImage, tilt: Option<f32>, ratio: Option<f32>, pattern: P
     let ratio = ratio.filter(|r| r.is_finite() && (0.2..=5.0).contains(r)).unwrap_or(img.width() as f32 / img.height() as f32);
     // proporcje podajemy dla oryginału, a pomniejszony obraz różni się od nich o ułamek piksela
     let c = scene.compose(ratio * (scene.w / scene.h) / (img.width() as f32 / img.height() as f32), angle);
-    let kept = scene.faces.iter().filter(|f| (f[0] - c.x * scene.w).abs() + f[2] <= c.w * scene.w / 2.0 && (f[1] - c.y * scene.h).abs() + f[3] <= c.h * scene.h / 2.0).count();
+    let kept = scene
+        .faces
+        .iter()
+        .filter(|f| (f[0] - c.x * scene.w).abs() + f[2] <= c.w * scene.w / 2.0 && (f[1] - c.y * scene.h).abs() + f[3] <= c.h * scene.h / 2.0)
+        .count();
     Suggestion { crop: c, faces: scene.faces.len(), kept }
 }
 
@@ -715,10 +743,12 @@ mod tests {
         let t = Turn::new(deg);
         // średnia z 16 punktów daje gładkie krawędzie, takie jak z obiektywu
         RgbImage::from_fn(900, 600, |x, y| {
-            let lit = (0..16).filter(|i| {
-                let (u, v) = t.back(x as f32 - 450.0 + (i % 4) as f32 / 4.0, y as f32 - 300.0 + (i / 4) as f32 / 4.0);
-                u.rem_euclid(150.0) < 70.0 && v.rem_euclid(120.0) < 60.0
-            }).count() as u8;
+            let lit = (0..16)
+                .filter(|i| {
+                    let (u, v) = t.back(x as f32 - 450.0 + (i % 4) as f32 / 4.0, y as f32 - 300.0 + (i / 4) as f32 / 4.0);
+                    u.rem_euclid(150.0) < 70.0 && v.rem_euclid(120.0) < 60.0
+                })
+                .count() as u8;
             image::Rgb([70 + 8 * lit, 75 + 8 * lit, 80 + 7 * lit])
         })
     }

@@ -89,20 +89,34 @@ impl Backup {
             pages.insert(id.to_string(), Page { changed, marks });
         }
         Ok(Self {
-            program: PROGRAM.into(), format: FORMAT, version: version.into(), time, settings, library, history: store.history()?, pages,
+            program: PROGRAM.into(),
+            format: FORMAT,
+            version: version.into(),
+            time,
+            settings,
+            library,
+            history: store.history()?,
+            pages,
             lost: store.read_file(LOST)?.unwrap_or_default(),
             // z dysku da się je odtworzyć, więc uszkodzone nie przeszkadzają
-            index: store.read_file(INDEX).ok().flatten().unwrap_or_default(), scores: store.read_file(SCORES).ok().flatten().unwrap_or_default(),
+            index: store.read_file(INDEX).ok().flatten().unwrap_or_default(),
+            scores: store.read_file(SCORES).ok().flatten().unwrap_or_default(),
             last: std::fs::read_to_string(store.path(LAST)).ok(),
             edits: store.edits()?.as_ref().clone(),
-            signs: shelf::files(&store.signs_dir(), sign::EXT).into_iter().map(|(n, p)| {
-                let data = std::fs::read(p).map_err(|e| format!("Nie udało się odczytać znaku „{n}”: {e}"))?;
-                Ok((n, hex(&data)))
-            }).collect::<Result<_, String>>()?,
-            luts: shelf::files(&store.luts_dir(), color::EXT).into_iter().map(|(n, p)| {
-                let text = std::fs::read(p).map_err(|e| format!("Nie udało się odczytać stylu „{n}”: {e}"))?;
-                Ok((n, String::from_utf8_lossy(&text).into_owned()))
-            }).collect::<Result<_, String>>()?,
+            signs: shelf::files(&store.signs_dir(), sign::EXT)
+                .into_iter()
+                .map(|(n, p)| {
+                    let data = std::fs::read(p).map_err(|e| format!("Nie udało się odczytać znaku „{n}”: {e}"))?;
+                    Ok((n, hex(&data)))
+                })
+                .collect::<Result<_, String>>()?,
+            luts: shelf::files(&store.luts_dir(), color::EXT)
+                .into_iter()
+                .map(|(n, p)| {
+                    let text = std::fs::read(p).map_err(|e| format!("Nie udało się odczytać stylu „{n}”: {e}"))?;
+                    Ok((n, String::from_utf8_lossy(&text).into_owned()))
+                })
+                .collect::<Result<_, String>>()?,
         })
     }
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
@@ -118,7 +132,10 @@ impl Backup {
             return Err("Tę kopię zapisała nowsza wersja programu. Najpierw zaktualizuj PhotoSelector.".into());
         }
         let b: Self = serde_json::from_slice(data).map_err(|e| format!("Plik z kopią jest uszkodzony: {e}"))?;
-        if !b.pages.keys().all(|n| is_page(n)) || !b.luts.keys().chain(b.signs.keys()).all(|n| shelf::is_name(n)) || !b.signs.values().all(|s| unhex(s).is_some()) {
+        if !b.pages.keys().all(|n| is_page(n))
+            || !b.luts.keys().chain(b.signs.keys()).all(|n| shelf::is_name(n))
+            || !b.signs.values().all(|s| unhex(s).is_some())
+        {
             return Err("Plik z kopią jest uszkodzony.".into());
         }
         Ok(b)
@@ -126,10 +143,21 @@ impl Backup {
     /// Zdjęcia z oznaczeniem, każde raz, także gdy oznaczono je z kilku katalogów.
     pub fn marked(&self) -> usize {
         // ta sama nazwa, rozmiar i data to to samo zdjęcie widziane z innego katalogu
-        self.pages.values().flat_map(|p| &p.marks).map(|(rel, m)| {
-            let name = std::path::Path::new(rel).file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-            (name, match m { store::SavedMark::Shot { files, .. } => files.first().map(|f| (f.size, f.mtime)), store::SavedMark::Legacy(_) => None })
-        }).collect::<std::collections::BTreeSet<_>>().len()
+        self.pages
+            .values()
+            .flat_map(|p| &p.marks)
+            .map(|(rel, m)| {
+                let name = std::path::Path::new(rel).file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+                (
+                    name,
+                    match m {
+                        store::SavedMark::Shot { files, .. } => files.first().map(|f| (f.size, f.mtime)),
+                        store::SavedMark::Legacy(_) => None,
+                    },
+                )
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
     }
     /// Zastępuje dane programu tymi z kopii. Przy błędzie zostają dotychczasowe.
     pub fn restore(&self, store: &Store) -> Result<(), String> {
@@ -137,9 +165,17 @@ impl Backup {
             serde_json::to_vec(v).map_err(|e| e.to_string())
         }
         let page = |id: &str| store.marks_dir().join(id).with_extension("json");
-        let extra: Vec<_> = store::files(&store.marks_dir()).filter_map(|(n, _)| n.strip_suffix(".json").filter(|n| is_page(n) && !self.pages.contains_key(*n)).map(page)).collect();
-        let mut files = vec![(store.path(SAVED), json(&self.library)?), (store.path(HISTORY), json(&self.history)?), (store.path(LOST), json(&self.lost)?),
-            (store.path(INDEX), json(&self.index)?), (store.path(edit::FILE), json(&self.edits)?), (store.path(SCORES), json(&self.scores)?)];
+        let extra: Vec<_> = store::files(&store.marks_dir())
+            .filter_map(|(n, _)| n.strip_suffix(".json").filter(|n| is_page(n) && !self.pages.contains_key(*n)).map(page))
+            .collect();
+        let mut files = vec![
+            (store.path(SAVED), json(&self.library)?),
+            (store.path(HISTORY), json(&self.history)?),
+            (store.path(LOST), json(&self.lost)?),
+            (store.path(INDEX), json(&self.index)?),
+            (store.path(edit::FILE), json(&self.edits)?),
+            (store.path(SCORES), json(&self.scores)?),
+        ];
         // zbędne pliki najpierw opróżniamy razem z resztą, a kasujemy dopiero po udanym zapisie całości
         files.extend(extra.iter().map(|p| (p.clone(), b"{}".to_vec())));
         for (id, p) in &self.pages {
@@ -187,7 +223,10 @@ mod tests {
         // starszy zapis nie może po wczytaniu kopii wygrać z nowszym
         let old = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
         std::fs::File::options().write(true).open(from.marks_path(wide)).unwrap().set_modified(old).unwrap();
-        from.change_history(|h| { h.insert("ujęcie".into(), Fate::Edit); }).unwrap();
+        from.change_history(|h| {
+            h.insert("ujęcie".into(), Fate::Edit);
+        })
+        .unwrap();
         std::fs::write(from.luts_dir().join("Klisza.cube"), "LUT").unwrap();
         std::fs::write(from.signs_dir().join("Logo.png"), [0u8, 7, 255]).unwrap();
         std::fs::write(to.luts_dir().join("Własny.cube"), "X").unwrap();

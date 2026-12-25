@@ -38,12 +38,18 @@ fn has_bin(_: &Path) -> bool {
 /// Ile bajtów jest w Koszu na tym dysku, ile się tam mieści i czy Windows ma go omijać.
 #[cfg(windows)]
 fn bin_state(root: &Path) -> (u64, Option<u64>, bool) {
-    use windows_sys::Win32::{Storage::FileSystem::GetVolumeNameForVolumeMountPointW, System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW}, UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW}};
+    use windows_sys::Win32::{
+        Storage::FileSystem::GetVolumeNameForVolumeMountPointW,
+        System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
+        UI::Shell::{SHQUERYRBINFO, SHQueryRecycleBinW},
+    };
     let Some(vol) = volume(root) else { return (0, None, false) };
     let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, i64Size: 0, i64NumItems: 0 };
     let mut name = [0u16; 64];
     // SAFETY: `vol` jest zakończone zerem, `info` ma ustawiony rozmiar, a długość odpowiada rozmiarowi `name`.
-    let (known, named) = unsafe { (SHQueryRecycleBinW(vol.as_ptr(), &mut info) == 0, GetVolumeNameForVolumeMountPointW(vol.as_ptr(), name.as_mut_ptr(), name.len() as u32) != 0) };
+    let (known, named) = unsafe {
+        (SHQueryRecycleBinW(vol.as_ptr(), &mut info) == 0, GetVolumeNameForVolumeMountPointW(vol.as_ptr(), name.as_mut_ptr(), name.len() as u32) != 0)
+    };
     let used = if known { info.i64Size.max(0) as u64 } else { 0 };
     let name = String::from_utf16_lossy(&name);
     let (Some(a), Some(b)) = (name.find('{').filter(|_| named), name.find('}')) else { return (used, None, false) };
@@ -52,7 +58,9 @@ fn bin_state(root: &Path) -> (u64, Option<u64>, bool) {
     let read = |what: &str| {
         let (what, mut value, mut size) = (wide(what), 0u32, 4u32);
         // SAFETY: nazwy są zakończone zerem, a bufor ma cztery bajty, tyle co żądany typ DWORD.
-        (unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), what.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&raw mut value).cast(), &mut size) } == 0).then_some(value)
+        (unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), what.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&raw mut value).cast(), &mut size) }
+            == 0)
+            .then_some(value)
     };
     (used, read("MaxCapacity").map(|mb| u64::from(mb) << 20), read("NukeOnDelete") == Some(1))
 }
@@ -72,7 +80,11 @@ fn fits(size: u64, (used, max, off): (u64, Option<u64>, bool)) -> Result<bool, S
     let gb = |n: u64| format!("{:.1} GB", n as f64 / 1e9).replace('.', ",");
     match max {
         _ if off => Err("W ustawieniach Kosza Windows wybrano dla tego dysku usuwanie plików od razu na stałe. Niczego nie usunięto.".into()),
-        Some(max) if size > max => Err(format!("Te zdjęcia zajmują {}, a Kosz na tym dysku mieści {}. Niczego nie usunięto. Możesz powiększyć Kosz w jego właściwościach.", gb(size), gb(max))),
+        Some(max) if size > max => Err(format!(
+            "Te zdjęcia zajmują {}, a Kosz na tym dysku mieści {}. Niczego nie usunięto. Możesz powiększyć Kosz w jego właściwościach.",
+            gb(size),
+            gb(max)
+        )),
         Some(max) => Ok(used.saturating_add(size) > max),
         None => Ok(false),
     }
@@ -111,8 +123,7 @@ fn send(groups: &[(&Path, &[Vec<FileRef>])], label: impl Fn(&Path, &str) -> Stri
         let root = std::path::absolute(root).map_err(|e| e.to_string())?;
         for files in *shots {
             for f in files {
-                if f.rel.is_empty() || !Path::new(&f.rel).components().all(|c| matches!(c, Component::Normal(_)))
-                    || !seen.insert(path_key(&root.join(&f.rel)))
+                if f.rel.is_empty() || !Path::new(&f.rel).components().all(|c| matches!(c, Component::Normal(_))) || !seen.insert(path_key(&root.join(&f.rel)))
                 {
                     return Err("Niepoprawna lub podwójna ścieżka. Niczego nie usunięto.".into());
                 }
@@ -129,8 +140,7 @@ fn send(groups: &[(&Path, &[Vec<FileRef>])], label: impl Fn(&Path, &str) -> Stri
     }
 
     // Starsze wersje o tej samej nazwie mogą mieć nawet tę samą sekundę usunięcia.
-    let old: HashSet<_> = trash::os_limited::list().map_err(|e| format!("Nie można sprawdzić Kosza: {e}"))?
-        .into_iter().map(|item| item.id).collect();
+    let old: HashSet<_> = trash::os_limited::list().map_err(|e| format!("Nie można sprawdzić Kosza: {e}"))?.into_iter().map(|item| item.id).collect();
     let err = trash::delete_all(paths.iter().map(|(_, p)| p)).err();
     let mut new_items = HashMap::<String, Items>::new();
     match trash::os_limited::list() {
@@ -179,7 +189,9 @@ pub fn restore(items: &[trash::TrashItem]) -> Result<usize, String> {
     trash::os_limited::restore_all(items.iter().cloned()).map_err(|e| {
         // znikną tylko foldery, które zostały puste
         made.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
-        made.iter().for_each(|p| { let _ = std::fs::remove_dir(p); });
+        made.iter().for_each(|p| {
+            let _ = std::fs::remove_dir(p);
+        });
         format!("Sprawdź stan plików w Koszu: {e}")
     })?;
     Ok(items.len())

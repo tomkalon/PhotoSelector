@@ -112,13 +112,10 @@ fn read(root: &Path, one: bool) -> (Vec<Shot>, Vec<String>) {
             Err(e) => errors.push(e.to_string()),
         }
     }
-    let (found, failed): (Vec<_>, Vec<_>) = paths
-        .into_par_iter()
-        .map(|p| find(root, p))
-        .partition_map(|r| match r {
-            Ok(f) => rayon::iter::Either::Left(f),
-            Err(e) => rayon::iter::Either::Right(e),
-        });
+    let (found, failed): (Vec<_>, Vec<_>) = paths.into_par_iter().map(|p| find(root, p)).partition_map(|r| match r {
+        Ok(f) => rayon::iter::Either::Left(f),
+        Err(e) => rayon::iter::Either::Right(e),
+    });
     errors.extend(failed);
     (pair(found), errors)
 }
@@ -219,7 +216,11 @@ pub fn pair(found: Vec<Found>) -> Vec<Shot> {
 mod tests {
     use super::*;
     fn f(rel: &str, time: Option<i64>, camera: &str) -> Found {
-        Found { path: Path::new("root").join(rel), file: FileRef { rel: rel.into(), size: 1, mtime: 1 }, meta: Meta { time, camera: camera.into(), ..Meta::default() } }
+        Found {
+            path: Path::new("root").join(rel),
+            file: FileRef { rel: rel.into(), size: 1, mtime: 1 },
+            meta: Meta { time, camera: camera.into(), ..Meta::default() },
+        }
     }
     #[test]
     fn same_and_separate_folders() {

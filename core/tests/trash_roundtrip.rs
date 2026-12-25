@@ -1,10 +1,16 @@
 //! Prawdziwy Kosz, ale wyłącznie na plikach utworzonych przez test w katalogu tymczasowym.
-use photoselector_core::{scan::{FileRef, stat}, trashing};
+use photoselector_core::{
+    scan::{FileRef, stat},
+    trashing,
+};
 
 #[test]
 fn pair_goes_to_bin_and_comes_back() {
-    let root = std::env::temp_dir().join(format!("photoselector-it-{}-{}", std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let root = std::env::temp_dir().join(format!(
+        "photoselector-it-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+    ));
     std::fs::create_dir(&root).unwrap();
     std::fs::create_dir(root.join("JPG")).unwrap();
     let mk = |rel: &str| {

@@ -1,6 +1,16 @@
 //! Poprawki, które czekają na zatwierdzenie: zapamiętanie, pokazanie na zdjęciach, zapis wielu naraz i dopasowanie do wzoru.
 use crate::{App, Shared, append, jpg, log};
-use photoselector_core::{analyze, color::Color, edit::{Edit, Kit}, light::Light, lock, pattern::{self, Look, Measure, Parts}, scan::{self, FileRef, Shot}, store::SavedMark, trashing};
+use photoselector_core::{
+    analyze,
+    color::Color,
+    edit::{Edit, Kit},
+    light::Light,
+    lock,
+    pattern::{self, Look, Measure, Parts},
+    scan::{self, FileRef, Shot},
+    store::SavedMark,
+    trashing,
+};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -36,7 +46,10 @@ pub fn set_edits(turn: u64, changes: Vec<(usize, Option<Edit>)>, app: Shared) ->
 fn keep(app: &App, turn: u64, changes: Vec<(usize, Option<Edit>)>) -> Result<(), String> {
     let mut p = lock(&app.project);
     let p = p.as_mut().filter(|_| app.turn.load(Ordering::SeqCst) == turn).ok_or("Katalog jest właśnie wczytywany ponownie")?;
-    let files: Vec<_> = changes.iter().map(|(id, e)| Ok((p.shots.get(*id).and_then(|s| s.jpg.clone()).ok_or("To ujęcie nie ma JPG")?, e.clone()))).collect::<Result<_, String>>()?;
+    let files: Vec<_> = changes
+        .iter()
+        .map(|(id, e)| Ok((p.shots.get(*id).and_then(|s| s.jpg.clone()).ok_or("To ujęcie nie ma JPG")?, e.clone())))
+        .collect::<Result<_, String>>()?;
     app.store.keep_edits(&p.root, &files)?;
     for (id, e) in changes {
         match e.filter(|e| !e.is_none()) {
@@ -105,10 +118,15 @@ pub fn match_plan(turn: u64, id: usize, look: Look, ids: Vec<usize>, parts: Part
     }
     let model = measure(&app, turn, id)?;
     let app: &App = &app;
-    Ok(app.thumb_pool.install(|| ids.into_par_iter().with_max_len(1).map(|x| {
-        let m = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| measure(app, turn, x))).unwrap_or_else(|_| Err("uszkodzony plik".into()));
-        m.inspect_err(|e| log::write("BŁĄD", &format!("dopasowanie do wzoru: {e}"))).ok().map(|m| pattern::fit(&model, &look, &m, &parts, power))
-    }).collect()))
+    Ok(app.thumb_pool.install(|| {
+        ids.into_par_iter()
+            .with_max_len(1)
+            .map(|x| {
+                let m = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| measure(app, turn, x))).unwrap_or_else(|_| Err("uszkodzony plik".into()));
+                m.inspect_err(|e| log::write("BŁĄD", &format!("dopasowanie do wzoru: {e}"))).ok().map(|m| pattern::fit(&model, &look, &m, &parts, power))
+            })
+            .collect()
+    }))
 }
 
 #[derive(Serialize)]
@@ -140,8 +158,11 @@ fn save(app: &App, turn: u64, jobs: &[(usize, Edit)], over: bool) -> Result<Vec<
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
-                while !e.stop.load(Ordering::SeqCst) && let Some((id, edit)) = jobs.get(next.fetch_add(1, Ordering::SeqCst)) {
-                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one(app, turn, *id, edit, over))).unwrap_or_else(|_| Err("Nie udało się zapisać zdjęcia: uszkodzony plik".into()));
+                while !e.stop.load(Ordering::SeqCst)
+                    && let Some((id, edit)) = jobs.get(next.fetch_add(1, Ordering::SeqCst))
+                {
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one(app, turn, *id, edit, over)))
+                        .unwrap_or_else(|_| Err("Nie udało się zapisać zdjęcia: uszkodzony plik".into()));
                     if let Err(e) = &r {
                         log::write("BŁĄD", &format!("zapis poprawki: {e}"));
                     }
@@ -155,7 +176,16 @@ fn save(app: &App, turn: u64, jobs: &[(usize, Edit)], over: bool) -> Result<Vec<
         }
     });
     let out = out.into_inner().unwrap_or_default();
-    log::write("POPRAWKI", &format!("{}: {} z {} w {:.1} s", if over { "nadpisano" } else { "zapisano kopie" }, out.iter().filter(|o| o.shot.is_some()).count(), jobs.len(), started.elapsed().as_secs_f32()));
+    log::write(
+        "POPRAWKI",
+        &format!(
+            "{}: {} z {} w {:.1} s",
+            if over { "nadpisano" } else { "zapisano kopie" },
+            out.iter().filter(|o| o.shot.is_some()).count(),
+            jobs.len(),
+            started.elapsed().as_secs_f32()
+        ),
+    );
     Ok(out)
 }
 
@@ -247,7 +277,11 @@ pub fn part(kind: &str, e: Option<Edit>) -> (&str, Option<Edit>) {
 mod tests {
     use super::*;
     use crate::Project;
-    use photoselector_core::{RgbImage, crop::Crop, store::{Mark, Store}};
+    use photoselector_core::{
+        RgbImage,
+        crop::Crop,
+        store::{Mark, Store},
+    };
 
     #[test]
     fn many_edits_are_saved_at_once_and_stop_waiting() {
@@ -263,20 +297,41 @@ mod tests {
         let open = |app: &App| {
             let (shots, _) = scan::scan(&place);
             let info = shots.iter().map(|s| app.store.analysis(&place, s.source()).ok()).collect();
-            *lock(&app.project) = Some(Project { root: place.clone(), info, edits: load(app, &place, &shots).unwrap(), shots: Arc::new(shots), failed: Default::default(), marks: Default::default(), pairs: Default::default() });
+            *lock(&app.project) = Some(Project {
+                root: place.clone(),
+                info,
+                edits: load(app, &place, &shots).unwrap(),
+                shots: Arc::new(shots),
+                failed: Default::default(),
+                marks: Default::default(),
+                pairs: Default::default(),
+            });
             app.turn.load(Ordering::SeqCst)
         };
         let turn = open(&app);
         let light = Edit { light: Light { exposure: 0.8, ..Light::default() }, ..Edit::default() };
         let crop = Edit { crop: Some(Crop { w: 0.5, h: 0.5, ..Crop::FULL }), ..Edit::default() };
-        keep(&app, turn, vec![(0, Some(light.clone())), (1, Some(crop.clone())), (2, Some(Edit { crop: crop.crop, ..light.clone() })), (3, Some(Edit::default()))]).unwrap();
+        keep(
+            &app,
+            turn,
+            vec![(0, Some(light.clone())), (1, Some(crop.clone())), (2, Some(Edit { crop: crop.crop, ..light.clone() })), (3, Some(Edit::default()))],
+        )
+        .unwrap();
         // poprawki przeżywają ponowne otwarcie katalogu, a zdjęcie na dysku jest nietknięte
         let turn = open(&app);
-        let waiting = |app: &App| { let mut v: Vec<usize> = lock(&app.project).as_ref().unwrap().edits.keys().copied().collect(); v.sort_unstable(); v };
+        let waiting = |app: &App| {
+            let mut v: Vec<usize> = lock(&app.project).as_ref().unwrap().edits.keys().copied().collect();
+            v.sort_unstable();
+            v
+        };
         assert_eq!(waiting(&app), [0, 1, 2]);
         let (small, _) = analyze::upright(&show(&app, &std::fs::read(place.join("1.jpg")).unwrap(), of(&app, turn, 1).unwrap(), false).unwrap()).unwrap();
         assert_eq!(small.dimensions(), (150, 100));
-        assert!(part("oview", of(&app, turn, 1)) == ("view", None) && part("tthumb", of(&app, turn, 1)) == ("thumb", None) && part("cview", of(&app, turn, 2)) == ("view", Some(crop.clone())));
+        assert!(
+            part("oview", of(&app, turn, 1)) == ("view", None)
+                && part("tthumb", of(&app, turn, 1)) == ("thumb", None)
+                && part("cview", of(&app, turn, 2)) == ("view", Some(crop.clone()))
+        );
 
         let jobs: Vec<_> = [0, 1, 2].map(|i| (i, of(&app, turn, i).unwrap())).into_iter().chain([(9, light.clone())]).collect();
         let out = save(&app, turn, &jobs, false).unwrap();

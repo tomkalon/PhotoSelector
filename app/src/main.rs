@@ -11,7 +11,20 @@ mod phone;
 mod shell;
 mod sign;
 mod update;
-use photoselector_core::{alike, analyze::{self, Analysis}, color::{Color, Luts}, crop::{self, Crop}, edit::Edit, light::{self, Light, Tones, Scene}, lock, scan::{self, FileRef, Shot}, series, sign::Signs, store::{self, Fate, Mark, Marks, Resolved, SavedMark, Store}, trashing::{self, Report}};
+use photoselector_core::{
+    alike,
+    analyze::{self, Analysis},
+    color::{Color, Luts},
+    crop::{self, Crop},
+    edit::Edit,
+    light::{self, Light, Scene, Tones},
+    lock,
+    scan::{self, FileRef, Shot},
+    series,
+    sign::Signs,
+    store::{self, Fate, Mark, Marks, Resolved, SavedMark, Store},
+    trashing::{self, Report},
+};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -74,7 +87,28 @@ impl App {
         let view_pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get() / 2).clamp(2, 6);
         let thumb_pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build()?;
-        Ok(App { views: Mutex::default(), thumbs: Mutex::default(), view_pool, thumb_pool, session, library: library::Library::new(&store), luts: Luts::new(&store), signs: Signs::new(&store), edits: Default::default(), camera: Default::default(), phone: Default::default(), store, project: Mutex::new(None), turn: AtomicU64::new(session), operation: Mutex::new(()), moved: Mutex::new(None), crashed: AtomicBool::new(crashed), release: Mutex::new(None), lit: Mutex::new(None), backup: Mutex::new(None) })
+        Ok(App {
+            views: Mutex::default(),
+            thumbs: Mutex::default(),
+            view_pool,
+            thumb_pool,
+            session,
+            library: library::Library::new(&store),
+            luts: Luts::new(&store),
+            signs: Signs::new(&store),
+            edits: Default::default(),
+            camera: Default::default(),
+            phone: Default::default(),
+            store,
+            project: Mutex::new(None),
+            turn: AtomicU64::new(session),
+            operation: Mutex::new(()),
+            moved: Mutex::new(None),
+            crashed: AtomicBool::new(crashed),
+            release: Mutex::new(None),
+            lit: Mutex::new(None),
+            backup: Mutex::new(None),
+        })
     }
     fn queue(&self, small: bool) -> &Mutex<Vec<Job>> {
         if small { &self.thumbs } else { &self.views }
@@ -202,11 +236,29 @@ fn open(path: String, session: Option<bool>, app: Shared) -> Result<Opened, Stri
     {
         let mut p = lock(&app.project);
         turn = app.turn.fetch_add(1, Ordering::SeqCst) + 1;
-        *p = Some(Project { root: root.clone(), info: vec![None; shots.len()], shots: shots.clone(), failed: BTreeMap::new(), marks: saved, pairs: Default::default(), edits: edits.clone() });
+        *p = Some(Project {
+            root: root.clone(),
+            info: vec![None; shots.len()],
+            shots: shots.clone(),
+            failed: BTreeMap::new(),
+            marks: saved,
+            pairs: Default::default(),
+            edits: edits.clone(),
+        });
     }
     app.store.set_last_root(&root);
     app.library.opened(&app, &root);
-    log::write("KATALOG", &format!("{}: ujęć {}, samych RAW-ów po usuniętych JPG {}, błędów {}, wczytano w {:.1} s", root.display(), shots.len(), gone.len(), errors.len(), started.elapsed().as_secs_f32()));
+    log::write(
+        "KATALOG",
+        &format!(
+            "{}: ujęć {}, samych RAW-ów po usuniętych JPG {}, błędów {}, wczytano w {:.1} s",
+            root.display(),
+            shots.len(),
+            gone.len(),
+            errors.len(),
+            started.elapsed().as_secs_f32()
+        ),
+    );
     for e in &errors {
         log::write("BŁĄD", &format!("odczyt: {e}"));
     }
@@ -229,7 +281,9 @@ fn run_analysis(app: &App, turn: u64, root: &std::path::Path, shots: &[Shot]) {
     let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads(n).build() else {
         log::write("BŁĄD", "Nie udało się uruchomić wątków analizy");
         let mut p = lock(&app.project);
-        if app.turn.load(Ordering::SeqCst) == turn && let Some(p) = p.as_mut() {
+        if app.turn.load(Ordering::SeqCst) == turn
+            && let Some(p) = p.as_mut()
+        {
             p.failed.extend(shots.iter().map(|s| (s.id, "Brak zasobów do analizy".into())));
         }
         return;
@@ -240,7 +294,8 @@ fn run_analysis(app: &App, turn: u64, root: &std::path::Path, shots: &[Shot]) {
                 return;
             }
             let _task = log::task(format!("ocena {}", root.join(&s.source().rel).display()));
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.store.analysis(root, s.source()))).unwrap_or_else(|_| Err("uszkodzony plik".into()));
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.store.analysis(root, s.source())))
+                .unwrap_or_else(|_| Err("uszkodzony plik".into()));
             if let Err(e) = &r {
                 log::write("BŁĄD", &format!("ocena {}: {e}", root.join(&s.source().rel).display()));
             }
@@ -288,11 +343,31 @@ fn snapshot(level: u8, app: Shared) -> Option<Snapshot> {
     Some(Snapshot {
         turn: app.turn.load(Ordering::SeqCst),
         series: series::group(&p.shots, &p.info, series::level(level), &mut p.pairs),
-        info: p.info.iter().map(|a| a.as_ref().map(|a| Score {
-            sharp: a.sharp, expo: a.expo, ev: a.ev, total: a.total, blown: a.blown, crushed: a.crushed, faces: a.faces, face: a.face, closed: a.closed,
-            frame: a.frame, tilt: a.tilt, cut: a.cut, spot: a.spot,
-            noise: a.noise, clarity: a.clarity(), width: a.width, height: a.height,
-        })).collect(),
+        info: p
+            .info
+            .iter()
+            .map(|a| {
+                a.as_ref().map(|a| Score {
+                    sharp: a.sharp,
+                    expo: a.expo,
+                    ev: a.ev,
+                    total: a.total,
+                    blown: a.blown,
+                    crushed: a.crushed,
+                    faces: a.faces,
+                    face: a.face,
+                    closed: a.closed,
+                    frame: a.frame,
+                    tilt: a.tilt,
+                    cut: a.cut,
+                    spot: a.spot,
+                    noise: a.noise,
+                    clarity: a.clarity(),
+                    width: a.width,
+                    height: a.height,
+                })
+            })
+            .collect(),
         failed: p.failed.clone(),
     })
 }
@@ -375,9 +450,7 @@ fn purge(turn: u64, ids: Vec<usize>, raw: bool, app: Shared) -> Result<Report, S
         let gone: Vec<String> = shots.iter().filter(|s| s.jpg.as_ref().is_some_and(|f| moved.contains(&f.rel))).filter_map(Shot::identity).collect();
         // Po przeniesieniu nawet błąd zapisu oznaczeń nie może zgubić opcji przywracania.
         let keys: Vec<String> = marks.keys().cloned().collect();
-        *lock(&app.moved) = (!rep.items.is_empty()).then(|| Moved {
-            root: root.clone(), items: std::mem::take(&mut rep.items), marks, gone: gone.clone(),
-        });
+        *lock(&app.moved) = (!rep.items.is_empty()).then(|| Moved { root: root.clone(), items: std::mem::take(&mut rep.items), marks, gone: gone.clone() });
         if let Err(e) = app.store.change_history(|h| h.extend(gone.into_iter().map(|i| (i, Fate::Gone)))) {
             rep.warnings.push(e);
         }
@@ -399,14 +472,18 @@ fn restore(turn: u64, app: Shared) -> Result<(usize, Option<String>), String> {
     let mut p = lock(&app.project);
     let p = p.as_mut().ok_or("Nie otwarto katalogu")?;
     let mut moved = lock(&app.moved);
-    let batch = moved.as_ref().filter(|m| m.root == p.root && app.turn.load(Ordering::SeqCst) == turn)
-        .ok_or("Nie ma czego przywracać w tym katalogu")?;
+    let batch = moved.as_ref().filter(|m| m.root == p.root && app.turn.load(Ordering::SeqCst) == turn).ok_or("Nie ma czego przywracać w tym katalogu")?;
     let _task = log::task("przywracanie z Kosza".into());
     let n = trashing::restore(&batch.items)?;
     log::write("KOSZ", &format!("przywrócono plików {n}"));
-    let forget = app.store.change_history(|h| batch.gone.iter().for_each(|i| {
-        h.remove(i);
-    })).err();
+    let forget = app
+        .store
+        .change_history(|h| {
+            batch.gone.iter().for_each(|i| {
+                h.remove(i);
+            })
+        })
+        .err();
     let keys: Vec<String> = batch.marks.keys().cloned().collect();
     for (key, m) in &batch.marks {
         p.marks.entry(key.clone()).or_insert_with(|| m.clone());
@@ -419,10 +496,12 @@ fn restore(turn: u64, app: Shared) -> Result<(usize, Option<String>), String> {
 fn paths(app: &App, turn: u64, ids: &[usize], raw: bool) -> Result<Vec<PathBuf>, String> {
     let p = lock(&app.project);
     let p = p.as_ref().filter(|_| app.turn.load(Ordering::SeqCst) == turn).ok_or("Katalog jest właśnie wczytywany ponownie")?;
-    ids.iter().map(|i| {
-        let s = p.shots.get(*i).ok_or("Nieznane zdjęcie")?;
-        Ok(p.root.join(&s.raw.as_ref().filter(|_| raw).unwrap_or(s.source()).rel))
-    }).collect()
+    ids.iter()
+        .map(|i| {
+            let s = p.shots.get(*i).ok_or("Nieznane zdjęcie")?;
+            Ok(p.root.join(&s.raw.as_ref().filter(|_| raw).unwrap_or(s.source()).rel))
+        })
+        .collect()
 }
 
 #[tauri::command(async)]
@@ -566,7 +645,10 @@ fn install_update(app: Shared, handle: AppHandle) -> Result<(), String> {
     // po uzyskaniu blokady nic już nie zapisuje oznaczeń ani nie przenosi plików
     let operation = lock(&app.operation);
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    app.store.backup(update::VERSION).and_then(|_| update::replace(&exe, &data, |new| update::try_out(new, &release.version, std::time::Duration::from_secs(60)))).inspect_err(|e| log::write("BŁĄD", &format!("aktualizacja: {e}")))?;
+    app.store
+        .backup(update::VERSION)
+        .and_then(|_| update::replace(&exe, &data, |new| update::try_out(new, &release.version, std::time::Duration::from_secs(60))))
+        .inspect_err(|e| log::write("BŁĄD", &format!("aktualizacja: {e}")))?;
     log::write("AKTUALIZACJA", &format!("z {} do {}", update::VERSION, release.version));
     let _ = update::NEXT.set(exe);
     // do zamknięcia okna nikt nie może zacząć nowego zapisu
@@ -630,7 +712,13 @@ fn image(app: &App, path: &str) -> Option<Vec<u8>> {
     }
     let (kind, root, file) = locate(app, path)?;
     let mut at = path.trim_start_matches('/').split('/').skip(1);
-    let edit = if kind.starts_with('l') { at.nth(2).and_then(|_| app.store.edit(&root, &file)).filter(photoselector_core::edit::Edit::valid) } else if kind.starts_with('d') { None } else { edits::of(app, at.next()?.parse().ok()?, at.next()?.parse().ok()?) };
+    let edit = if kind.starts_with('l') {
+        at.nth(2).and_then(|_| app.store.edit(&root, &file)).filter(photoselector_core::edit::Edit::valid)
+    } else if kind.starts_with('d') {
+        None
+    } else {
+        edits::of(app, at.next()?.parse().ok()?, at.next()?.parse().ok()?)
+    };
     let (kind, edit) = edits::part(kind, edit);
     let path = root.join(&file.rel);
     let _task = log::task(format!("obraz {kind} {}", path.display()));
@@ -659,9 +747,7 @@ fn fatal(e: &str) -> ! {
     let log = log::dir().map_or_else(String::new, |d| format!("\n\nDziennik: {}", d.join("photoselector.log").display()));
     let text = format!("Nie udało się uruchomić programu.\n\n{e}{log}");
     // osobny wątek: nieudane okno zostawia w kolejce głównego sygnał końca, który od razu zamyka komunikat
-    let _ = std::thread::spawn(|| {
-        rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("PhotoSelector").set_description(text).show()
-    }).join();
+    let _ = std::thread::spawn(|| rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("PhotoSelector").set_description(text).show()).join();
     std::process::exit(1)
 }
 
@@ -672,22 +758,22 @@ fn main() {
     let window = tauri::Builder::default()
         .setup(|t| {
             let start = || -> Result<(), Box<dyn std::error::Error>> {
-            let dir = std::env::var_os("PHOTOSELECTOR_DATA").map(PathBuf::from).map_or_else(|| t.path().app_local_data_dir(), Ok)?;
-            let crashed = log::start(dir.join("logs"));
-            let session = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
-            let app = Arc::new(App::new(Store::new(dir)?, session, crashed)?);
-            t.manage(app.clone());
-            std::thread::spawn(move || {
-                let n = app.store.tidy();
-                if n > 0 {
-                    log::write("PAMIĘĆ", &format!("usunięto {n} niepotrzebnych plików pamięci podręcznej"));
+                let dir = std::env::var_os("PHOTOSELECTOR_DATA").map(PathBuf::from).map_or_else(|| t.path().app_local_data_dir(), Ok)?;
+                let crashed = log::start(dir.join("logs"));
+                let session = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
+                let app = Arc::new(App::new(Store::new(dir)?, session, crashed)?);
+                t.manage(app.clone());
+                std::thread::spawn(move || {
+                    let n = app.store.tidy();
+                    if n > 0 {
+                        log::write("PAMIĘĆ", &format!("usunięto {n} niepotrzebnych plików pamięci podręcznej"));
+                    }
+                });
+                // okno dopiero teraz (`create: false` w konfiguracji), żeby jego błąd trafił do dziennika
+                for w in &t.config().app.windows {
+                    tauri::WebviewWindowBuilder::from_config(t.handle(), w)?.build()?;
                 }
-            });
-            // okno dopiero teraz (`create: false` w konfiguracji), żeby jego błąd trafił do dziennika
-            for w in &t.config().app.windows {
-                tauri::WebviewWindowBuilder::from_config(t.handle(), w)?.build()?;
-            }
-            Ok(())
+                Ok(())
             };
             if let Err(e) = start() {
                 fatal(&e.to_string());
@@ -700,12 +786,17 @@ fn main() {
             rayon::spawn(move || {
                 // gotowy obraz to tylko odczyt pliku; na utworzenie nowego czeka się w kolejce
                 let small = path.starts_with("/lthumb/") || path.starts_with("/dthumb/");
-                let make = (small || ["/view/", "/oview/", "/cview/", "/mview/", "/tview/", "/lview/", "/dview/"].iter().any(|k| path.starts_with(k))) && locate(&app, &path).is_some_and(|(_, root, f)| if small { !app.store.thumb(&root, &f).exists() } else { !app.store.has_view(&root, &f) });
+                let make = (small || ["/view/", "/oview/", "/cview/", "/mview/", "/tview/", "/lview/", "/dview/"].iter().any(|k| path.starts_with(k)))
+                    && locate(&app, &path)
+                        .is_some_and(|(_, root, f)| if small { !app.store.thumb(&root, &f).exists() } else { !app.store.has_view(&root, &f) });
                 let state = app.clone();
                 let job = move |wanted: bool| {
                     // awaria dekodera ma dać brak obrazu, a nie zapytanie bez odpowiedzi
                     let b = wanted.then(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| image(&app, &path))).ok().flatten()).flatten();
-                    let r = http::Response::builder().status(if b.is_some() { 200 } else { 404 }).header("Content-Type", "image/jpeg").header("Cache-Control", if b.is_some() { "max-age=3600" } else { "no-store" });
+                    let r = http::Response::builder()
+                        .status(if b.is_some() { 200 } else { 404 })
+                        .header("Content-Type", "image/jpeg")
+                        .header("Cache-Control", if b.is_some() { "max-age=3600" } else { "no-store" });
                     if let Ok(r) = r.body(b.unwrap_or_default()) {
                         reply.respond(r);
                     }
@@ -732,12 +823,87 @@ fn main() {
                 });
             });
         })
-        .invoke_handler(tauri::generate_handler![pick, initial, open, snapshot, charts, mark, purge, restore, reveal, edit, frame, crop_ideas, light_plan, light_view, edits::set_edits, edits::edit_view, edits::match_plan, edits::approve, edits::approve_state, edits::approve_stop, edits::approve_check, sign::sign_list, sign::sign_file, sign::sign_add, sign::sign_remove, sign::sign_undo, sign::sign_ground, color::color_styles, color::color_sheet, color::color_plan, color::lut_load, color::lut_remove, color::lut_undo, fullscreen, version, check_update, install_update, release_page, report, show_log,
-            library::library, library::library_refresh, library::library_add, library::library_main, library::library_remove, library::library_heart, library::library_star, library::library_cover, library::session_cover, library::library_shot, library::library_reveal, library::library_adopt, library::library_forget,
-            library::transfer_check, library::transfer, library::transfer_undo, library::transfer_close, library::library_purge, library::library_purge_raws, library::library_session, library::library_purge_session, library::library_restore, library::library_undrop,
-            backup::backup_save, backup::backup_open, backup::backup_load,
-            camera::camera, camera::camera_makes, camera::camera_connect, camera::camera_choose, camera::camera_leave, camera::camera_halt, camera::camera_resume, camera::camera_fetch,
-            phone::phone, phone::phone_open, phone::phone_aim, phone::phone_code, phone::phone_end])
+        .invoke_handler(tauri::generate_handler![
+            pick,
+            initial,
+            open,
+            snapshot,
+            charts,
+            mark,
+            purge,
+            restore,
+            reveal,
+            edit,
+            frame,
+            crop_ideas,
+            light_plan,
+            light_view,
+            edits::set_edits,
+            edits::edit_view,
+            edits::match_plan,
+            edits::approve,
+            edits::approve_state,
+            edits::approve_stop,
+            edits::approve_check,
+            sign::sign_list,
+            sign::sign_file,
+            sign::sign_add,
+            sign::sign_remove,
+            sign::sign_undo,
+            sign::sign_ground,
+            color::color_styles,
+            color::color_sheet,
+            color::color_plan,
+            color::lut_load,
+            color::lut_remove,
+            color::lut_undo,
+            fullscreen,
+            version,
+            check_update,
+            install_update,
+            release_page,
+            report,
+            show_log,
+            library::library,
+            library::library_refresh,
+            library::library_add,
+            library::library_main,
+            library::library_remove,
+            library::library_heart,
+            library::library_star,
+            library::library_cover,
+            library::session_cover,
+            library::library_shot,
+            library::library_reveal,
+            library::library_adopt,
+            library::library_forget,
+            library::transfer_check,
+            library::transfer,
+            library::transfer_undo,
+            library::transfer_close,
+            library::library_purge,
+            library::library_purge_raws,
+            library::library_session,
+            library::library_purge_session,
+            library::library_restore,
+            library::library_undrop,
+            backup::backup_save,
+            backup::backup_open,
+            backup::backup_load,
+            camera::camera,
+            camera::camera_makes,
+            camera::camera_connect,
+            camera::camera_choose,
+            camera::camera_leave,
+            camera::camera_halt,
+            camera::camera_resume,
+            camera::camera_fetch,
+            phone::phone,
+            phone::phone_open,
+            phone::phone_aim,
+            phone::phone_code,
+            phone::phone_end
+        ])
         .build(tauri::generate_context!());
     match window {
         Ok(w) => w.run(|handle, e| {
@@ -751,8 +917,13 @@ fn main() {
                 }
                 log::stop();
                 // dopiero po zamknięciu dziennika, żeby nowe okno nie uznało tego za awarię
-                if let Some(exe) = update::NEXT.get() && let Err(e) = std::process::Command::new(exe).spawn() {
-                    rfd::MessageDialog::new().set_title("PhotoSelector").set_description(format!("Aktualizacja jest gotowa, ale program nie uruchomił się sam. Otwórz go ponownie.\n\n{e}")).show();
+                if let Some(exe) = update::NEXT.get()
+                    && let Err(e) = std::process::Command::new(exe).spawn()
+                {
+                    rfd::MessageDialog::new()
+                        .set_title("PhotoSelector")
+                        .set_description(format!("Aktualizacja jest gotowa, ale program nie uruchomił się sam. Otwórz go ponownie.\n\n{e}"))
+                        .show();
                 }
             }
         }),

@@ -96,7 +96,9 @@ pub fn sessions(place: &Path, files: &[Entry]) -> Vec<Session> {
         let own = rel.strip_prefix(&home).unwrap_or(rel).to_string_lossy().into_owned();
         by.entry(home).or_default().push(Found { path: place.join(rel), file: FileRef { rel: own, ..e.file.clone() }, meta: e.meta.clone() });
     }
-    by.into_iter().map(|(home, found)| Session { root: if home.as_os_str().is_empty() { place.to_path_buf() } else { place.join(home) }, shots: scan::pair(found) }).collect()
+    by.into_iter()
+        .map(|(home, found)| Session { root: if home.as_os_str().is_empty() { place.to_path_buf() } else { place.join(home) }, shots: scan::pair(found) })
+        .collect()
 }
 
 /// Zdjęcia w folderze i podfolderach. Kosza i folderów systemowych nie przeglądamy.
@@ -105,13 +107,17 @@ fn list(place: &Path) -> Vec<FileRef> {
         let name = e.file_name().to_string_lossy();
         e.depth() > 0 && e.file_type().is_dir() && (name.starts_with(['$', '.']) || name == "System Volume Information")
     };
-    walkdir::WalkDir::new(place).into_iter().filter_entry(|e| !skip(e)).flatten()
+    walkdir::WalkDir::new(place)
+        .into_iter()
+        .filter_entry(|e| !skip(e))
+        .flatten()
         .filter(|e| e.file_type().is_file() && !e.file_name().to_string_lossy().starts_with("._") && (meta::is_jpg(e.path()) || meta::is_raw(e.path())))
         .filter_map(|e| {
             // Windows podaje rozmiar i datę razem z listą plików, bez otwierania ich
             let (size, mtime) = scan::facts(&e.metadata().ok()?).ok()?;
             Some(FileRef { rel: e.path().strip_prefix(place).ok()?.to_string_lossy().into_owned(), size, mtime })
-        }).collect()
+        })
+        .collect()
 }
 
 /// Ile plików jest już wczytanych i ile razem trzeba.
@@ -186,10 +192,18 @@ mod tests {
 
     #[test]
     fn a_session_is_a_folder_with_its_jpg_and_raw() {
-        let s = sessions(Path::new("D:\\Z"), &[
-            entry("Las\\JPG\\1.jpg", 1), entry("Las\\raw (2)\\1.raf", 1), entry("Las\\JPG\\ALPHA\\1.jpg", 1), entry("Las\\Kopia\\1.jpg", 1),
-            entry("Las\\Wybrane\\2.jpg", 2), entry("3.jpg", 3), entry("RAW+JPG\\4.raf", 4),
-        ]);
+        let s = sessions(
+            Path::new("D:\\Z"),
+            &[
+                entry("Las\\JPG\\1.jpg", 1),
+                entry("Las\\raw (2)\\1.raf", 1),
+                entry("Las\\JPG\\ALPHA\\1.jpg", 1),
+                entry("Las\\Kopia\\1.jpg", 1),
+                entry("Las\\Wybrane\\2.jpg", 2),
+                entry("3.jpg", 3),
+                entry("RAW+JPG\\4.raf", 4),
+            ],
+        );
         let got: Vec<_> = s.iter().map(|s| (s.root.to_string_lossy().into_owned(), s.shots.len())).collect();
         assert_eq!(got, [("D:\\Z".into(), 2), ("D:\\Z\\Las".into(), 1), ("D:\\Z\\Las\\Wybrane".into(), 1)]);
         let pair = &s[1].shots[0];

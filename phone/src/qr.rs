@@ -6,9 +6,13 @@ const SIZES: [(usize, usize, usize); 6] = [(16, 10, 1), (28, 16, 1), (44, 26, 1)
 fn mul(a: u8, b: u8) -> u8 {
     let (mut a, mut b, mut out) = (u16::from(a), b, 0);
     while b > 0 {
-        if b & 1 == 1 { out ^= a }
+        if b & 1 == 1 {
+            out ^= a
+        }
         a <<= 1;
-        if a > 255 { a ^= 0x11D }
+        if a > 255 {
+            a ^= 0x11D
+        }
         b >>= 1;
     }
     out as u8
@@ -29,18 +33,26 @@ fn correction(data: &[u8], n: usize) -> Vec<u8> {
     for &b in data {
         let k = b ^ out.remove(0);
         out.push(0);
-        for (o, &p) in out.iter_mut().zip(&poly) { *o ^= mul(p, k) }
+        for (o, &p) in out.iter_mut().zip(&poly) {
+            *o ^= mul(p, k)
+        }
     }
     out
 }
 
-struct Grid { n: usize, dark: Vec<bool>, fixed: Vec<bool> }
+struct Grid {
+    n: usize,
+    dark: Vec<bool>,
+    fixed: Vec<bool>,
+}
 impl Grid {
     fn set(&mut self, x: usize, y: usize, v: bool) {
         self.dark[y * self.n + x] = v;
         self.fixed[y * self.n + x] = true;
     }
-    fn at(&self, x: usize, y: usize) -> bool { self.dark[y * self.n + x] }
+    fn at(&self, x: usize, y: usize) -> bool {
+        self.dark[y * self.n + x]
+    }
 
     /// Znaczniki w rogach, linie i kwadracik w środku.
     fn frame(&mut self, version: usize) {
@@ -61,7 +73,9 @@ impl Grid {
         }
         if version > 1 {
             for y in 0..5 {
-                for x in 0..5 { self.set(n - 9 + x, n - 9 + y, x.abs_diff(2).max(y.abs_diff(2)) != 1) }
+                for x in 0..5 {
+                    self.set(n - 9 + x, n - 9 + y, x.abs_diff(2).max(y.abs_diff(2)) != 1)
+                }
             }
         }
         self.format(0);
@@ -69,7 +83,9 @@ impl Grid {
     /// Zapis poziomu korekcji (M) i maski, w dwóch miejscach.
     fn format(&mut self, mask: u32) {
         let mut rest = mask;
-        for _ in 0..10 { rest = (rest << 1) ^ ((rest >> 9) * 0x537) }
+        for _ in 0..10 {
+            rest = (rest << 1) ^ ((rest >> 9) * 0x537)
+        }
         let bits = (mask << 10 | rest) ^ 0x5412;
         let n = self.n;
         for i in 0..15 {
@@ -89,7 +105,9 @@ impl Grid {
         let (n, mut i) = (self.n, 0);
         let mut right = n as i32 - 1;
         while right >= 1 {
-            if right == 6 { right = 5 }
+            if right == 6 {
+                right = 5
+            }
             for step in 0..n {
                 for x in [right as usize, right as usize - 1] {
                     let y = if (right + 1) & 2 == 0 { n - 1 - step } else { step };
@@ -135,7 +153,9 @@ impl Grid {
         for y in 1..n {
             for x in 1..n {
                 let v = self.at(x, y);
-                if v == self.at(x - 1, y) && v == self.at(x, y - 1) && v == self.at(x - 1, y - 1) { out += 3 }
+                if v == self.at(x - 1, y) && v == self.at(x, y - 1) && v == self.at(x - 1, y - 1) {
+                    out += 3
+                }
             }
         }
         let dark = self.dark.iter().filter(|d| **d).count() * 100 / (n * n);
@@ -185,8 +205,11 @@ fn draw(text: &str, version: usize, only: Option<u32>) -> Option<Vec<Vec<bool>>>
 pub fn svg(text: &str) -> Option<String> {
     let rows = encode(text)?;
     let n = rows.len() + 8;
-    let path: String = rows.iter().enumerate().flat_map(|(y, r)| r.iter().enumerate().filter(|c| *c.1).map(move |(x, _)| format!("M{} {}h1v1h-1z", x + 4, y + 4))).collect();
-    Some(format!(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}" shape-rendering="crispEdges" role="img" aria-label="Kod QR"><path fill="#fff" d="M0 0h{n}v{n}H0z"/><path d="{path}"/></svg>"##))
+    let path: String =
+        rows.iter().enumerate().flat_map(|(y, r)| r.iter().enumerate().filter(|c| *c.1).map(move |(x, _)| format!("M{} {}h1v1h-1z", x + 4, y + 4))).collect();
+    Some(format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}" shape-rendering="crispEdges" role="img" aria-label="Kod QR"><path fill="#fff" d="M0 0h{n}v{n}H0z"/><path d="{path}"/></svg>"##
+    ))
 }
 
 #[cfg(test)]

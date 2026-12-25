@@ -2,10 +2,10 @@
 //!
 //! Każde zdjęcie mierzymy raz, z miniatury. Wystarczy to, żeby dobrać mu jasność, barwę i kontrast bez
 //! ponownego oglądania obrazu, więc zmiana ustawień w oknie działa od razu.
+use crate::analyze::shrink_rgb;
 use crate::color::{Color, cast, curve};
 use crate::faces;
 use crate::light::{Light, Scene, after, luma, step};
-use crate::analyze::shrink_rgb;
 use image::RgbImage;
 use serde::{Deserialize, Serialize};
 
@@ -119,7 +119,10 @@ pub fn fit(m: &Measure, look: &Look, x: &Measure, parts: &Parts, power: f32) -> 
         (warm, tint) = (color.warm, color.tint);
         if let (Some(a), Some(b)) = (m.cast, x.cast) {
             // tyle EV różnicy między kanałami daje cały suwak
-            let off = |i: usize, unit: f32, most: f32| { let d = (a[i] - b[i]) / unit; if d.abs() < 0.03 { 0.0 } else { d.clamp(-most, most) } };
+            let off = |i: usize, unit: f32, most: f32| {
+                let d = (a[i] - b[i]) / unit;
+                if d.abs() < 0.03 { 0.0 } else { d.clamp(-most, most) }
+            };
             warm = (warm + off(0, 0.8, 0.6)).clamp(-1.0, 1.0);
             tint = (tint + off(1, 0.64, 0.4)).clamp(-1.0, 1.0);
         }
@@ -134,8 +137,13 @@ pub fn fit(m: &Measure, look: &Look, x: &Measure, parts: &Parts, power: f32) -> 
         light: Light { exposure, highlights: round(own.highlights), shadows: round(own.shadows) },
         color: Color {
             power: if style.style.is_empty() { 1.0 } else { round(style.power) },
-            style: style.style, warm: round(warm), tint: round(tint), contrast: round(contrast),
-            saturation: round(style.saturation), clarity: round(style.clarity), vignette: round(style.vignette),
+            style: style.style,
+            warm: round(warm),
+            tint: round(tint),
+            contrast: round(contrast),
+            saturation: round(style.saturation),
+            clarity: round(style.clarity),
+            vignette: round(style.vignette),
         },
     }
 }
@@ -167,10 +175,16 @@ mod tests {
     #[test]
     fn the_same_photo_gets_the_same_settings() {
         let m = Measure::new(&scene());
-        let look = Look { light: Light { exposure: 0.4, highlights: -0.3, shadows: 0.2 }, color: Color { style: "warm".into(), power: 0.8, warm: 0.1, tint: -0.05, contrast: 0.15, vignette: 0.2, ..Color::default() } };
+        let look = Look {
+            light: Light { exposure: 0.4, highlights: -0.3, shadows: 0.2 },
+            color: Color { style: "warm".into(), power: 0.8, warm: 0.1, tint: -0.05, contrast: 0.15, vignette: 0.2, ..Color::default() },
+        };
         let same = fit(&m, &look, &m, &ALL, 1.0);
         assert!((same.light.exposure - 0.4).abs() < 0.02 && (same.color.contrast - 0.15).abs() < 0.02, "{same:?}");
-        assert_eq!((&same.color.style, same.color.power, same.color.warm, same.color.tint, same.color.vignette, same.light.shadows), (&"warm".to_string(), 0.8, 0.1, -0.05, 0.2, 0.2));
+        assert_eq!(
+            (&same.color.style, same.color.power, same.color.warm, same.color.tint, same.color.vignette, same.light.shadows),
+            (&"warm".to_string(), 0.8, 0.1, -0.05, 0.2, 0.2)
+        );
         // bez siły nic się nie zmienia, a wzór bez ustawień nie zmienia samego siebie
         let none = fit(&m, &look, &m, &ALL, 0.0);
         assert_eq!((none.light, none.color.grade(None).is_none()), (Light::default(), true));
@@ -190,13 +204,21 @@ mod tests {
             develop(&mut done, &l.light, &l.color.grade(None));
             develop(&mut only, &look.light, &look.color.grade(None));
             // własne ustawienia dają wyraźnie bliższy wynik niż te same suwaki
-            assert!(off(&done, &goal) < 5.0 && off(&done, &goal) < off(&only, &goal) * 0.5, "{e} {warm} {tint}: {} i {}, {l:?}", off(&done, &goal), off(&only, &goal));
+            assert!(
+                off(&done, &goal) < 5.0 && off(&done, &goal) < off(&only, &goal) * 0.5,
+                "{e} {warm} {tint}: {} i {}, {l:?}",
+                off(&done, &goal),
+                off(&only, &goal)
+            );
         }
     }
 
     #[test]
     fn switched_off_parts_stay_untouched() {
-        let look = Look { light: Light { exposure: 0.6, shadows: 0.4, ..Light::default() }, color: Color { style: "mono".into(), warm: 0.3, contrast: 0.3, saturation: 0.2, ..Color::default() } };
+        let look = Look {
+            light: Light { exposure: 0.6, shadows: 0.4, ..Light::default() },
+            color: Color { style: "mono".into(), warm: 0.3, contrast: 0.3, saturation: 0.2, ..Color::default() },
+        };
         let (m, x) = (Measure::new(&scene()), Measure::new(&changed(Light { exposure: -0.7, ..Light::default() }, &Color::default())));
         let only = |light, warm, contrast, style| fit(&m, &look, &x, &Parts { light, warm, contrast, style }, 1.0);
         let l = only(true, false, false, false);
@@ -209,7 +231,8 @@ mod tests {
 
     #[test]
     fn faces_decide_and_a_different_scene_changes_less() {
-        let with = |face: Option<f32>, lift: f32| Measure { tones: (0..TONES).map(|i| (i as f32 / TONES as f32 * 0.6 + lift).min(1.0)).collect(), face, cast: None };
+        let with =
+            |face: Option<f32>, lift: f32| Measure { tones: (0..TONES).map(|i| (i as f32 / TONES as f32 * 0.6 + lift).min(1.0)).collect(), face, cast: None };
         let plain = Look { light: Light::default(), color: Color::default() };
         // tło jest takie samo, a twarz za ciemna
         let l = fit(&with(Some(0.6), 0.2), &plain, &with(Some(0.45), 0.2), &ALL, 1.0);

@@ -5,8 +5,8 @@ use crate::lock;
 use crate::scan::{FileRef, Shot};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Write;
 use std::fs::DirEntry;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -80,7 +80,9 @@ impl Placed {
     }
     /// Zapis względem `base`. Pliki spoza niego pomijamy, bo z tego katalogu ich nie widać.
     fn under(&self, base: &Path) -> SavedMark {
-        let file = |(p, size, mtime): &(PathBuf, u64, u64)| Some(FileRef { rel: p.strip_prefix(base).ok()?.to_string_lossy().into_owned(), size: *size, mtime: *mtime });
+        let file = |(p, size, mtime): &(PathBuf, u64, u64)| {
+            Some(FileRef { rel: p.strip_prefix(base).ok()?.to_string_lossy().into_owned(), size: *size, mtime: *mtime })
+        };
         SavedMark::Shot { mark: self.mark, files: self.files.iter().filter_map(file).collect() }
     }
 }
@@ -181,10 +183,12 @@ pub(crate) fn write(path: &Path, data: &[u8]) -> std::io::Result<()> {
 /// po zaniku prądu sprawdzamy ją przy odczycie i w razie potrzeby liczymy od nowa.
 fn replace(path: &Path, data: &[u8], safe: bool) -> std::io::Result<()> {
     let tmp = path.with_extension(format!("{}-{:?}.tmp", std::process::id(), std::thread::current().id()));
-    let r = std::fs::File::create(&tmp).and_then(|mut f| {
-        f.write_all(data)?;
-        if safe { f.sync_all() } else { Ok(()) }
-    }).and_then(|()| std::fs::rename(&tmp, path));
+    let r = std::fs::File::create(&tmp)
+        .and_then(|mut f| {
+            f.write_all(data)?;
+            if safe { f.sync_all() } else { Ok(()) }
+        })
+        .and_then(|()| std::fs::rename(&tmp, path));
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -276,8 +280,10 @@ impl Store {
     }
     /// Usuwa najstarsze podglądy ponad limit. Zwraca liczbę usuniętych.
     pub fn trim_views(&self, limit: u64) -> usize {
-        let mut views: Vec<_> = files(&self.cache()).filter(|(name, _)| name.ends_with(".view.jpg"))
-            .filter_map(|(_, e)| e.metadata().ok().and_then(|m| Some((m.modified().ok()?, m.len(), e.path())))).collect();
+        let mut views: Vec<_> = files(&self.cache())
+            .filter(|(name, _)| name.ends_with(".view.jpg"))
+            .filter_map(|(_, e)| e.metadata().ok().and_then(|m| Some((m.modified().ok()?, m.len(), e.path()))))
+            .collect();
         let mut sum: u64 = views.iter().map(|v| v.1).sum();
         views.sort();
         let mut n = 0;
@@ -323,11 +329,15 @@ impl Store {
     /// Mały obraz do biblioteki, bez oceniania zdjęcia. Ocena zrobiona później zapisze go od nowa.
     pub fn small(&self, root: &Path, f: &FileRef) -> Result<Vec<u8>, String> {
         let path = self.thumb(root, f);
-        self.cached(self.key(root, f), || std::fs::read(&path).ok().filter(|b| b.starts_with(&[0xFF, 0xD8])), || {
-            let b = analyze::thumb(&root.join(&f.rel))?;
-            let _ = replace(&path, &b, false);
-            Ok(b)
-        })
+        self.cached(
+            self.key(root, f),
+            || std::fs::read(&path).ok().filter(|b| b.starts_with(&[0xFF, 0xD8])),
+            || {
+                let b = analyze::thumb(&root.join(&f.rel))?;
+                let _ = replace(&path, &b, false);
+                Ok(b)
+            },
+        )
     }
     /// Nazwa zdjęcia w pamięci podręcznej.
     pub fn stamp(&self, root: &Path, f: &FileRef) -> String {
@@ -406,8 +416,7 @@ impl Store {
     pub fn marks(&self, root: &Path) -> Result<Marks, String> {
         let path = self.marks_path(root);
         match std::fs::read(&path) {
-            Ok(data) => serde_json::from_slice(&data)
-                .map_err(|e| format!("Nieprawidłowe oznaczenia w {}: {e}", path.display())),
+            Ok(data) => serde_json::from_slice(&data).map_err(|e| format!("Nieprawidłowe oznaczenia w {}: {e}", path.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Marks::new()),
             Err(e) => Err(format!("Nie udało się odczytać oznaczeń z {}: {e}", path.display())),
         }
@@ -438,20 +447,46 @@ impl Store {
             let sub = root.strip_prefix(base).unwrap_or(Path::new(""));
             let n = sub.components().count();
             let start = if n == 0 { String::new() } else { low(sub) + std::path::MAIN_SEPARATOR_STR };
-            let inside = f.marks.range(start.clone()..).take_while(|(k, _)| k.starts_with(&start)).map(|(_, (rel, m))| (cut(rel, n), match m {
-                SavedMark::Shot { mark, files } => SavedMark::Shot { mark: *mark, files: files.iter().filter(|f| f.rel.to_lowercase().starts_with(&start)).map(|f| FileRef { rel: cut(&f.rel, n), ..f.clone() }).collect() },
-                old => old.clone(),
-            }));
+            let inside = f.marks.range(start.clone()..).take_while(|(k, _)| k.starts_with(&start)).map(|(_, (rel, m))| {
+                (
+                    cut(rel, n),
+                    match m {
+                        SavedMark::Shot { mark, files } => SavedMark::Shot {
+                            mark: *mark,
+                            files: files
+                                .iter()
+                                .filter(|f| f.rel.to_lowercase().starts_with(&start))
+                                .map(|f| FileRef { rel: cut(&f.rel, n), ..f.clone() })
+                                .collect(),
+                        },
+                        old => old.clone(),
+                    },
+                )
+            });
             found.push((f.changed, inside.collect()));
         }
-        let dirs: std::collections::BTreeSet<&Path> = shots.iter().flat_map(Shot::files).flat_map(|f| Path::new(&f.rel).ancestors().skip(1)).filter(|d| !d.as_os_str().is_empty()).collect();
+        let dirs: std::collections::BTreeSet<&Path> =
+            shots.iter().flat_map(Shot::files).flat_map(|f| Path::new(&f.rel).ancestors().skip(1)).filter(|d| !d.as_os_str().is_empty()).collect();
         for d in dirs {
             let Some(f) = self.mark_file(&root.join(d), seen)? else { continue };
             let full = |rel: &str| d.join(rel).to_string_lossy().into_owned();
-            found.push((f.changed, f.marks.values().map(|(rel, m)| (full(rel), match m {
-                SavedMark::Shot { mark, files } => SavedMark::Shot { mark: *mark, files: files.iter().map(|f| FileRef { rel: full(&f.rel), ..f.clone() }).collect() },
-                old => old.clone(),
-            })).collect()));
+            found.push((
+                f.changed,
+                f.marks
+                    .values()
+                    .map(|(rel, m)| {
+                        (
+                            full(rel),
+                            match m {
+                                SavedMark::Shot { mark, files } => {
+                                    SavedMark::Shot { mark: *mark, files: files.iter().map(|f| FileRef { rel: full(&f.rel), ..f.clone() }).collect() }
+                                }
+                                old => old.clone(),
+                            },
+                        )
+                    })
+                    .collect(),
+            ));
         }
         found.sort_by_key(|f| f.0);
         Ok(found.into_iter().flat_map(|f| f.1).collect())
@@ -485,7 +520,10 @@ impl Store {
             let old = std::fs::read(&path).ok();
             if let Err(e) = write(&path, &data) {
                 for (path, old) in done {
-                    let _ = match old { Some(b) => write(&path, &b), None => std::fs::remove_file(&path) };
+                    let _ = match old {
+                        Some(b) => write(&path, &b),
+                        None => std::fs::remove_file(&path),
+                    };
                 }
                 return Err(format!("Nie udało się zapisać danych: {e}"));
             }
@@ -496,10 +534,20 @@ impl Store {
     /// Zapisuje oznaczenia otwartego katalogu. Zmienione `keys` trafiają też tam, gdzie te same zdjęcia
     /// oznaczono po otwarciu innego katalogu, żeby biblioteka i selekcja zawsze pokazywały to samo.
     pub fn save_marks<'a>(&self, root: &Path, m: &Marks, keys: impl IntoIterator<Item = &'a String>) -> Result<(), String> {
-        let changes: Vec<_> = keys.into_iter().map(|k| (root.join(k), m.get(k).and_then(|s| match s {
-            SavedMark::Shot { mark, files } => Some(Placed { mark: *mark, files: files.iter().map(|f| (root.join(&f.rel), f.size, f.mtime)).collect() }),
-            SavedMark::Legacy(_) => None,
-        }))).collect();
+        let changes: Vec<_> = keys
+            .into_iter()
+            .map(|k| {
+                (
+                    root.join(k),
+                    m.get(k).and_then(|s| match s {
+                        SavedMark::Shot { mark, files } => {
+                            Some(Placed { mark: *mark, files: files.iter().map(|f| (root.join(&f.rel), f.size, f.mtime)).collect() })
+                        }
+                        SavedMark::Legacy(_) => None,
+                    }),
+                )
+            })
+            .collect();
         let mut files = self.spread(&[], Some(root), &changes)?;
         files.push((self.marks_path(root), serde_json::to_vec(m).map_err(|e| e.to_string())?));
         self.commit(files)
@@ -511,7 +559,10 @@ impl Store {
     /// Zapisuje kopię danych zrobioną przed wczytaniem innej, w `backup`.
     pub fn keep_backup(&self, name: &str, data: &[u8]) -> Result<PathBuf, String> {
         let to = self.dir.join("backup");
-        std::fs::create_dir_all(&to).and_then(|()| write(&to.join(name), data)).map(|()| to.join(name)).map_err(|e| format!("Nie udało się zachować obecnych danych: {e}"))
+        std::fs::create_dir_all(&to)
+            .and_then(|()| write(&to.join(name), data))
+            .map(|()| to.join(name))
+            .map_err(|e| format!("Nie udało się zachować obecnych danych: {e}"))
     }
     /// Zapisuje plik z danymi biblioteki obok oznaczeń.
     pub fn save_file<T: Serialize>(&self, name: &str, value: &T, safe: bool) -> Result<(), String> {
@@ -556,7 +607,10 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{meta::Meta, scan::{Found, pair}};
+    use crate::{
+        meta::Meta,
+        scan::{Found, pair},
+    };
 
     #[test]
     fn mark_is_bound_to_both_files() {
@@ -592,7 +646,10 @@ mod tests {
         let st = Store::new(dir.clone()).unwrap();
         let (root, marks) = (Path::new("C:/zdjecia"), Marks::from([("1.jpg".into(), SavedMark::Legacy(Mark::Keep))]));
         st.save_marks(root, &marks, []).unwrap();
-        st.change_history(|h| { h.insert("a".into(), Fate::Edit); }).unwrap();
+        st.change_history(|h| {
+            h.insert("a".into(), Fate::Edit);
+        })
+        .unwrap();
         st.backup("0.1.0").unwrap();
         st.backup("0.1.0").unwrap();
         // kopię da się wczytać tak samo jak oryginał
@@ -608,10 +665,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let st = Store::new(dir.clone()).unwrap();
         // ta sama para widziana z katalogu nadrzędnego i z samej sesji
-        let shots = |at: &str| pair(["JPG", "RAW"].map(|d| {
-            let rel = format!("{at}{d}\\1.{}", if d == "JPG" { "jpg" } else { "raf" });
-            Found { path: Path::new("C:\\x").join(&rel), file: FileRef { rel, size: 2, mtime: 3 }, meta: Meta { camera: "X".into(), time: Some(5), ..Default::default() } }
-        }).into());
+        let shots = |at: &str| {
+            pair(
+                ["JPG", "RAW"]
+                    .map(|d| {
+                        let rel = format!("{at}{d}\\1.{}", if d == "JPG" { "jpg" } else { "raf" });
+                        Found {
+                            path: Path::new("C:\\x").join(&rel),
+                            file: FileRef { rel, size: 2, mtime: 3 },
+                            meta: Meta { camera: "X".into(), time: Some(5), ..Default::default() },
+                        }
+                    })
+                    .into(),
+            )
+        };
         let (top, session) = (Path::new("C:\\Zdjęcia"), Path::new("C:\\Zdjęcia\\Las"));
         let (wide, own) = (shots("Las\\"), shots(""));
         let get = |root: &Path, s: &[Shot]| {
@@ -621,7 +688,10 @@ mod tests {
         let set = |root: &Path, s: &[Shot], mark: Option<Mark>| {
             let mut m = st.marks_in(root, s, &mut st.mark_files()).unwrap();
             let key = s[0].source().rel.clone();
-            match mark { Some(v) => m.insert(key.clone(), SavedMark::new(&s[0], v)), None => m.remove(&key) };
+            match mark {
+                Some(v) => m.insert(key.clone(), SavedMark::new(&s[0], v)),
+                None => m.remove(&key),
+            };
             st.save_marks(root, &m, [&key]).unwrap();
         };
         set(top, &wide, Some(Mark::Drop));
@@ -635,9 +705,24 @@ mod tests {
         // przeniesienie do innego folderu
         set(top, &wide, Some(Mark::Keep));
         let new = Path::new("C:\\Zdjęcia\\Nowy");
-        st.place_marks(new, &[(session.join("JPG\\1.jpg"), None), (new.join("1.jpg"), Some(Placed { mark: Mark::Keep, files: vec![(new.join("1.jpg"), 2, 3), (new.join("1.raf"), 2, 3)] }))]).unwrap();
+        st.place_marks(
+            new,
+            &[
+                (session.join("JPG\\1.jpg"), None),
+                (new.join("1.jpg"), Some(Placed { mark: Mark::Keep, files: vec![(new.join("1.jpg"), 2, 3), (new.join("1.raf"), 2, 3)] })),
+            ],
+        )
+        .unwrap();
         assert_eq!(get(session, &own), None);
-        let moved = pair(["jpg", "raf"].map(|e| Found { path: format!("1.{e}").into(), file: FileRef { rel: format!("1.{e}"), size: 2, mtime: 3 }, meta: Meta { camera: "X".into(), time: Some(5), ..Default::default() } }).into());
+        let moved = pair(
+            ["jpg", "raf"]
+                .map(|e| Found {
+                    path: format!("1.{e}").into(),
+                    file: FileRef { rel: format!("1.{e}"), size: 2, mtime: 3 },
+                    meta: Meta { camera: "X".into(), time: Some(5), ..Default::default() },
+                })
+                .into(),
+        );
         assert_eq!(get(new, &moved), Some(Mark::Keep));
         // uszkodzonego pliku nie nadpisujemy
         std::fs::write(st.marks_path(top), "{").unwrap();
@@ -650,13 +735,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("photoselector-history-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = Store::new(dir.clone()).unwrap();
-        let shot = |rel: &str, subsec, camera: &str| pair(vec![Found {
-            path: rel.into(),
-            file: FileRef { rel: rel.into(), size: 2, mtime: 3 },
-            meta: Meta { camera: camera.into(), time: Some(5), subsec, ..Default::default() },
-        }]).pop().unwrap();
+        let shot = |rel: &str, subsec, camera: &str| {
+            pair(vec![Found {
+                path: rel.into(),
+                file: FileRef { rel: rel.into(), size: 2, mtime: 3 },
+                meta: Meta { camera: camera.into(), time: Some(5), subsec, ..Default::default() },
+            }])
+            .pop()
+            .unwrap()
+        };
         let jpg = shot("karta/DSCF1.JPG", 20, "X");
-        store.change_history(|h| { h.insert(jpg.identity().unwrap(), Fate::Gone); }).unwrap();
+        store
+            .change_history(|h| {
+                h.insert(jpg.identity().unwrap(), Fate::Gone);
+            })
+            .unwrap();
         let h = store.history().unwrap();
         assert_eq!(h.get(&shot("RAW/dscf1.raf", 20, "X").identity().unwrap()), Some(&Fate::Gone));
         // inne ujęcie z serii i ten sam numer z innego aparatu to nie to samo zdjęcie

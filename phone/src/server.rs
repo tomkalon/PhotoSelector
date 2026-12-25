@@ -41,24 +41,52 @@ impl Request<'_> {
     }
 }
 
-pub struct Answer { pub code: u16, pub kind: &'static str, pub body: Vec<u8>, to: Option<String> }
+pub struct Answer {
+    pub code: u16,
+    pub kind: &'static str,
+    pub body: Vec<u8>,
+    to: Option<String>,
+}
 impl Answer {
-    pub fn html(s: impl Into<Vec<u8>>) -> Self { Self::file("text/html; charset=utf-8", s) }
-    pub fn json(v: &serde_json::Value) -> Self { Self::file("application/json", v.to_string()) }
-    pub fn error(code: u16, s: &str) -> Self { Self { code, ..Self::file("text/plain; charset=utf-8", s) } }
-    pub fn file(kind: &'static str, body: impl Into<Vec<u8>>) -> Self { Self { code: 200, kind, body: body.into(), to: None } }
+    pub fn html(s: impl Into<Vec<u8>>) -> Self {
+        Self::file("text/html; charset=utf-8", s)
+    }
+    pub fn json(v: &serde_json::Value) -> Self {
+        Self::file("application/json", v.to_string())
+    }
+    pub fn error(code: u16, s: &str) -> Self {
+        Self { code, ..Self::file("text/plain; charset=utf-8", s) }
+    }
+    pub fn file(kind: &'static str, body: impl Into<Vec<u8>>) -> Self {
+        Self { code: 200, kind, body: body.into(), to: None }
+    }
     /// Przejście pod inny adres na tym samym serwerze.
-    pub fn go(to: String) -> Self { Self { code: 303, to: Some(to), ..Self::file("text/plain; charset=utf-8", "") } }
+    pub fn go(to: String) -> Self {
+        Self { code: 303, to: Some(to), ..Self::file("text/plain; charset=utf-8", "") }
+    }
 }
 
-pub struct Server { listener: TcpListener, pub port: u16, token: String, live: Arc<Live> }
+pub struct Server {
+    listener: TcpListener,
+    pub port: u16,
+    token: String,
+    live: Arc<Live>,
+}
 
 /// Otwarte połączenia, żeby dało się je przerwać z zewnątrz.
 #[derive(Default)]
-struct Live { stopped: AtomicBool, ended: AtomicBool, next: AtomicU64, open: Mutex<HashMap<u64, TcpStream>> }
+struct Live {
+    stopped: AtomicBool,
+    ended: AtomicBool,
+    next: AtomicU64,
+    open: Mutex<HashMap<u64, TcpStream>>,
+}
 
 /// Zamyka serwer z innego wątku.
-pub struct Stop { port: u16, live: Arc<Live> }
+pub struct Stop {
+    port: u16,
+    live: Arc<Live>,
+}
 impl Stop {
     /// Przerywa wszystkie połączenia i zwalnia port. Plik przerwany w połowie znika.
     pub fn stop(&self) {
@@ -68,8 +96,12 @@ impl Stop {
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(2) {
             let open = lock(&self.live.open);
-            if self.live.ended.load(SeqCst) && open.is_empty() { break }
-            for s in open.values() { let _ = s.shutdown(Shutdown::Both); }
+            if self.live.ended.load(SeqCst) && open.is_empty() {
+                break;
+            }
+            for s in open.values() {
+                let _ = s.shutdown(Shutdown::Both);
+            }
             drop(open);
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -96,26 +128,41 @@ impl Server {
         let listener = TcpListener::bind(("0.0.0.0", PORT)).or_else(|_| TcpListener::bind(("0.0.0.0", 0)))?;
         Ok(Self { port: listener.local_addr()?.port(), listener, token: token.into(), live: Arc::default() })
     }
-    pub fn stopper(&self) -> Stop { Stop { port: self.port, live: self.live.clone() } }
+    pub fn stopper(&self) -> Stop {
+        Stop { port: self.port, live: self.live.clone() }
+    }
     /// To, co jest w kodzie QR.
-    pub fn link(&self, ip: Ipv4Addr) -> String { format!("http://{ip}:{}/{}/", self.port, self.token) }
+    pub fn link(&self, ip: Ipv4Addr) -> String {
+        format!("http://{ip}:{}/{}/", self.port, self.token)
+    }
 
     pub fn run(self, serve: impl Fn(&mut Request) -> Answer + Send + Sync + 'static) {
         let (serve, token, live, port) = (Arc::new(serve), Arc::new(self.token), self.live, self.port);
         for stream in self.listener.incoming() {
-            if live.stopped.load(SeqCst) { break }
-            let Ok(stream) = stream else { std::thread::sleep(Duration::from_millis(20)); continue };
+            if live.stopped.load(SeqCst) {
+                break;
+            }
+            let Ok(stream) = stream else {
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            };
             let id = live.next.fetch_add(1, SeqCst);
             {
                 let mut open = lock(&live.open);
-                if open.len() >= AT_ONCE { continue }
+                if open.len() >= AT_ONCE {
+                    continue;
+                }
                 let Ok(copy) = stream.try_clone() else { continue };
                 open.insert(id, copy);
             }
             let (serve, token, live) = (serve.clone(), token.clone(), live.clone());
             std::thread::spawn(move || {
                 struct Done(Arc<Live>, u64);
-                impl Drop for Done { fn drop(&mut self) { lock(&self.0.open).remove(&self.1); } }
+                impl Drop for Done {
+                    fn drop(&mut self) {
+                        lock(&self.0.open).remove(&self.1);
+                    }
+                }
                 let done = Done(live, id);
                 let _ = handle(stream, &done.0, &token, port, &*serve);
             });
@@ -126,12 +173,17 @@ impl Server {
 }
 
 /// Czeka na dane do 30 sekund, ale co chwilę sprawdza, czy serwer się nie zamyka. W Windows samo zamknięcie połączenia nie budzi czekającego odczytu.
-struct Patient<'a> { stream: TcpStream, live: &'a Live }
+struct Patient<'a> {
+    stream: TcpStream,
+    live: &'a Live,
+}
 impl Read for Patient<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let start = Instant::now();
         loop {
-            if self.live.stopped.load(SeqCst) { return Err(std::io::ErrorKind::ConnectionAborted.into()) }
+            if self.live.stopped.load(SeqCst) {
+                return Err(std::io::ErrorKind::ConnectionAborted.into());
+            }
             match self.stream.read(buf) {
                 Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) && start.elapsed() < Duration::from_secs(30) => {}
                 r => return r,
@@ -149,7 +201,9 @@ fn handle(stream: TcpStream, live: &Live, token: &str, port: u16, serve: &dyn Fn
     let mut head = String::new();
     let mut top = (&mut input).take(16_384);
     while !head.ends_with("\r\n\r\n") {
-        if top.read_line(&mut head)? == 0 { return Ok(()) }
+        if top.read_line(&mut head)? == 0 {
+            return Ok(());
+        }
     }
     let mut lines = head.lines();
     let mut first = lines.next().unwrap_or("").split(' ');
@@ -162,8 +216,14 @@ fn handle(stream: TcpStream, live: &Live, token: &str, port: u16, serve: &dyn Fn
     let own = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
     let screen = here && own.iter().any(|o| o == field("host")) && (field("origin").is_empty() || own.iter().any(|o| field("origin") == format!("http://{o}")));
     // z sieci tylko pod adresem z cyfr: obca strona z własną nazwą nie podszyje się pod ten serwer
-    let outside = field("host").parse::<SocketAddrV4>().is_ok_and(|h| h.port() == port) && (field("origin").is_empty() || field("origin") == format!("http://{}", field("host")));
-    let at = match phone { Some(p) => Some((p, Door::Phone)), None if screen => Some((path, Door::Here)), None if outside => Some((path, Door::Outside)), None => None };
+    let outside = field("host").parse::<SocketAddrV4>().is_ok_and(|h| h.port() == port)
+        && (field("origin").is_empty() || field("origin") == format!("http://{}", field("host")));
+    let at = match phone {
+        Some(p) => Some((p, Door::Phone)),
+        None if screen => Some((path, Door::Here)),
+        None if outside => Some((path, Door::Outside)),
+        None => None,
+    };
     let a = match at {
         Some((p, door)) => {
             let query = query.split('&').filter_map(|q| q.split_once('=')).map(|(k, v)| (k.to_string(), decode(v))).collect();
@@ -176,7 +236,13 @@ fn handle(stream: TcpStream, live: &Live, token: &str, port: u16, serve: &dyn Fn
         None => Answer::error(404, "Nie ma takiej strony."),
     };
     let to = a.to.map_or(String::new(), |t| format!("Location: {t}\r\n"));
-    write!(out, "HTTP/1.1 {} OK\r\n{to}Content-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src blob: data:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n", a.code, a.kind, a.body.len())?;
+    write!(
+        out,
+        "HTTP/1.1 {} OK\r\n{to}Content-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src blob: data:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'\r\nConnection: close\r\n\r\n",
+        a.code,
+        a.kind,
+        a.body.len()
+    )?;
     out.write_all(&a.body)?;
     out.flush()
 }
@@ -200,7 +266,13 @@ pub fn safe_name(name: &str) -> String {
     let s = s.trim_matches(['.', ' ']);
     let stem = s.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
     let device = ["CON", "PRN", "AUX", "NUL"].contains(&&*stem) || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")));
-    if s.is_empty() { "zdjecie".into() } else if device { format!("_{s}") } else { s.into() }
+    if s.is_empty() {
+        "zdjecie".into()
+    } else if device {
+        format!("_{s}")
+    } else {
+        s.into()
+    }
 }
 
 pub struct Got {
@@ -214,7 +286,9 @@ pub fn receive(dir: &Path, name: impl FnOnce(&Path) -> String, body: &mut dyn Re
     let part = dir.join(format!("{}.photoselector-tmp", random()));
     let done = (|| {
         let got = std::io::copy(body, &mut File::create_new(&part)?)?;
-        if got != length { return Err(std::io::Error::other("Połączenie przerwane przed końcem pliku.")) }
+        if got != length {
+            return Err(std::io::Error::other("Połączenie przerwane przed końcem pliku."));
+        }
         let name = name(&part);
         let (stem, end) = name.rsplit_once('.').map_or((&*name, String::new()), |(a, b)| (a, format!(".{b}")));
         for i in 1..10_000 {
@@ -223,7 +297,9 @@ pub fn receive(dir: &Path, name: impl FnOnce(&Path) -> String, body: &mut dyn Re
                 Ok(()) => return Ok(Got { path, had: false }),
                 Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
                 Err(_) => {
-                    if std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == length) && transfer::same_bytes(&part, &path)? { return Ok(Got { path, had: true }) }
+                    if std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == length) && transfer::same_bytes(&part, &path)? {
+                        return Ok(Got { path, had: true });
+                    }
                 }
             }
         }
@@ -239,7 +315,9 @@ mod tests {
 
     #[test]
     fn names() {
-        for (a, b) in [("IMG_1.jpg", "IMG_1.jpg"), ("../../a\\b:c.jpg", "b_c.jpg"), ("con.jpg", "_con.jpg"), ("  .. ", "zdjecie"), ("Żółw 1.HEIC", "Żółw 1.HEIC")] {
+        for (a, b) in
+            [("IMG_1.jpg", "IMG_1.jpg"), ("../../a\\b:c.jpg", "b_c.jpg"), ("con.jpg", "_con.jpg"), ("  .. ", "zdjecie"), ("Żółw 1.HEIC", "Żółw 1.HEIC")]
+        {
             assert_eq!(safe_name(a), b);
         }
         assert_eq!(decode("%C5%BC%zz%4"), "ż%zz%4");
@@ -259,10 +337,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let s = Server::open(&random()).unwrap();
         let (port, token, to, stop) = (s.port, s.token.clone(), dir.clone(), s.stopper());
-        std::thread::spawn(move || s.run(move |r| match (&*r.method, r.door) {
-            ("POST", Door::Phone) => { let (n, l) = (safe_name(r.get("name")), r.length); receive(&to, |_| n, r.body, l).map_or(Answer::error(400, "nie"), |g| Answer::html(format!("{} {}", g.path.file_name().unwrap().display(), g.had))) }
-            (_, door) => Answer::html(format!("{} {door:?}", r.path)),
-        }));
+        std::thread::spawn(move || {
+            s.run(move |r| match (&*r.method, r.door) {
+                ("POST", Door::Phone) => {
+                    let (n, l) = (safe_name(r.get("name")), r.length);
+                    receive(&to, |_| n, r.body, l)
+                        .map_or(Answer::error(400, "nie"), |g| Answer::html(format!("{} {}", g.path.file_name().unwrap().display(), g.had)))
+                }
+                (_, door) => Answer::html(format!("{} {door:?}", r.path)),
+            })
+        });
         assert!(ask(port, &format!("GET /{token}/ HTTP/1.1\r\nHost: x\r\n\r\n")).ends_with("/ Phone"));
         assert!(ask(port, &format!("GET / HTTP/1.1\r\nHost: 192.168.1.20:{port}\r\n\r\n")).ends_with("/ Outside"));
         assert!(ask(port, "GET / HTTP/1.1\r\nHost: zla.strona\r\n\r\n").starts_with("HTTP/1.1 404"));
@@ -270,7 +354,12 @@ mod tests {
         assert!(ask(port, &format!("GET /stan HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n")).ends_with("/stan Here"));
         let post = |what: &str| ask(port, &format!("POST /{token}/plik?name=..%2Fa.jpg HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\n{what}"));
         // inne zdjęcie dostaje wolną nazwę, a to samo nie zapisuje się drugi raz
-        assert!(post("abc").ends_with("\r\n\r\na.jpg false") && post("xyz").ends_with("a_2.jpg false") && post("abc").ends_with("a.jpg true") && post("xyz").ends_with("a_2.jpg true"));
+        assert!(
+            post("abc").ends_with("\r\n\r\na.jpg false")
+                && post("xyz").ends_with("a_2.jpg false")
+                && post("abc").ends_with("a.jpg true")
+                && post("xyz").ends_with("a_2.jpg true")
+        );
         // przerwane w połowie: żadnego pliku ani resztek
         let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
         c.write_all(format!("POST /{token}/plik?name=b.jpg HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\nabc").as_bytes()).unwrap();

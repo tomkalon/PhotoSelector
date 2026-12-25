@@ -18,9 +18,17 @@ fn blur(g: &Gray, r: usize) -> Gray {
             let mut n = 0.0;
             let at = |i: usize| l * other + i * step;
             for i in 0..len + r {
-                if i < len { sum += src[at(i)]; n += 1.0; }
-                if i > 2 * r { sum -= src[at(i - 2 * r - 1)]; n -= 1.0; }
-                if i >= r { out[at(i - r)] = sum / n; }
+                if i < len {
+                    sum += src[at(i)];
+                    n += 1.0;
+                }
+                if i > 2 * r {
+                    sum -= src[at(i - 2 * r - 1)];
+                    n -= 1.0;
+                }
+                if i >= r {
+                    out[at(i - r)] = sum / n;
+                }
             }
         }
         out
@@ -37,37 +45,53 @@ fn main() {
     let step = (shots.len() / limit.max(1)).max(1);
     let shots: Vec<_> = shots.iter().step_by(step).take(limit).collect();
     let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().unwrap();
-    let rows: Vec<_> = pool.install(|| shots.par_iter().with_max_len(1).filter_map(|s| {
-        let path = root.join(&s.source().rel);
-        let b = meta::jpg_bytes(&path).ok()?;
-        let o = if meta::is_jpg(&path) { meta::jpg_orientation(&b) } else { meta::read(&path).map(|m| m.orientation).unwrap_or(1) };
-        let img = turn(image::load_from_memory(&b).ok()?, o).into_rgb8();
-        let t = Instant::now();
-        let found = faces::detect(&img).map_err(|e| println!("{}: {e}", s.name)).ok()?;
-        let time = t.elapsed();
-        let g = gray(&img);
-        let k = (3000.0 / g.w.max(g.h) as f64).min(1.0);
-        let g = shrink(&g, (g.w as f64 * k) as usize, (g.h as f64 * k) as usize);
-        let versions: Vec<Gray> = [1, 2, 4].iter().map(|r| blur(&g, *r)).collect();
-        let floor = sharpness_and_floor(&g).1;
-        let main = faces::main_faces(&found);
-        let list: Vec<_> = main.iter().map(|f| {
-            let sharp: Vec<Option<f32>> = std::iter::once(&g).chain(&versions).map(|g| faces::face_sharpness(g, f, floor)).collect();
-            let eyes = faces::closed_eyes(&g, f, 1).unwrap();
-            let (w, h) = (img.width() as f32, img.height() as f32);
-            let side = (f.w * w).max(f.h * h) * 1.1;
-            let (x, y) = (((f.x + f.w / 2.0) * w - side / 2.0).max(0.0) as u32, ((f.y + f.h / 2.0) * h - side / 2.0).max(0.0) as u32);
-            let crop = imageops::resize(&*imageops::crop_imm(&img, x, y, side as u32, side as u32), 128, 128, imageops::FilterType::Triangle);
-            (f.clone(), sharp, eyes, crop)
-        }).collect();
-        Some((s.name.clone(), found.len(), time, sharpness(&g), list))
-    }).collect());
+    let rows: Vec<_> = pool.install(|| {
+        shots
+            .par_iter()
+            .with_max_len(1)
+            .filter_map(|s| {
+                let path = root.join(&s.source().rel);
+                let b = meta::jpg_bytes(&path).ok()?;
+                let o = if meta::is_jpg(&path) { meta::jpg_orientation(&b) } else { meta::read(&path).map(|m| m.orientation).unwrap_or(1) };
+                let img = turn(image::load_from_memory(&b).ok()?, o).into_rgb8();
+                let t = Instant::now();
+                let found = faces::detect(&img).map_err(|e| println!("{}: {e}", s.name)).ok()?;
+                let time = t.elapsed();
+                let g = gray(&img);
+                let k = (3000.0 / g.w.max(g.h) as f64).min(1.0);
+                let g = shrink(&g, (g.w as f64 * k) as usize, (g.h as f64 * k) as usize);
+                let versions: Vec<Gray> = [1, 2, 4].iter().map(|r| blur(&g, *r)).collect();
+                let floor = sharpness_and_floor(&g).1;
+                let main = faces::main_faces(&found);
+                let list: Vec<_> = main
+                    .iter()
+                    .map(|f| {
+                        let sharp: Vec<Option<f32>> = std::iter::once(&g).chain(&versions).map(|g| faces::face_sharpness(g, f, floor)).collect();
+                        let eyes = faces::closed_eyes(&g, f, 1).unwrap();
+                        let (w, h) = (img.width() as f32, img.height() as f32);
+                        let side = (f.w * w).max(f.h * h) * 1.1;
+                        let (x, y) = (((f.x + f.w / 2.0) * w - side / 2.0).max(0.0) as u32, ((f.y + f.h / 2.0) * h - side / 2.0).max(0.0) as u32);
+                        let crop = imageops::resize(&*imageops::crop_imm(&img, x, y, side as u32, side as u32), 128, 128, imageops::FilterType::Triangle);
+                        (f.clone(), sharp, eyes, crop)
+                    })
+                    .collect();
+                Some((s.name.clone(), found.len(), time, sharpness(&g), list))
+            })
+            .collect()
+    });
     let mut crops: Vec<(f32, String, RgbImage)> = Vec::new();
     for (name, n, time, whole, list) in rows {
         println!("{name}: twarze {n}, główne {}, wykrywanie {time:.0?}, ostrość kadru {whole:.0}", list.len());
         for (i, (f, sharp, eyes, crop)) in list.into_iter().enumerate() {
             let s: Vec<String> = sharp.iter().map(|v| v.map_or("–".into(), |v| format!("{v:.0}"))).collect();
-            println!("   {i}: szer. {:.1}% pewność {:.2} ostrość {} (rozmycie 1/2/4: {}) oczy zamknięte {}", f.w * 100.0, f.score, s[0], s[1..].join("/"), eyes.map_or("–".into(), |e| format!("{:.2} {:.2}", e[0], e[1])));
+            println!(
+                "   {i}: szer. {:.1}% pewność {:.2} ostrość {} (rozmycie 1/2/4: {}) oczy zamknięte {}",
+                f.w * 100.0,
+                f.score,
+                s[0],
+                s[1..].join("/"),
+                eyes.map_or("–".into(), |e| format!("{:.2} {:.2}", e[0], e[1]))
+            );
             if let Some(e) = eyes {
                 crops.push((e[0].min(e[1]), format!("{name}#{i}"), crop));
             }

@@ -75,8 +75,13 @@ impl<'a> Shots<'a> {
     pub fn same(&self, wanted: &[(PathBuf, u64, u64)]) -> Vec<(usize, usize)> {
         let Some((first, size, _)) = wanted.first() else { return vec![] };
         let fits = |f: &FileRef, w: &(PathBuf, u64, u64)| f.size == w.1 && f.mtime.abs_diff(w.2) <= ROUNDING && name(Path::new(&f.rel)) == name(&w.0);
-        self.by.get(&(name(first), *size)).into_iter().flatten().copied()
-            .filter(|at| wanted.iter().all(|w| self.at(*at).1.files().any(|f| fits(f, w)))).collect()
+        self.by
+            .get(&(name(first), *size))
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|at| wanted.iter().all(|w| self.at(*at).1.files().any(|f| fits(f, w))))
+            .collect()
     }
     /// Gdzie teraz jest zagubione ujęcie. Więcej niż jedno miejsce znaczy, że nie wiadomo, które jest właściwe.
     pub fn find(&self, l: &Lost) -> Vec<(usize, usize)> {
@@ -106,7 +111,13 @@ impl<'a> Shots<'a> {
     }
     /// Ujęcia, których żadnego pliku nie ma już na dawnym miejscu.
     pub fn missing_in(&self, now: &Shots) -> Vec<(usize, usize)> {
-        self.list.iter().enumerate().flat_map(|(n, (root, shots))| shots.iter().enumerate().filter(move |(_, s)| s.files().all(|f| !now.has(&root.join(&f.rel)))).map(move |(i, _)| (n, i))).collect()
+        self.list
+            .iter()
+            .enumerate()
+            .flat_map(|(n, (root, shots))| {
+                shots.iter().enumerate().filter(move |(_, s)| s.files().all(|f| !now.has(&root.join(&f.rel)))).map(move |(i, _)| (n, i))
+            })
+            .collect()
     }
     /// Inne ujęcia z tymi samymi plikami, czyli kopie.
     pub fn copies(&self, at: (usize, usize)) -> Vec<PathBuf> {
@@ -123,10 +134,22 @@ pub fn vanished(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{meta::Meta, scan::{Found, pair}};
+    use crate::{
+        meta::Meta,
+        scan::{Found, pair},
+    };
 
     fn shots(files: &[(&str, u64, u64)]) -> Vec<Shot> {
-        pair(files.iter().map(|(rel, size, mtime)| Found { path: rel.into(), file: FileRef { rel: (*rel).into(), size: *size, mtime: *mtime }, meta: Meta { camera: "X".into(), time: Some(*size as i64 % 100), ..Default::default() } }).collect())
+        pair(
+            files
+                .iter()
+                .map(|(rel, size, mtime)| Found {
+                    path: rel.into(),
+                    file: FileRef { rel: (*rel).into(), size: *size, mtime: *mtime },
+                    meta: Meta { camera: "X".into(), time: Some(*size as i64 % 100), ..Default::default() },
+                })
+                .collect(),
+        )
     }
 
     #[test]
@@ -140,7 +163,10 @@ mod tests {
         let now = Shots::new([(bor, &new[..]), (kopia, &spare[..])]);
         let gone = before.missing_in(&now);
         assert_eq!(gone.len(), 2);
-        let lost = |at| { let (root, s) = before.at(at); Lost { session: root.into(), files: files(root, s), mark: Some(Mark::Keep), heart: false, star: false, copies: before.copies(at) } };
+        let lost = |at| {
+            let (root, s) = before.at(at);
+            Lost { session: root.into(), files: files(root, s), mark: Some(Mark::Keep), heart: false, star: false, copies: before.copies(at) }
+        };
         for at in &gone {
             let l = lost(*at);
             let found = now.find(&l);

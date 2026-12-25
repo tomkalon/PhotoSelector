@@ -14,10 +14,17 @@ fn photos() -> PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     (0..16u32).into_par_iter().for_each(|n| {
         let path = dir.join(format!("BENCH{n:02}.JPG"));
-        if path.exists() { return }
+        if path.exists() {
+            return;
+        }
         let (w, h) = if n % 4 == 3 { (7728, 5152) } else { (6240, 4160) };
-        let mix = |v: u32| { let v = (v ^ (v >> 15)).wrapping_mul(0x2C1B_3C6D); let v = (v ^ (v >> 12)).wrapping_mul(0x297A_2D39); v ^ (v >> 15) };
-        let cell = |x: u32, y: u32, k: u32| (mix((x / k).wrapping_mul(73_856_093) ^ (y / k).wrapping_mul(19_349_663) ^ (n * 7919 + k)) & 255) as f32 / 255.0 - 0.5;
+        let mix = |v: u32| {
+            let v = (v ^ (v >> 15)).wrapping_mul(0x2C1B_3C6D);
+            let v = (v ^ (v >> 12)).wrapping_mul(0x297A_2D39);
+            v ^ (v >> 15)
+        };
+        let cell =
+            |x: u32, y: u32, k: u32| (mix((x / k).wrapping_mul(73_856_093) ^ (y / k).wrapping_mul(19_349_663) ^ (n * 7919 + k)) & 255) as f32 / 255.0 - 0.5;
         let img = RgbImage::from_fn(w, h, |x, y| {
             // połowa kadru ma szczegóły, reszta to gładkie tło z ziarnem
             let busy = if (x / 1200 + y / 900 + n) % 2 == 0 { 1.0 } else { 0.08 };
@@ -47,7 +54,13 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let root = std::path::absolute(a.get(1).map_or_else(photos, PathBuf::from)).unwrap();
     let limit: usize = a.get(2).and_then(|v| v.parse().ok()).unwrap_or(24);
-    let mut t: Vec<_> = (0..5).map(|_| { let t = Instant::now(); let r = scan::scan(&root); (t.elapsed(), r) }).collect();
+    let mut t: Vec<_> = (0..5)
+        .map(|_| {
+            let t = Instant::now();
+            let r = scan::scan(&root);
+            (t.elapsed(), r)
+        })
+        .collect();
     let (shots, errors) = t.pop().unwrap().1;
     println!("skan: {} ujęć, {} błędów, {}", shots.len(), errors.len(), ms(&mut t.iter().map(|v| v.0).collect::<Vec<_>>()));
     // równomiernie z całego katalogu, żeby próbka nie była jedną serią
@@ -60,7 +73,11 @@ fn main() {
     for s in shots.iter().take(12) {
         let mut k = 0;
         let mut t = Instant::now();
-        let mut lap = || { stages[k].push(t.elapsed()); k += 1; t = Instant::now(); };
+        let mut lap = || {
+            stages[k].push(t.elapsed());
+            k += 1;
+            t = Instant::now();
+        };
         let Ok(b) = meta::jpg_bytes(&root.join(&s.source().rel)) else { continue };
         lap();
         let Ok(img) = image::load_from_memory(&b) else { continue };
@@ -94,7 +111,9 @@ fn main() {
     let (mut full, mut view, mut size) = (vec![], vec![], 0);
     for s in shots.iter().take(12) {
         let path = root.join(&s.source().rel);
-        if st.view(&root, s.source()).is_err() { continue }
+        if st.view(&root, s.source()).is_err() {
+            continue;
+        }
         let t = Instant::now();
         let _ = std::hint::black_box(photoselector_core::analyze::full(&path).map(|b| image::load_from_memory(&b)));
         full.push(t.elapsed());
@@ -104,7 +123,12 @@ fn main() {
         let _ = std::hint::black_box(image::load_from_memory(&b));
         view.push(t.elapsed());
     }
-    println!("\nobraz przy przełączaniu:\n  oryginał         {}\n  podgląd          {}   średnio {} kB", ms(&mut full), ms(&mut view), size / view.len().max(1) / 1000);
+    println!(
+        "\nobraz przy przełączaniu:\n  oryginał         {}\n  podgląd          {}   średnio {} kB",
+        ms(&mut full),
+        ms(&mut view),
+        size / view.len().max(1) / 1000
+    );
 
     println!("\ncała ocena razem z zapisem ({} zdjęć):", shots.len());
     for n in [1, 2, 4, 6] {
@@ -112,10 +136,19 @@ fn main() {
         let pool = rayon::ThreadPoolBuilder::new().num_threads(n).build().unwrap();
         // jeden wątek mierzymy na mniejszej próbce, wynik jest i tak na zdjęcie
         let part = &shots[..if n == 1 { shots.len().min(8) } else { shots.len() }];
-        let run = || { let t = Instant::now(); let ok = pool.install(|| part.par_iter().with_max_len(1).filter(|s| st.analysis(&root, s.source()).is_ok()).count()); (t.elapsed(), ok) };
+        let run = || {
+            let t = Instant::now();
+            let ok = pool.install(|| part.par_iter().with_max_len(1).filter(|s| st.analysis(&root, s.source()).is_ok()).count());
+            (t.elapsed(), ok)
+        };
         let (cold, ok) = run();
         let (warm, _) = run();
-        println!("  wątki {n}: {:6.1} zdjęć/s   {ok}/{} ocenionych   z pamięci podręcznej {:6.1} ms", part.len() as f64 / cold.as_secs_f64(), part.len(), warm.as_secs_f64() * 1e3);
+        println!(
+            "  wątki {n}: {:6.1} zdjęć/s   {ok}/{} ocenionych   z pamięci podręcznej {:6.1} ms",
+            part.len() as f64 / cold.as_secs_f64(),
+            part.len(),
+            warm.as_secs_f64() * 1e3
+        );
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

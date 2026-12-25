@@ -3,12 +3,12 @@
 //! Każde działające okno trzyma zablokowany plik `running-<pid>.txt` z listą trwających prac.
 //! Jeżeli przy starcie znajdziemy taki plik bez blokady, poprzednie okno nie zamknęło się
 //! normalnie, a lista mówi, nad czym wtedy pracowało.
+use photoselector_core::lock;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use photoselector_core::lock;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -110,15 +110,20 @@ pub fn start(dir: PathBuf) -> bool {
     }
     let lost = crashed(&dir);
     let marker = dir.join(format!("running-{}.txt", std::process::id()));
-    let marker = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&marker).ok()
-        .filter(|f| f.try_lock().is_ok()).map(|f| (f, marker));
+    let marker = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&marker).ok().filter(|f| f.try_lock().is_ok()).map(|f| (f, marker));
     let state = State { file: OpenOptions::new().create(true).append(true).open(path).ok(), lines: 0, marker, running: BTreeMap::new(), next: 0 };
     if LOG.set(Log { dir, state: Mutex::new(state) }).is_err() {
         return false;
     }
     write("START", &format!("PhotoSelector {}, wątki procesora: {}", env!("CARGO_PKG_VERSION"), std::thread::available_parallelism().map_or(0, |n| n.get())));
     for l in &lost {
-        write("PRZERWANE", &format!("Poprzednie uruchomienie nie zamknęło się normalnie (awaria, zabity proces albo wyłączony komputer). Trwało wtedy:\n{}", if l.is_empty() { "nic" } else { l }));
+        write(
+            "PRZERWANE",
+            &format!(
+                "Poprzednie uruchomienie nie zamknęło się normalnie (awaria, zabity proces albo wyłączony komputer). Trwało wtedy:\n{}",
+                if l.is_empty() { "nic" } else { l }
+            ),
+        );
     }
     std::panic::set_hook(Box::new(|p| {
         let text = p.payload().downcast_ref::<&str>().map(|s| (*s).to_string()).or_else(|| p.payload().downcast_ref::<String>().cloned()).unwrap_or_default();
@@ -126,17 +131,24 @@ pub fn start(dir: PathBuf) -> bool {
         let work = CURRENT.with(|c| c.try_borrow().map(|c| c.clone()).unwrap_or_default());
         write("AWARIA", &format!("{text}\nmiejsce: {place}\nwątek: {}\npraca: {work}", std::thread::current().name().unwrap_or("bez nazwy")));
     }));
-    let _ = std::thread::Builder::new().name("dziennik".into()).spawn(|| loop {
-        std::thread::sleep(Duration::from_secs(5));
-        with(|s| {
-            let late: Vec<String> = s.running.values_mut().filter(|r| !r.reported && r.since.elapsed() > LONG).map(|r| {
-                r.reported = true;
-                r.what.clone()
-            }).collect();
-            for w in late {
-                s.line("DŁUGO", &format!("{w}: trwa ponad {} s", LONG.as_secs()));
-            }
-        });
+    let _ = std::thread::Builder::new().name("dziennik".into()).spawn(|| {
+        loop {
+            std::thread::sleep(Duration::from_secs(5));
+            with(|s| {
+                let late: Vec<String> = s
+                    .running
+                    .values_mut()
+                    .filter(|r| !r.reported && r.since.elapsed() > LONG)
+                    .map(|r| {
+                        r.reported = true;
+                        r.what.clone()
+                    })
+                    .collect();
+                for w in late {
+                    s.line("DŁUGO", &format!("{w}: trwa ponad {} s", LONG.as_secs()));
+                }
+            });
+        }
     });
     !lost.is_empty()
 }
@@ -186,7 +198,9 @@ impl Drop for Task {
     fn drop(&mut self) {
         CURRENT.with(|c| c.replace(std::mem::take(&mut self.before)));
         with(|s| {
-            if let Some(r) = s.running.remove(&self.id) && r.reported {
+            if let Some(r) = s.running.remove(&self.id)
+                && r.reported
+            {
                 s.line("DŁUGO", &format!("{}: zakończone po {:.0} s", r.what, r.since.elapsed().as_secs_f32()));
             }
             s.mark();

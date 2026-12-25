@@ -1,7 +1,10 @@
 //! Podobieństwo dwóch zdjęć tej samej sceny, także gdy kadr przesunął się albo zbliżył.
 //! Małe kolorowe obrazki nakładamy na siebie z różnym przesunięciem i skalą i bierzemy najlepsze dopasowanie.
 use crate::analyze::{self, Analysis};
-use image::{RgbImage, imageops::{self, FilterType}};
+use image::{
+    RgbImage,
+    imageops::{self, FilterType},
+};
 use std::collections::HashMap;
 
 /// Dłuższy bok zapamiętanego obrazka.
@@ -40,11 +43,14 @@ fn planes(a: &Analysis) -> Option<[Plane; 3]> {
     Some(SCALES.map(|long| {
         let (w, h) = sides(rgb.width(), rgb.height(), long);
         let small = if long == SIDE { rgb.clone() } else { imageops::resize(&rgb, w, h, FilterType::Triangle) };
-        let px = small.pixels().map(|p| {
-            let [r, g, b] = p.0.map(|v| f32::from(v) / 255.0);
-            let y = 0.299 * r + 0.587 * g + 0.114 * b;
-            [y, r - y, b - y, 0.0]
-        }).collect();
+        let px = small
+            .pixels()
+            .map(|p| {
+                let [r, g, b] = p.0.map(|v| f32::from(v) / 255.0);
+                let y = 0.299 * r + 0.587 * g + 0.114 * b;
+                [y, r - y, b - y, 0.0]
+            })
+            .collect();
         Plane { w: small.width() as usize, h: small.height() as usize, px }
     }))
 }
@@ -119,7 +125,10 @@ impl Job {
 
 impl Pairs {
     pub fn get(&mut self, info: &[Option<Analysis>], a: usize, b: usize) -> f32 {
-        *self.done.entry((a.min(b), a.max(b))).or_insert_with(|| match (&info[a], &info[b]) { (Some(a), Some(b)) => alike(a, b), _ => 0.0 })
+        *self.done.entry((a.min(b), a.max(b))).or_insert_with(|| match (&info[a], &info[b]) {
+            (Some(a), Some(b)) => alike(a, b),
+            _ => 0.0,
+        })
     }
     /// Praca dla pary, której wyniku jeszcze nie ma.
     pub fn job(&self, info: &[Option<Analysis>], a: usize, b: usize) -> Option<Job> {
@@ -148,16 +157,18 @@ pub(crate) mod tests {
     /// Wycinek zmyślonej sceny z kolorowymi plamami.
     pub fn view(seed: u32, x: f32, y: f32, zoom: f32, tall: bool) -> Analysis {
         let (w, h) = if tall { (20, 30) } else { (30, 20) };
-        let spots: Vec<[f32; 6]> = (0..24u32).map(|i| {
-            let r = |k: u32| {
-                let mut v = (seed * 1000 + i * 6 + k).wrapping_mul(0x9E37_79B9);
-                for _ in 0..3 {
-                    v = (v ^ (v >> 15)).wrapping_mul(0x85EB_CA6B);
-                }
-                (v >> 8) as f32 / (1u32 << 24) as f32
-            };
-            [r(0) * 60.0 - 15.0, r(1) * 50.0 - 15.0, 2.0 + r(2) * 4.0, r(3), r(4), r(5)]
-        }).collect();
+        let spots: Vec<[f32; 6]> = (0..24u32)
+            .map(|i| {
+                let r = |k: u32| {
+                    let mut v = (seed * 1000 + i * 6 + k).wrapping_mul(0x9E37_79B9);
+                    for _ in 0..3 {
+                        v = (v ^ (v >> 15)).wrapping_mul(0x85EB_CA6B);
+                    }
+                    (v >> 8) as f32 / (1u32 << 24) as f32
+                };
+                [r(0) * 60.0 - 15.0, r(1) * 50.0 - 15.0, 2.0 + r(2) * 4.0, r(3), r(4), r(5)]
+            })
+            .collect();
         let img = RgbImage::from_fn(w, h, |i, j| {
             let (px, py) = (x + i as f32 / zoom, y + j as f32 / zoom);
             let mut c = [0.3f32; 3];
@@ -174,7 +185,12 @@ pub(crate) mod tests {
     #[test]
     fn a_moved_or_closer_frame_is_the_same_scene() {
         let a = view(1, 0.0, 0.0, 1.0, false);
-        for (name, b) in [("to samo", a.clone()), ("przesunięte", view(1, 7.0, -4.0, 1.0, false)), ("bliżej", view(1, 3.0, 2.0, 1.25, false)), ("pionowe", view(1, 5.0, -4.0, 1.0, true))] {
+        for (name, b) in [
+            ("to samo", a.clone()),
+            ("przesunięte", view(1, 7.0, -4.0, 1.0, false)),
+            ("bliżej", view(1, 3.0, 2.0, 1.25, false)),
+            ("pionowe", view(1, 5.0, -4.0, 1.0, true)),
+        ] {
             assert!(alike(&a, &b) > 0.8, "{name}: {}", alike(&a, &b));
             assert!((alike(&a, &b) - alike(&b, &a)).abs() < 0.02, "{name}");
         }

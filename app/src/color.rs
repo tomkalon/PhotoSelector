@@ -1,6 +1,10 @@
 //! Styl i kolor zdjęcia: pasek ze stylami, pliki LUT i dobór barwy. Podgląd i zapis są razem ze światłem w `main.rs`.
 use crate::{App, Shared, lit, log};
-use photoselector_core::{RgbImage, analyze, color::{self, Color, Grade, OWN, STYLES}, light::{self, Light}};
+use photoselector_core::{
+    RgbImage, analyze,
+    color::{self, Color, Grade, OWN, STYLES},
+    light::{self, Light},
+};
 use rayon::prelude::*;
 use serde::Serialize;
 
@@ -42,14 +46,17 @@ pub fn color_sheet(turn: u64, id: usize, light: Light, styles: Vec<String>, app:
     light::apply(&mut small, &light);
     let (w, h) = small.dimensions();
     let app: &App = &app;
-    let tiles: Vec<Vec<u8>> = styles.into_par_iter().map(|style| {
-        let mut img = small.clone();
-        match grade(app, &Light::default(), &Color { style, ..Color::default() }) {
-            Ok(g) => light::develop(&mut img, &Light::default(), &g),
-            Err(e) => log::write("BŁĄD", &format!("miniatura stylu: {e}")),
-        }
-        img.into_raw()
-    }).collect();
+    let tiles: Vec<Vec<u8>> = styles
+        .into_par_iter()
+        .map(|style| {
+            let mut img = small.clone();
+            match grade(app, &Light::default(), &Color { style, ..Color::default() }) {
+                Ok(g) => light::develop(&mut img, &Light::default(), &g),
+                Err(e) => log::write("BŁĄD", &format!("miniatura stylu: {e}")),
+            }
+            img.into_raw()
+        })
+        .collect();
     let sheet = RgbImage::from_raw(w, h * tiles.len() as u32, tiles.concat()).ok_or("Nie udało się przygotować stylów")?;
     Ok(tauri::ipc::Response::new(analyze::encode_live(&sheet, l.icc.as_deref())?))
 }

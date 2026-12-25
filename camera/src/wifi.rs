@@ -4,8 +4,8 @@ use crate::{Fault, Network, Result};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::ptr::{null, null_mut};
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::HANDLE;
@@ -89,8 +89,14 @@ fn address(guid: &GUID) -> Option<Ipv4Addr> {
         if ConvertInterfaceGuidToLuid(guid, &mut luid) != 0 || GetUnicastIpAddressTable(AF_INET, &mut table) != 0 {
             return None;
         }
-        let rows = std::slice::from_raw_parts((&raw const (*table).Table).cast::<windows_sys::Win32::NetworkManagement::IpHelper::MIB_UNICASTIPADDRESS_ROW>(), (*table).NumEntries as usize);
-        let found = rows.iter().filter(|r| r.InterfaceLuid.Value == luid.Value && r.DadState == IpDadStatePreferred).map(|r| Ipv4Addr::from(u32::from_be(r.Address.Ipv4.sin_addr.S_un.S_addr)))
+        let rows = std::slice::from_raw_parts(
+            (&raw const (*table).Table).cast::<windows_sys::Win32::NetworkManagement::IpHelper::MIB_UNICASTIPADDRESS_ROW>(),
+            (*table).NumEntries as usize,
+        );
+        let found = rows
+            .iter()
+            .filter(|r| r.InterfaceLuid.Value == luid.Value && r.DadState == IpDadStatePreferred)
+            .map(|r| Ipv4Addr::from(u32::from_be(r.Address.Ipv4.sin_addr.S_un.S_addr)))
             .find(|a| a.octets()[..3] == CAMERA.octets()[..3] && *a != CAMERA);
         FreeMibTable(table.cast());
         found
@@ -104,7 +110,9 @@ impl Wifi {
         // SAFETY: wskaźniki wyników są poprawne, a listę zwalniamy po odczycie.
         let guid = unsafe {
             call("otwarcie", WlanOpenHandle(2, null(), &mut version, &mut handle))?;
-            call("karty", WlanEnumInterfaces(handle, null(), &mut list)).inspect_err(|_| { WlanCloseHandle(handle, null()); })?;
+            call("karty", WlanEnumInterfaces(handle, null(), &mut list)).inspect_err(|_| {
+                WlanCloseHandle(handle, null());
+            })?;
             let guid = ((*list).dwNumberOfItems > 0).then(|| (*list).InterfaceInfo[0].InterfaceGuid);
             WlanFreeMemory(list.cast());
             guid
@@ -134,7 +142,14 @@ impl Wifi {
         Ok(self.current()?.is_some_and(|c| c.ssid == self.net.ssid.as_bytes()))
     }
     fn go(&self, mode: WLAN_CONNECTION_MODE, text: &[u16], hidden: u32) -> Result<()> {
-        let p = WLAN_CONNECTION_PARAMETERS { wlanConnectionMode: mode, strProfile: text.as_ptr(), pDot11Ssid: null_mut(), pDesiredBssidList: null_mut(), dot11BssType: dot11_BSS_type_infrastructure, dwFlags: hidden };
+        let p = WLAN_CONNECTION_PARAMETERS {
+            wlanConnectionMode: mode,
+            strProfile: text.as_ptr(),
+            pDot11Ssid: null_mut(),
+            pDesiredBssidList: null_mut(),
+            dot11BssType: dot11_BSS_type_infrastructure,
+            dwFlags: hidden,
+        };
         // SAFETY: `text` kończy się zerem i żyje do końca wywołania.
         call("łączenie", unsafe { WlanConnect(self.handle as HANDLE, &self.guid, &p, null()) })
     }
@@ -162,7 +177,10 @@ impl Wifi {
                 }
             } else if let Some(own) = address(&self.guid) {
                 // zaraz po połączeniu Windows potrafi jeszcze zmienić adres, a to zrywa rozmowę
-                let since = match steady { Some((a, t)) if a == own => t, _ => steady.insert((own, Instant::now())).1 };
+                let since = match steady {
+                    Some((a, t)) if a == own => t,
+                    _ => steady.insert((own, Instant::now())).1,
+                };
                 if since.elapsed().as_millis() >= 1500 {
                     match self.tcp(own) {
                         Ok(c) => {
@@ -182,8 +200,19 @@ impl Wifi {
     /// Stan sieci do raportu, bez nazw i adresów.
     pub fn state(&self) -> String {
         let (here, now, used) = (self.here(), address(&self.guid), *self.used.lock().unwrap_or_else(|e| e.into_inner()));
-        format!("w sieci aparatu: {}, adres: {}", match here { Ok(true) => "tak", Ok(false) => "nie", Err(_) => "nie wiadomo" },
-            match (now, used) { (None, _) => "brak", (Some(a), Some(b)) if a != b => "inny niż przy połączeniu", _ => "bez zmian" })
+        format!(
+            "w sieci aparatu: {}, adres: {}",
+            match here {
+                Ok(true) => "tak",
+                Ok(false) => "nie",
+                Err(_) => "nie wiadomo",
+            },
+            match (now, used) {
+                (None, _) => "brak",
+                (Some(a), Some(b)) if a != b => "inny niż przy połączeniu",
+                _ => "bez zmian",
+            }
+        )
     }
     /// Z adresu karty Wi-Fi, żeby połączenie nie poszło inną siecią.
     fn tcp(&self, own: Ipv4Addr) -> io::Result<TcpStream> {
@@ -197,13 +226,19 @@ impl Wifi {
     }
     pub fn dial(self: &Arc<Self>) -> Dial {
         let w = self.clone();
-        Box::new(move || w.reach().map(|c| Box::new(c) as Box<dyn Link>).map_err(|e| if e == Fault::Gone { io::ErrorKind::NotConnected.into() } else { io::Error::other(e.to_string()) }))
+        Box::new(move || {
+            w.reach()
+                .map(|c| Box::new(c) as Box<dyn Link>)
+                .map_err(|e| if e == Fault::Gone { io::ErrorKind::NotConnected.into() } else { io::Error::other(e.to_string()) })
+        })
     }
     /// Wraca do poprzedniej sieci. Zwraca, czy już działa. Cudzego połączenia nie rusza.
     pub fn back(&self, secs: u64) -> bool {
         match self.current() {
             // SAFETY: poprawny uchwyt i karta.
-            Ok(Some(c)) if c.ssid == self.net.ssid.as_bytes() => { unsafe { WlanDisconnect(self.handle as HANDLE, &self.guid, null()) }; }
+            Ok(Some(c)) if c.ssid == self.net.ssid.as_bytes() => {
+                unsafe { WlanDisconnect(self.handle as HANDLE, &self.guid, null()) };
+            }
             Ok(Some(_)) => return true,
             // aparat mógł już sam wyłączyć swoje Wi-Fi, a Windows nie zawsze wraca wtedy do poprzedniej sieci
             _ => {}

@@ -25,7 +25,9 @@ fn on_shell_thread<T: Send>(f: impl FnOnce() -> T + Send) -> Result<T, String> {
                 unsafe { CoUninitialize() };
             }
             r
-        }).join().map_err(|_| "Nie udało się połączyć z Eksploratorem".to_string())
+        })
+        .join()
+        .map_err(|_| "Nie udało się połączyć z Eksploratorem".to_string())
     })
 }
 

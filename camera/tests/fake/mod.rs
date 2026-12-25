@@ -91,7 +91,8 @@ pub fn serve(mut c: TcpStream, card: &Card) -> std::io::Result<()> {
         let (op, tid) = (u16::from_le_bytes([r[2], r[3]]), word(&r, 4));
         let arg = |i: usize| word(&r, 8 + i * 4);
         let answer = |c: &mut TcpStream, code: u16, data: Option<&[u8]>| -> std::io::Result<()> {
-            let head = |n: usize, kind: u16, code: u16| [&(n as u32 + 12).to_le_bytes()[..], &kind.to_le_bytes(), &code.to_le_bytes(), &tid.to_le_bytes()].concat();
+            let head =
+                |n: usize, kind: u16, code: u16| [&(n as u32 + 12).to_le_bytes()[..], &kind.to_le_bytes(), &code.to_le_bytes(), &tid.to_le_bytes()].concat();
             if let Some(d) = data {
                 c.write_all(&[&head(d.len(), 2, op)[..], d].concat())?;
             }
@@ -125,7 +126,11 @@ pub fn serve(mut c: TcpStream, card: &Card) -> std::io::Result<()> {
             0x1016 => {
                 let value = read(&mut c)?;
                 let v = u16::from_le_bytes([value[8], value[9]]);
-                match arg(0) { 0xd226 => originals = v, 0xd227 => real_size = v, _ => {} }
+                match arg(0) {
+                    0xd226 => originals = v,
+                    0xd227 => real_size = v,
+                    _ => {}
+                }
                 answer(&mut c, 0x2001, None)?;
             }
             0x1008 => match card.files.iter().find(|f| f.0 == arg(0)) {
@@ -174,7 +179,10 @@ pub fn serve(mut c: TcpStream, card: &Card) -> std::io::Result<()> {
                     block = &[];
                 }
                 if card.cut.lock().unwrap().contains(&n) {
-                    c.write_all(&[&(block.len() as u32 + 12).to_le_bytes()[..], &2u16.to_le_bytes(), &op.to_le_bytes(), &tid.to_le_bytes(), &block[..block.len() / 2]].concat())?;
+                    c.write_all(
+                        &[&(block.len() as u32 + 12).to_le_bytes()[..], &2u16.to_le_bytes(), &op.to_le_bytes(), &tid.to_le_bytes(), &block[..block.len() / 2]]
+                            .concat(),
+                    )?;
                     return Ok(());
                 }
                 card.bytes.fetch_add(block.len(), SeqCst);
@@ -188,18 +196,25 @@ pub fn serve(mut c: TcpStream, card: &Card) -> std::io::Result<()> {
 pub fn camera(card: Card) -> (Arc<Card>, Dial) {
     let (card, l) = (Arc::new(card), TcpListener::bind("127.0.0.1:0").unwrap());
     let (at, own) = (l.local_addr().unwrap(), card.clone());
-    std::thread::spawn(move || for c in l.incoming() {
-        let card = own.clone();
-        if card.dead.load(SeqCst) {
-            continue;
+    std::thread::spawn(move || {
+        for c in l.incoming() {
+            let card = own.clone();
+            if card.dead.load(SeqCst) {
+                continue;
+            }
+            std::thread::spawn(move || {
+                let _ = serve(c.unwrap(), &card);
+            });
         }
-        std::thread::spawn(move || { let _ = serve(c.unwrap(), &card); });
     });
-    (card, Box::new(move || {
-        let c = TcpStream::connect(at)?;
-        c.set_read_timeout(Some(Duration::from_secs(3)))?;
-        Ok(Box::new(c) as Box<dyn Link>)
-    }))
+    (
+        card,
+        Box::new(move || {
+            let c = TcpStream::connect(at)?;
+            c.set_read_timeout(Some(Duration::from_secs(3)))?;
+            Ok(Box::new(c) as Box<dyn Link>)
+        }),
+    )
 }
 pub fn folder(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("photoselector-cam-{name}-{}", std::process::id()));

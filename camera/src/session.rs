@@ -136,7 +136,17 @@ fn item(handle: u32, b: &[u8]) -> Option<Item> {
     }
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let taken = text(b, at).map(|t| t.0).filter(|t| t.len() >= 15 && t.as_bytes()[8] == b'T');
-    Some(Item { handle, kind: match ext.as_str() { "jpg" | "jpeg" => Kind::Jpg, "raf" => Kind::Raw, _ => Kind::Other }, name, size: u32_at(b, 8)? as u64, taken })
+    Some(Item {
+        handle,
+        kind: match ext.as_str() {
+            "jpg" | "jpeg" => Kind::Jpg,
+            "raf" => Kind::Raw,
+            _ => Kind::Other,
+        },
+        name,
+        size: u32_at(b, 8)? as u64,
+        taken,
+    })
 }
 
 /// Liczba i tyle samo identyfikatorów.
@@ -156,7 +166,21 @@ fn list(b: &[u8]) -> Result<Vec<u32>> {
 
 impl Session {
     pub fn open(dial: Dial, stop: Arc<AtomicBool>, log: Log, stage: &dyn Fn(Stage)) -> Result<Self> {
-        let mut s = Self { dial, link: None, stop, log, tid: 0, last: [(0, 0); 2], avoid: vec![], transfer: false, portion: STEP, step: STEP, raw: false, handles: vec![], reconnects: 0 };
+        let mut s = Self {
+            dial,
+            link: None,
+            stop,
+            log,
+            tid: 0,
+            last: [(0, 0); 2],
+            avoid: vec![],
+            transfer: false,
+            portion: STEP,
+            step: STEP,
+            raw: false,
+            handles: vec![],
+            reconnects: 0,
+        };
         let mut broke = None;
         for tries in 1.. {
             match s.begin(stage) {
@@ -214,7 +238,10 @@ impl Session {
         let r = self.exchange(op, args, out);
         // przy setkach zdjęć wystarczą same kłopoty
         if r.is_err() || !matches!(op, INFO | THUMB | PART) {
-            let end = match &r { Ok(d) => format!("{} B", d.len()), Err(e) => e.to_string() };
+            let end = match &r {
+                Ok(d) => format!("{} B", d.len()),
+                Err(e) => e.to_string(),
+            };
             (self.log)(&format!("{op:04x} {:x}: {end}, {} ms", what.1, start.elapsed().as_millis()));
         }
         if matches!(r, Err(Fault::Lost(_) | Fault::Odd(_))) {
@@ -385,7 +412,9 @@ impl Session {
                     sleep(Duration::from_millis(100));
                 }
             }
-            if self.link.is_none() && let Err(e) = self.reconnect() {
+            if self.link.is_none()
+                && let Err(e) = self.reconnect()
+            {
                 self.link = None;
                 last = e;
                 continue;
@@ -407,7 +436,8 @@ impl Session {
         self.steady(|s| {
             s.maybe(INFO, &[handle], None)?;
             s.maybe(THUMB, &[handle], None)
-        }).map(|d| d.filter(|d| d.starts_with(&[0xff, 0xd8])))
+        })
+        .map(|d| d.filter(|d| d.starts_with(&[0xff, 0xd8])))
     }
     /// Bez tego aparat po chwili bezczynności kończy sesję.
     pub fn keep_alive(&mut self) -> Result<()> {

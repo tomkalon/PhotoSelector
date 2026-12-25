@@ -41,7 +41,10 @@ pub fn group(shots: &[Shot], info: &[Option<Analysis>], l: Level, pairs: &mut Pa
 pub fn missing(shots: &[Shot], info: &[Option<Analysis>], l: Level, pairs: &Pairs) -> Vec<Job> {
     let mut out = Vec::new();
     // każde zdjęcie porównujemy z poprzednim z tego samego aparatu, bez względu na wynik wcześniejszych porównań
-    walk(shots, info, l, &mut |i, j| { out.extend(pairs.job(info, i, j)); 0.0 });
+    walk(shots, info, l, &mut |i, j| {
+        out.extend(pairs.job(info, i, j));
+        0.0
+    });
     out
 }
 
@@ -83,12 +86,19 @@ fn walk(shots: &[Shot], info: &[Option<Analysis>], l: Level, alike: &mut dyn FnM
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{meta::Meta, scan::{FileRef, Found, pair}};
+    use crate::{
+        meta::Meta,
+        scan::{FileRef, Found, pair},
+    };
     use std::path::Path;
 
     #[test]
     fn crop_stays_with_its_original_and_does_not_break_the_series() {
-        let shot = |rel: &str, time| Found { path: Path::new("root").join(rel), file: FileRef { rel: rel.into(), size: 1, mtime: 1 }, meta: Meta { time: Some(time), camera: "X".into(), ..Meta::default() } };
+        let shot = |rel: &str, time| Found {
+            path: Path::new("root").join(rel),
+            file: FileRef { rel: rel.into(), size: 1, mtime: 1 },
+            meta: Meta { time: Some(time), camera: "X".into(), ..Meta::default() },
+        };
         let look = |sig: [f32; 2]| Some(Analysis { sig: sig.to_vec(), ..Analysis::default() });
         // kadr dopisany na końcu i zupełnie niepodobny, a zdjęcie 2 podobne do 1
         let mut shots = pair(vec![shot("1.jpg", 5), shot("1.raf", 5), shot("2.jpg", 6), shot("3.jpg", 900)]);
@@ -105,12 +115,27 @@ mod tests {
     fn a_reframed_scene_joins_and_a_different_one_does_not() {
         use crate::alike::tests::view;
         // to samo 3 s później po przesunięciu, znów po 60 s bliżej, a na końcu inna scena
-        let looks = [(0, view(1, 0.0, 0.0, 1.0, false)), (3, view(1, 7.0, -4.0, 1.0, false)), (63, view(1, 6.0, -3.0, 1.25, false)), (65, view(3, 0.0, 0.0, 1.0, false))];
-        let shots = pair(looks.iter().map(|(t, _)| {
-            let rel = format!("{t:02}.jpg");
-            Found { path: Path::new("root").join(&rel), file: FileRef { rel, size: 1, mtime: 1 }, meta: Meta { time: Some(*t), camera: "X".into(), ..Meta::default() } }
-        }).collect());
-        let info: Vec<_> = looks.into_iter().enumerate().map(|(i, (_, a))| Some(Analysis { sig: (0..4).map(|k| f32::from(u8::from(k == i))).collect(), ..a })).collect();
+        let looks = [
+            (0, view(1, 0.0, 0.0, 1.0, false)),
+            (3, view(1, 7.0, -4.0, 1.0, false)),
+            (63, view(1, 6.0, -3.0, 1.25, false)),
+            (65, view(3, 0.0, 0.0, 1.0, false)),
+        ];
+        let shots = pair(
+            looks
+                .iter()
+                .map(|(t, _)| {
+                    let rel = format!("{t:02}.jpg");
+                    Found {
+                        path: Path::new("root").join(&rel),
+                        file: FileRef { rel, size: 1, mtime: 1 },
+                        meta: Meta { time: Some(*t), camera: "X".into(), ..Meta::default() },
+                    }
+                })
+                .collect(),
+        );
+        let info: Vec<_> =
+            looks.into_iter().enumerate().map(|(i, (_, a))| Some(Analysis { sig: (0..4).map(|k| f32::from(u8::from(k == i))).collect(), ..a })).collect();
         // policzone wcześniej daje to samo, a potem nie ma już czego liczyć
         for n in 0..3 {
             let (mut ready, mut plain) = (Pairs::default(), Pairs::default());

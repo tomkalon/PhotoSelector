@@ -59,14 +59,22 @@ fn connect(i: &Arc<Import>, names: &[&'static str], dial: Dial) -> (Arc<AtomicUs
 fn connect_many(i: &Arc<Import>, names: &[&'static str], dial: Vec<Dial>) -> (Arc<AtomicUsize>, Arc<AtomicUsize>) {
     let (home, news) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let (w, n) = (Wire { names: names.to_vec(), dial, home: home.clone() }, news.clone());
-    i.connect(move || w, |_| {}, move || { n.fetch_add(1, SeqCst); }).unwrap();
+    i.connect(
+        move || w,
+        |_| {},
+        move || {
+            n.fetch_add(1, SeqCst);
+        },
+    )
+    .unwrap();
     (home, news)
 }
 /// Najpierw JPG, potem RAW.
 fn queue(i: &Import, v: &View, dir: &Path) -> Vec<Task> {
     let photos = i.photos(&v.photos.iter().map(|p| p.handle).collect::<Vec<_>>());
     let jpg = photos.iter().map(|p| Task { handle: p.handle, photo: p.handle, name: p.name.clone(), raw: false, dir: dir.into() });
-    jpg.chain(photos.iter().filter_map(|p| Some(Task { handle: p.raw?, photo: p.handle, name: p.name.replace("JPG", "RAF"), raw: true, dir: dir.into() }))).collect()
+    jpg.chain(photos.iter().filter_map(|p| Some(Task { handle: p.raw?, photo: p.handle, name: p.name.replace("JPG", "RAF"), raw: true, dir: dir.into() })))
+        .collect()
 }
 
 #[test]
@@ -80,7 +88,10 @@ fn a_queue_can_be_stopped_and_finished() {
     i.choose(1);
     let v = until(&i, "lista", |v| v.phase == Phase::On && v.seen == 6);
     assert_eq!((v.total, &*v.name), (6, "X-S20"));
-    assert_eq!(v.photos.iter().map(|p| (p.handle, &*p.name, p.raw)).collect::<Vec<_>>()[1..4], [(10, "DSCF0204.JPG", Some(9)), (8, "DSCF0203.JPG", None), (6, "DSCF0202.JPG", Some(5))]);
+    assert_eq!(
+        v.photos.iter().map(|p| (p.handle, &*p.name, p.raw)).collect::<Vec<_>>()[1..4],
+        [(10, "DSCF0204.JPG", Some(9)), (8, "DSCF0203.JPG", None), (6, "DSCF0202.JPG", Some(5))]
+    );
     // okno zna już 4 zdjęcia i prosi o dwie miniatury
     let start = Instant::now();
     while i.view(v.link, 4, vec![8, 2], true).ready.len() < 2 {
@@ -175,7 +186,14 @@ fn searching_ends_with_an_answer() {
     // w trakcie łączenia z Wi-Fi też można przerwać
     let calls = Arc::new(Mutex::new(0));
     let own = calls.clone();
-    connect(&i, &["X-S20"], Box::new(move || { *own.lock().unwrap() += 1; Err(std::io::Error::other("brak")) }));
+    connect(
+        &i,
+        &["X-S20"],
+        Box::new(move || {
+            *own.lock().unwrap() += 1;
+            Err(std::io::Error::other("brak"))
+        }),
+    );
     until(&i, "Wi-Fi", |v| v.phase == Phase::Wifi && *calls.lock().unwrap() > 0);
     i.finish();
     assert!(!i.working() && i.connect(|| -> Wire { unreachable!() }, |_| {}, || {}).is_err());

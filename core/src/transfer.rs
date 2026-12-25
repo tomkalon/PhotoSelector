@@ -16,7 +16,8 @@ pub struct Put {
 /// Dlaczego Windows nie przyjmie takiej nazwy folderu.
 pub fn wrong_name(name: &str) -> Option<&'static str> {
     let stem = name.split('.').next().unwrap_or_default().trim().to_lowercase();
-    let device = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul") || (stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem.ends_with(|c: char| c.is_ascii_digit()));
+    let device = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
+        || (stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem.ends_with(|c: char| c.is_ascii_digit()));
     if name.trim().is_empty() {
         Some("Podaj nazwę folderu.")
     } else if name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) || name.contains(char::is_control) {
@@ -94,7 +95,8 @@ fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
     let tmp = to.with_file_name(format!("{}.{}.photoselector-tmp", to.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
-    let r = std::fs::copy(from, &tmp).and_then(|_| if same_bytes(from, &tmp)? { rename_new(&tmp, to) } else { Err(io::Error::other("kopia różni się od oryginału")) });
+    let r = std::fs::copy(from, &tmp)
+        .and_then(|_| if same_bytes(from, &tmp)? { rename_new(&tmp, to) } else { Err(io::Error::other("kopia różni się od oryginału")) });
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -122,9 +124,15 @@ fn put(p: &Put, copy: bool) -> io::Result<()> {
 pub fn homes(root: &Path, shots: &[Shot]) -> (PathBuf, PathBuf) {
     let home = |files: Vec<&str>| {
         let dirs: BTreeSet<_> = files.iter().map(|rel| Path::new(rel).parent().unwrap_or(Path::new(""))).collect();
-        match dirs.first() { Some(d) if dirs.len() == 1 => root.join(d), _ => root.to_path_buf() }
+        match dirs.first() {
+            Some(d) if dirs.len() == 1 => root.join(d),
+            _ => root.to_path_buf(),
+        }
     };
-    (home(shots.iter().filter_map(|s| s.jpg.as_ref()).map(|f| f.rel.as_str()).collect()), home(shots.iter().filter_map(|s| s.raw.as_ref()).map(|f| f.rel.as_str()).collect()))
+    (
+        home(shots.iter().filter_map(|s| s.jpg.as_ref()).map(|f| f.rel.as_str()).collect()),
+        home(shots.iter().filter_map(|s| s.raw.as_ref()).map(|f| f.rel.as_str()).collect()),
+    )
 }
 
 /// Pliki ujęcia i leżące obok pliki XMP z ustawieniami obróbki.
@@ -154,25 +162,29 @@ pub fn shot(root: &Path, shot: &Shot, homes: &(PathBuf, PathBuf), copy: bool) ->
     }
     let files = parts(root, shot);
     let plan = |n: u32| -> Vec<Put> {
-        files.iter().map(|from| {
-            let name = from.file_name().unwrap_or_default().to_string_lossy();
-            let stem = from.file_stem().unwrap_or_default().to_string_lossy();
-            // `DSCF1.RAF.xmp` też zaczyna się od nazwy ujęcia
-            let cut = name.char_indices().nth(stem.chars().count().min(shot.name.chars().count())).map_or(name.len(), |c| c.0);
-            let name = if n < 2 { name.into_owned() } else { format!("{} ({n}){}", &name[..cut], &name[cut..]) };
-            let raw = meta::is_raw(from) || shot.raw.as_ref().is_some_and(|r| root.join(&r.rel).parent() == from.parent()) && !meta::is_jpg(from);
-            Put { from: from.clone(), to: if raw { &homes.1 } else { &homes.0 }.join(name) }
-        }).fold(Vec::new(), |mut all: Vec<Put>, mut p| {
-            // XMP o tej samej nazwie przy JPG-u i przy RAW-ie, gdy oba trafiają do jednego folderu
-            if all.iter().any(|x| x.to == p.to) {
-                let name = p.to.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                p.to.set_file_name(format!("{} (RAW).xmp", name.trim_end_matches(".xmp")));
-            }
-            all.push(p);
-            all
-        })
+        files
+            .iter()
+            .map(|from| {
+                let name = from.file_name().unwrap_or_default().to_string_lossy();
+                let stem = from.file_stem().unwrap_or_default().to_string_lossy();
+                // `DSCF1.RAF.xmp` też zaczyna się od nazwy ujęcia
+                let cut = name.char_indices().nth(stem.chars().count().min(shot.name.chars().count())).map_or(name.len(), |c| c.0);
+                let name = if n < 2 { name.into_owned() } else { format!("{} ({n}){}", &name[..cut], &name[cut..]) };
+                let raw = meta::is_raw(from) || shot.raw.as_ref().is_some_and(|r| root.join(&r.rel).parent() == from.parent()) && !meta::is_jpg(from);
+                Put { from: from.clone(), to: if raw { &homes.1 } else { &homes.0 }.join(name) }
+            })
+            .fold(Vec::new(), |mut all: Vec<Put>, mut p| {
+                // XMP o tej samej nazwie przy JPG-u i przy RAW-ie, gdy oba trafiają do jednego folderu
+                if all.iter().any(|x| x.to == p.to) {
+                    let name = p.to.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    p.to.set_file_name(format!("{} (RAW).xmp", name.trim_end_matches(".xmp")));
+                }
+                all.push(p);
+                all
+            })
     };
-    let plan = (1..1000).map(plan).find(|p| p.iter().all(|p| matches!(p.to.try_exists(), Ok(false)))).ok_or_else(|| format!("{}: brak wolnej nazwy", shot.name))?;
+    let plan =
+        (1..1000).map(plan).find(|p| p.iter().all(|p| matches!(p.to.try_exists(), Ok(false)))).ok_or_else(|| format!("{}: brak wolnej nazwy", shot.name))?;
     for (i, p) in plan.iter().enumerate() {
         if let Err(e) = put(p, copy) {
             let left = back(&plan[..i], copy);
@@ -184,7 +196,14 @@ pub fn shot(root: &Path, shot: &Shot, homes: &(PathBuf, PathBuf), copy: bool) ->
 
 /// Odwraca niedokończone przeniesienie. Kopie, które przed chwilą powstały, po prostu znikają.
 fn back(done: &[Put], copy: bool) -> Option<String> {
-    done.iter().rev().filter_map(|p| if copy { std::fs::remove_file(&p.to) } else { put(&Put { from: p.to.clone(), to: p.from.clone() }, false) }.err().map(|e| format!("{}: {e}", p.to.display()))).reduce(|a, b| a + ", " + &b)
+    done.iter()
+        .rev()
+        .filter_map(|p| {
+            if copy { std::fs::remove_file(&p.to) } else { put(&Put { from: p.to.clone(), to: p.from.clone() }, false) }
+                .err()
+                .map(|e| format!("{}: {e}", p.to.display()))
+        })
+        .reduce(|a, b| a + ", " + &b)
 }
 
 /// Przenosi pliki ujęcia z powrotem: wszystkie albo żaden.
@@ -202,7 +221,10 @@ pub fn undo(done: &[Put]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{meta::Meta, scan::{FileRef, Found, pair}};
+    use crate::{
+        meta::Meta,
+        scan::{FileRef, Found, pair},
+    };
 
     #[test]
     fn shot_moves_as_a_whole_and_never_overwrites() {
@@ -219,7 +241,16 @@ mod tests {
             Found { path: a.join(rel), file: FileRef { rel: rel.into(), size, mtime }, meta: Meta { time: Some(1), camera: "X".into(), ..Meta::default() } }
         });
         let s = pair(found.into()).pop().unwrap();
-        let there = |p: &Path| { let mut v: Vec<_> = walkdir::WalkDir::new(p).into_iter().flatten().filter(|e| e.file_type().is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect(); v.sort(); v };
+        let there = |p: &Path| {
+            let mut v: Vec<_> = walkdir::WalkDir::new(p)
+                .into_iter()
+                .flatten()
+                .filter(|e| e.file_type().is_file())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            v.sort();
+            v
+        };
         // w folderze jest inne zdjęcie o tej nazwie, więc cała para dostaje dopisek
         let copied = shot(&a, &s, &(b.clone(), b.clone()), true).unwrap();
         assert_eq!(there(&b), ["1 (2).jpg", "1 (2).jpg.xmp", "1 (2).raf", "1 (2).xmp", "1.raf"]);

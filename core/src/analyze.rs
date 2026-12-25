@@ -137,14 +137,18 @@ fn shrink_row(rgb: &RgbImage, cols: &[(usize, usize)], (y0, y1): (usize, usize))
         sum.iter_mut().zip(&rgb.as_raw()[y * row..][..row]).for_each(|(s, v)| *s += u32::from(*v));
     }
     let px = sum.as_chunks::<3>().0;
-    cols.iter().flat_map(|&(a, b)| {
-        let n = ((b - a) * (y1 - y0)) as u32;
-        let mut all = [n / 2; 3];
-        for p in &px[a..b] {
-            for c in 0..3 { all[c] += p[c]; }
-        }
-        all.map(|v| (v / n) as u8)
-    }).collect()
+    cols.iter()
+        .flat_map(|&(a, b)| {
+            let n = ((b - a) * (y1 - y0)) as u32;
+            let mut all = [n / 2; 3];
+            for p in &px[a..b] {
+                for c in 0..3 {
+                    all[c] += p[c];
+                }
+            }
+            all.map(|v| (v / n) as u8)
+        })
+        .collect()
 }
 
 /// Średni kwadrat laplasjanu w polach `tile` × `tile`.
@@ -186,10 +190,13 @@ fn noise_floor(quarter: &Gray, fine: &[f32], middle: &[f32], coarse: &[f32]) -> 
         let (mut low, mut high) = (1.0_f32, 0.0_f32);
         for y in (0..16).step_by(4) {
             for x in (0..16).step_by(4) {
-                let mean = (0..4).map(|row| {
-                    let start = base + (y + row) * quarter.w + x;
-                    quarter.px[start..start + 4].iter().sum::<f32>()
-                }).sum::<f32>() / 16.0;
+                let mean = (0..4)
+                    .map(|row| {
+                        let start = base + (y + row) * quarter.w + x;
+                        quarter.px[start..start + 4].iter().sum::<f32>()
+                    })
+                    .sum::<f32>()
+                    / 16.0;
                 low = low.min(mean);
                 high = high.max(mean);
             }
@@ -291,8 +298,12 @@ impl Layers {
         let mut out = Vec::with_capacity(cols * rows);
         for (y0, y1) in spans(h, rows) {
             for (x0, x1) in spans(w, cols) {
-                let mut r: Vec<f32> = (y0..y1.min(h)).flat_map(|y| (x0..x1.min(w)).map(move |x| (x, y)))
-                    .map(|(x, y)| self.tile(x, y, floor)).filter(|v| v.1 > 1e-4).map(ratio).collect();
+                let mut r: Vec<f32> = (y0..y1.min(h))
+                    .flat_map(|y| (x0..x1.min(w)).map(move |x| (x, y)))
+                    .map(|(x, y)| self.tile(x, y, floor))
+                    .filter(|v| v.1 > 1e-4)
+                    .map(ratio)
+                    .collect();
                 r.sort_by(f32::total_cmp);
                 out.push(r.get(r.len() * 4 / 5).map_or(0, |v| points(*v) as u8));
             }
@@ -302,17 +313,17 @@ impl Layers {
 
     /// Patrzy na `1/share` najbardziej kontrastowych pól.
     fn score(&self, floor: Floor, share: usize) -> Option<f32> {
-    let mut t: Vec<_> = (0..self.rows).flat_map(|y| (0..self.width()).map(move |x| (x, y))).map(|(x, y)| self.tile(x, y, floor)).collect();
-    t.sort_by(|a, b| b.1.total_cmp(&a.1));
-    t.truncate((t.len() / share).max(4));
-    // jednolita powierzchnia: nie ma na czym mierzyć
-    t.retain(|v| v.1 > 1e-5);
-    if t.is_empty() {
-        return None;
-    }
-    let mut r: Vec<f32> = t.into_iter().map(ratio).collect();
-    r.sort_by(f32::total_cmp);
-    Some(points(r[r.len() * 4 / 5]))
+        let mut t: Vec<_> = (0..self.rows).flat_map(|y| (0..self.width()).map(move |x| (x, y))).map(|(x, y)| self.tile(x, y, floor)).collect();
+        t.sort_by(|a, b| b.1.total_cmp(&a.1));
+        t.truncate((t.len() / share).max(4));
+        // jednolita powierzchnia: nie ma na czym mierzyć
+        t.retain(|v| v.1 > 1e-5);
+        if t.is_empty() {
+            return None;
+        }
+        let mut r: Vec<f32> = t.into_iter().map(ratio).collect();
+        r.sort_by(f32::total_cmp);
+        Some(points(r[r.len() * 4 / 5]))
     }
 }
 
@@ -434,7 +445,15 @@ fn encode(img: &RgbImage, icc: Option<&[u8]>, exif: Option<&[u8]>, q: u8, sampli
 }
 
 /// `every`: co ile bloków znacznik wznowienia, zero to bez znaczników.
-fn encode_part(px: &[u8], (w, h): (u32, u32), icc: Option<&[u8]>, exif: Option<&[u8]>, q: u8, sampling: jpeg_encoder::SamplingFactor, every: u16) -> Result<Vec<u8>, String> {
+fn encode_part(
+    px: &[u8],
+    (w, h): (u32, u32),
+    icc: Option<&[u8]>,
+    exif: Option<&[u8]>,
+    q: u8,
+    sampling: jpeg_encoder::SamplingFactor,
+    every: u16,
+) -> Result<Vec<u8>, String> {
     let size = |v: u32| u16::try_from(v).map_err(|_| "obraz jest za duży na JPG".to_string());
     let mut b = Vec::new();
     let mut e = jpeg_encoder::Encoder::new(&mut b, q);
@@ -463,10 +482,15 @@ fn encode_fast(img: &RgbImage, icc: Option<&[u8]>, exif: Option<&[u8]>, q: u8, h
         return encode(img, icc, exif, q, sampling);
     }
     let strip = (rows * block) as usize;
-    let parts = img.as_raw().par_chunks(strip * w as usize * 3).enumerate().map(|(i, px)| {
-        let first = i == 0;
-        encode_part(px, (w, (px.len() / 3 / w as usize) as u32), icc.filter(|_| first), exif.filter(|_| first), q, sampling, (rows * across) as u16)
-    }).collect::<Result<Vec<_>, _>>()?;
+    let parts = img
+        .as_raw()
+        .par_chunks(strip * w as usize * 3)
+        .enumerate()
+        .map(|(i, px)| {
+            let first = i == 0;
+            encode_part(px, (w, (px.len() / 3 / w as usize) as u32), icc.filter(|_| first), exif.filter(|_| first), q, sampling, (rows * across) as u16)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let mut out = Vec::with_capacity(parts.iter().map(Vec::len).sum());
     for (i, p) in parts.iter().enumerate() {
         let (size, data) = scan_start(p).ok_or("Nie udało się zapisać JPG")?;
@@ -613,7 +637,12 @@ pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     let view = screen(&rgb)?;
     // rozmiar dla ustawionego prosto, a zmniejszamy jeszcze przed obrotem
-    let (iw, ih) = if o >= 5 { let (a, b) = faces::input_size(h as u32, w as u32); (b, a) } else { faces::input_size(w as u32, h as u32) };
+    let (iw, ih) = if o >= 5 {
+        let (a, b) = faces::input_size(h as u32, w as u32);
+        (b, a)
+    } else {
+        faces::input_size(w as u32, h as u32)
+    };
     let small = turn(shrink_rgb(view.as_ref().unwrap_or(&rgb), iw, ih).into(), o);
     let view = view.filter(|_| with_view).map(|v| encode_view(v, icc.as_deref(), o)).transpose()?;
     let thumb = encode(&small.thumbnail(THUMB, THUMB).into_rgb8(), icc.as_deref(), None, 82, jpeg_encoder::SamplingFactor::F_2_2)?;
@@ -632,7 +661,29 @@ pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
     let (expo, blown, crushed) = exposure(&g, need);
     let sig = signature(&g, o);
     let (w, h) = if o >= 5 { (h, w) } else { (w, h) };
-    let info = Analysis { sharp, expo, total: total(sharp, look.sharp, expo), ev: need, faces: look.main, face: look.sharp, closed: look.closed, frame: framing.score, tilt: framing.tilt, cut: framing.cut, spot: framing.spot, noise, blown, crushed, width: w as u32, height: h as u32, sig, look: crate::alike::look(&thumb), hist: histogram(&g), map_cols: map.width(), map: map.into_raw() };
+    let info = Analysis {
+        sharp,
+        expo,
+        total: total(sharp, look.sharp, expo),
+        ev: need,
+        faces: look.main,
+        face: look.sharp,
+        closed: look.closed,
+        frame: framing.score,
+        tilt: framing.tilt,
+        cut: framing.cut,
+        spot: framing.spot,
+        noise,
+        blown,
+        crushed,
+        width: w as u32,
+        height: h as u32,
+        sig,
+        look: crate::alike::look(&thumb),
+        hist: histogram(&g),
+        map_cols: map.width(),
+        map: map.into_raw(),
+    };
     Ok(Analyzed { info, thumb, view })
 }
 
@@ -747,13 +798,18 @@ mod tests {
         assert!(noise_sigma(&g).unwrap() < 0.01);
         for sigma in [2.0, 6.0, 12.0] {
             let mut r = 11u32;
-            let px = g.px.iter().map(|p| {
-                let v: f32 = (0..12).map(|_| {
-                    r = r.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    (r >> 16) as f32 / 65_535.0
-                }).sum();
-                p + (v - 6.0) * sigma / 255.0
-            }).collect();
+            let px =
+                g.px.iter()
+                    .map(|p| {
+                        let v: f32 = (0..12)
+                            .map(|_| {
+                                r = r.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                                (r >> 16) as f32 / 65_535.0
+                            })
+                            .sum();
+                        p + (v - 6.0) * sigma / 255.0
+                    })
+                    .collect();
             let measured = noise_sigma(&Gray { w, h, px }).unwrap();
             assert!((measured - sigma).abs() < 0.1 * sigma, "{sigma} vs {measured}");
         }

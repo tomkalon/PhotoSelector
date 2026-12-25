@@ -15,7 +15,11 @@ pub struct Shelf {
 
 /// Czy nazwa z kopii danych może być nazwą pliku. Nie może wskazać innego miejsca.
 pub(crate) fn is_name(n: &str) -> bool {
-    !n.is_empty() && n.chars().count() <= 120 && !n.starts_with(['.', ' ']) && !n.ends_with(['.', ' ']) && !n.contains(|c: char| c.is_control() || "/\\:*?\"<>|".contains(c))
+    !n.is_empty()
+        && n.chars().count() <= 120
+        && !n.starts_with(['.', ' '])
+        && !n.ends_with(['.', ' '])
+        && !n.contains(|c: char| c.is_control() || "/\\:*?\"<>|".contains(c))
 }
 /// Pliki z katalogu z podaną końcówką, według nazw bez niej.
 pub(crate) fn files(dir: &Path, ext: &str) -> BTreeMap<String, PathBuf> {
@@ -65,7 +69,10 @@ impl Shelf {
     /// Przywraca ostatnio usunięty plik i zwraca jego nazwę. Kopia w Koszu zostaje.
     pub(crate) fn undo(&self, name: &str) -> Result<String, String> {
         let mut gone = lock(&self.gone);
-        let (name, data) = gone.as_ref().filter(|(n, _)| n == name).ok_or_else(|| format!("Nie da się już przywrócić {} „{name}”. Poszukaj go w Koszu Windows.", self.noun))?;
+        let (name, data) = gone
+            .as_ref()
+            .filter(|(n, _)| n == name)
+            .ok_or_else(|| format!("Nie da się już przywrócić {} „{name}”. Poszukaj go w Koszu Windows.", self.noun))?;
         let name = self.free(name);
         self.write(&name, data)?;
         *gone = None;

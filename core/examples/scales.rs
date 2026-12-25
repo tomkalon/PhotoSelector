@@ -14,8 +14,21 @@ fn main() {
         let mut ix: Vec<usize> = (0..n).collect();
         ix.sort_by(|a, b| c[*b].total_cmp(&c[*a]));
         ix.truncate(n / 10);
-        let med = |f: &dyn Fn(usize) -> f32| { let mut v: Vec<f32> = ix.iter().map(|i| f(*i)).collect(); v.sort_by(f32::total_cmp); (v[v.len() / 2], v[v.len() * 4 / 5]) };
+        let med = |f: &dyn Fn(usize) -> f32| {
+            let mut v: Vec<f32> = ix.iter().map(|i| f(*i)).collect();
+            v.sort_by(f32::total_cmp);
+            (v[v.len() / 2], v[v.len() * 4 / 5])
+        };
         let (a, b, d) = (med(&|i| (f[i] / c[i]).sqrt()), med(&|i| (h[i] / c[i]).sqrt()), med(&|i| c[i].sqrt()));
-        println!("{:26} f/q {:.2} {:.2} | h/q {:.2} {:.2} | q {:.4} | ocena {:.0}", p.rsplit(['/', '\\']).next().unwrap(), a.0, a.1, b.0, b.1, d.0, sharpness(&g));
+        println!(
+            "{:26} f/q {:.2} {:.2} | h/q {:.2} {:.2} | q {:.4} | ocena {:.0}",
+            p.rsplit(['/', '\\']).next().unwrap(),
+            a.0,
+            a.1,
+            b.0,
+            b.1,
+            d.0,
+            sharpness(&g)
+        );
     }
 }

@@ -15,7 +15,14 @@ use std::time::Instant;
 const LIMIT: u64 = 3_000_000_000;
 const WAYS: [&str; 4] = ["zwykły wybór", "przez pliki", "dużo naraz", "jako JPG"];
 
-struct Trial { dir: PathBuf, report: Mutex<File>, start: Instant, taken: AtomicU64, rows: Mutex<Vec<Value>>, seen: Mutex<Vec<String>> }
+struct Trial {
+    dir: PathBuf,
+    report: Mutex<File>,
+    start: Instant,
+    taken: AtomicU64,
+    rows: Mutex<Vec<Value>>,
+    seen: Mutex<Vec<String>>,
+}
 
 impl Trial {
     fn note(&self, text: &str) {
@@ -48,7 +55,11 @@ impl Trial {
 
     fn file(&self, r: &mut Request) -> Answer {
         let way = r.get("way").parse::<usize>().ok().filter(|w| *w < WAYS.len()).unwrap_or(0);
-        let (name, kind, changed) = (safe_name(r.get("name")), r.get("type").chars().filter(|c| !c.is_control()).take(40).collect::<String>(), r.get("time").parse::<i64>().unwrap_or(0));
+        let (name, kind, changed) = (
+            safe_name(r.get("name")),
+            r.get("type").chars().filter(|c| !c.is_control()).take(40).collect::<String>(),
+            r.get("time").parse::<i64>().unwrap_or(0),
+        );
         if self.taken.fetch_add(r.length, SeqCst) + r.length > LIMIT {
             self.taken.fetch_sub(r.length, SeqCst);
             return Answer::error(413, "Próba przyjmuje najwyżej 3 GB.");
@@ -65,8 +76,19 @@ impl Trial {
         };
         let took = from.elapsed().as_secs_f32().max(0.001);
         let row = look(&path, &name, &kind, changed, length, took, way);
-        self.note(&format!("[{}] {name}: {}, {:.1} MB, {}, data w pliku: {}, data od telefonu (UTC): {}, aparat: {}, miejsce: {}, wymiary: {}, {:.1} MB/s", WAYS[way], row["kind"].as_str().unwrap_or(""), length as f32 / 1e6,
-            if kind.is_empty() { "bez rodzaju" } else { &kind }, row["date"].as_str().unwrap_or("brak"), day(changed / 1000), row["camera"].as_str().unwrap_or("brak"), row["place"].as_str().unwrap_or(""), row["dims"].as_str().unwrap_or("?"), length as f32 / 1e6 / took));
+        self.note(&format!(
+            "[{}] {name}: {}, {:.1} MB, {}, data w pliku: {}, data od telefonu (UTC): {}, aparat: {}, miejsce: {}, wymiary: {}, {:.1} MB/s",
+            WAYS[way],
+            row["kind"].as_str().unwrap_or(""),
+            length as f32 / 1e6,
+            if kind.is_empty() { "bez rodzaju" } else { &kind },
+            row["date"].as_str().unwrap_or("brak"),
+            day(changed / 1000),
+            row["camera"].as_str().unwrap_or("brak"),
+            row["place"].as_str().unwrap_or(""),
+            row["dims"].as_str().unwrap_or("?"),
+            length as f32 / 1e6 / took
+        ));
         lock(&self.rows).push(row.clone());
         Answer::json(&row)
     }
@@ -77,7 +99,10 @@ impl Trial {
             ("GET", "/stan") => Answer::json(&json!({ "phones": *lock(&self.seen), "rows": *lock(&self.rows) })),
             ("POST", "/koniec") => {
                 self.sum();
-                std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_millis(700)); std::process::exit(0) });
+                std::thread::spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(700));
+                    std::process::exit(0)
+                });
                 Answer::json(&json!({}))
             }
             _ => Answer::error(404, "Nie ma takiej strony."),
@@ -89,13 +114,23 @@ impl Trial {
         self.note("Podsumowanie");
         for (way, name) in WAYS.iter().enumerate() {
             let r: Vec<&Value> = rows.iter().filter(|r| r["way"] == way).collect();
-            if r.is_empty() { continue }
+            if r.is_empty() {
+                continue;
+            }
             let has = |k: &str| r.iter().filter(|x| !x[k].is_null()).count();
             let (mb, s) = r.iter().fold((0.0, 0.0), |a, x| (a.0 + x["mb"].as_f64().unwrap_or(0.0), a.1 + x["seconds"].as_f64().unwrap_or(0.0)));
             let mut kinds: Vec<&str> = r.iter().filter_map(|x| x["kind"].as_str()).collect();
             kinds.sort_unstable();
             kinds.dedup();
-            self.note(&format!("  {name}: {} plików, {mb:.0} MB, {}, z datą {}, z aparatem {}, z miejscem {}, średnio {:.1} MB/s", r.len(), kinds.join(" i "), has("date"), has("camera"), r.iter().filter(|x| x["place"] == "jest").count(), mb / s.max(0.001)));
+            self.note(&format!(
+                "  {name}: {} plików, {mb:.0} MB, {}, z datą {}, z aparatem {}, z miejscem {}, średnio {:.1} MB/s",
+                r.len(),
+                kinds.join(" i "),
+                has("date"),
+                has("camera"),
+                r.iter().filter(|x| x["place"] == "jest").count(),
+                mb / s.max(0.001)
+            ));
         }
         self.note("Koniec próby.");
     }
@@ -115,17 +150,45 @@ fn look(path: &Path, name: &str, sent: &str, changed: i64, length: u64, took: f3
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |k: &str| args.iter().any(|a| a == k);
-    let dir = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.parent()?.join(if arg("--test") { "proba-telefonu-test" } else { "proba-telefonu" }))).unwrap_or_else(|| "proba-telefonu".into());
-    let wait = |text: &str| { println!("{text}\nNaciśnij Enter, żeby zamknąć okno."); let _ = std::io::stdin().read_line(&mut String::new()); };
+    let dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| Some(p.parent()?.parent()?.join(if arg("--test") { "proba-telefonu-test" } else { "proba-telefonu" })))
+        .unwrap_or_else(|| "proba-telefonu".into());
+    let wait = |text: &str| {
+        println!("{text}\nNaciśnij Enter, żeby zamknąć okno.");
+        let _ = std::io::stdin().read_line(&mut String::new());
+    };
     // raport poprzedniej próby zostaje pod osobną nazwą
     let mut report = dir.join("raport.txt");
-    for i in 2.. { if !report.exists() { break } report = dir.join(format!("raport-{i}.txt")); }
-    let file = match std::fs::create_dir_all(&dir).and_then(|_| File::create_new(&report)) { Ok(f) => f, Err(e) => return wait(&format!("Nie udało się utworzyć raportu: {e}")) };
+    for i in 2.. {
+        if !report.exists() {
+            break;
+        }
+        report = dir.join(format!("raport-{i}.txt"));
+    }
+    let file = match std::fs::create_dir_all(&dir).and_then(|_| File::create_new(&report)) {
+        Ok(f) => f,
+        Err(e) => return wait(&format!("Nie udało się utworzyć raportu: {e}")),
+    };
     let Some(ip) = address() else { return wait("Nie widzę domowej sieci. Połącz komputer z Wi-Fi i uruchom próbę jeszcze raz.") };
-    let server = match Server::open(&random()) { Ok(s) => s, Err(e) => return wait(&format!("Nie udało się uruchomić próby: {e}")) };
+    let server = match Server::open(&random()) {
+        Ok(s) => s,
+        Err(e) => return wait(&format!("Nie udało się uruchomić próby: {e}")),
+    };
     let (link, screen) = (server.link(ip), format!("http://127.0.0.1:{}/", server.port));
     let t = Arc::new(Trial { dir, report: Mutex::new(file), start: Instant::now(), taken: AtomicU64::new(0), rows: Mutex::default(), seen: Mutex::default() });
-    println!("Próba przesyłania zdjęć z telefonu.\n\nJeśli Windows zapyta o dostęp do sieci, zezwól dla sieci prywatnych.\nKod QR jest w przeglądarce. Jeśli się nie otworzyła, wejdź na {screen}\n\nRaport: {}\n", report.display());
-    if arg("--test") { println!("LINK {link}") } else { let _ = std::process::Command::new("explorer").arg(&screen).spawn(); }
-    server.run(move |r| match r.door { Door::Here => t.screen(r, &link), Door::Phone => t.phone(r), Door::Outside => Answer::error(404, "Nie ma takiej strony.") });
+    println!(
+        "Próba przesyłania zdjęć z telefonu.\n\nJeśli Windows zapyta o dostęp do sieci, zezwól dla sieci prywatnych.\nKod QR jest w przeglądarce. Jeśli się nie otworzyła, wejdź na {screen}\n\nRaport: {}\n",
+        report.display()
+    );
+    if arg("--test") {
+        println!("LINK {link}")
+    } else {
+        let _ = std::process::Command::new("explorer").arg(&screen).spawn();
+    }
+    server.run(move |r| match r.door {
+        Door::Here => t.screen(r, &link),
+        Door::Phone => t.phone(r),
+        Door::Outside => Answer::error(404, "Nie ma takiej strony."),
+    });
 }

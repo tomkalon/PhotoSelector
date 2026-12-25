@@ -108,14 +108,18 @@ impl Scene {
         }
         let main = main_faces(found);
         // środek twarzy, bez włosów i tła; większe twarze ważą więcej
-        let mut skin: Vec<f32> = main.iter().flat_map(|f| {
-            let (cx, cy) = ((f.x + f.w / 2.0) * w, (f.y + f.h * 0.55) * h);
-            let (rx, ry) = ((f.w * 0.32 * w).max(1.0), (f.h * 0.32 * h).max(1.0));
-            let area = move |c: f32, r: f32, max: f32| (c - r).max(0.0) as u32..((c + r).min(max).max(0.0) as u32);
-            area(cy, ry, h).flat_map(move |y| area(cx, rx, w).map(move |x| (x, y)))
-                .filter(move |(x, y)| ((*x as f32 - cx) / rx).powi(2) + ((*y as f32 - cy) / ry).powi(2) <= 1.0)
-                .map(|(x, y)| luma(&small.get_pixel(x, y).0))
-        }).collect();
+        let mut skin: Vec<f32> = main
+            .iter()
+            .flat_map(|f| {
+                let (cx, cy) = ((f.x + f.w / 2.0) * w, (f.y + f.h * 0.55) * h);
+                let (rx, ry) = ((f.w * 0.32 * w).max(1.0), (f.h * 0.32 * h).max(1.0));
+                let area = move |c: f32, r: f32, max: f32| (c - r).max(0.0) as u32..((c + r).min(max).max(0.0) as u32);
+                area(cy, ry, h)
+                    .flat_map(move |y| area(cx, rx, w).map(move |x| (x, y)))
+                    .filter(move |(x, y)| ((*x as f32 - cx) / rx).powi(2) + ((*y as f32 - cy) / ry).powi(2) <= 1.0)
+                    .map(|(x, y)| luma(&small.get_pixel(x, y).0))
+            })
+            .collect();
         let faces = if skin.len() < 30 { 0 } else { main.len() };
         let mid = if faces > 0 { pick(&mut skin, 0.5) } else { pick(&mut all, 0.5) };
         Self { low: pick(&mut all, 0.08), mid, high: pick(&mut all, 0.95), faces, noise: noise.unwrap_or(2.0) }
@@ -211,7 +215,14 @@ impl Around {
         let r = (w.max(h) / 24).max(1);
         let sq: Vec<f32> = v.iter().map(|v| v * v).collect();
         let (mean, sq) = rayon::join(|| blur(&v, w, h, r), || blur(&sq, w, h, r));
-        let a: Vec<f32> = mean.iter().zip(&sq).map(|(m, s)| { let var = (s - m * m).max(0.0); var / (var + 0.012) }).collect();
+        let a: Vec<f32> = mean
+            .iter()
+            .zip(&sq)
+            .map(|(m, s)| {
+                let var = (s - m * m).max(0.0);
+                var / (var + 0.012)
+            })
+            .collect();
         let b: Vec<f32> = mean.iter().zip(&a).map(|(m, a)| m * (1.0 - a)).collect();
         let (a, b) = rayon::join(|| blur(&a, w, h, r), || blur(&b, w, h, r));
         Self { w, h, ab: a.into_iter().zip(b).map(|(a, b)| [a, b]).collect() }
@@ -224,8 +235,12 @@ fn blur(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
     for (src, out) in v.chunks_exact(w).zip(t.chunks_exact_mut(w)) {
         let mut sum: f64 = src[..r.min(w)].iter().map(|v| f64::from(*v)).sum();
         for (i, o) in out.iter_mut().enumerate() {
-            if i + r < w { sum += f64::from(src[i + r]); }
-            if i > r { sum -= f64::from(src[i - r - 1]); }
+            if i + r < w {
+                sum += f64::from(src[i + r]);
+            }
+            if i > r {
+                sum -= f64::from(src[i - r - 1]);
+            }
             *o = (sum / ((i + r).min(w - 1) + 1 - i.saturating_sub(r)) as f64) as f32;
         }
     }
@@ -235,8 +250,12 @@ fn blur(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
     let add = |sum: &mut [f64], y: usize, k: f64| sum.iter_mut().zip(row(y)).for_each(|(s, v)| *s += k * f64::from(*v));
     (0..r.min(h)).for_each(|y| add(&mut sum, y, 1.0));
     for (y, out) in o.chunks_exact_mut(w).enumerate() {
-        if y + r < h { add(&mut sum, y + r, 1.0); }
-        if y > r { add(&mut sum, y - r - 1, -1.0); }
+        if y + r < h {
+            add(&mut sum, y + r, 1.0);
+        }
+        if y > r {
+            add(&mut sum, y - r - 1, -1.0);
+        }
         let n = 1.0 / ((y + r).min(h - 1) + 1 - y.saturating_sub(r)) as f64;
         out.iter_mut().zip(&sum).for_each(|(o, s)| *o = (s * n) as f32);
     }
@@ -301,7 +320,8 @@ pub fn develop_with(img: &mut RgbImage, l: &Light, color: &Grade, map: Option<&A
     // winieta: 0 w środku zdjęcia, 1 w samym rogu
     let far = |i: usize, n: usize| ((i as f32 + 0.5) / n as f32 * 2.0 - 1.0).powi(2) / 2.0;
     let wide: Vec<f32> = (0..w).map(|x| far(x, w)).collect();
-    let edge: Vec<f32> = (0..=1024).map(|i| (-color.vignette * if color.vignette > 0.0 { 1.7 } else { 1.1 } * step(0.08, 1.1, i as f32 / 1024.0)).exp2()).collect();
+    let edge: Vec<f32> =
+        (0..=1024).map(|i| (-color.vignette * if color.vignette > 0.0 { 1.7 } else { 1.1 } * step(0.08, 1.1, i as f32 / 1024.0)).exp2()).collect();
     // zmiękczanie słabiej, bo przy całej sile zdjęcie wygląda jak zamglone
     let local = color.clarity * if color.clarity > 0.0 { 0.9 } else { 0.7 };
     img.as_flat_samples_mut().samples.par_chunks_exact_mut(w * 3).enumerate().for_each(|(y, row)| {
@@ -421,7 +441,13 @@ mod tests {
         let detail = |i: &RgbImage| level(i, 100, 200) - level(i, 104, 200);
         let mean = |i: &RgbImage| i.pixels().map(|p| f32::from(p[0])).sum::<f32>() / 240_000.0;
         let (src, more, less) = (wall(), coloured(Color { clarity: 1.0, ..Color::default() }), coloured(Color { clarity: -1.0, ..Color::default() }));
-        assert!(detail(&more).abs() > detail(&src).abs() * 1.4 && detail(&less).abs() < detail(&src).abs() * 0.7, "{} {} {}", detail(&src), detail(&more), detail(&less));
+        assert!(
+            detail(&more).abs() > detail(&src).abs() * 1.4 && detail(&less).abs() < detail(&src).abs() * 0.7,
+            "{} {} {}",
+            detail(&src),
+            detail(&more),
+            detail(&less)
+        );
         assert!((mean(&more) - mean(&src)).abs() < 3.0 && (mean(&less) - mean(&src)).abs() < 3.0);
         // przy ostrej krawędzi nie powstaje jasna ani ciemna obwódka
         for x in 280..320 {
@@ -534,11 +560,13 @@ mod tests {
     #[test]
     fn preview_matches_the_full_photo() {
         // jasne okno na ciemnej ścianie
-        let scene = |k: u32| RgbImage::from_fn(700 * k, 480 * k, |x, y| {
-            let (x, y) = (x / k, y / k);
-            let v = if (200..420).contains(&x) && (90..300).contains(&y) { 215 } else { 35 + (x / 20) as u8 };
-            image::Rgb([v, v, v - 10])
-        });
+        let scene = |k: u32| {
+            RgbImage::from_fn(700 * k, 480 * k, |x, y| {
+                let (x, y) = (x / k, y / k);
+                let v = if (200..420).contains(&x) && (90..300).contains(&y) { 215 } else { 35 + (x / 20) as u8 };
+                image::Rgb([v, v, v - 10])
+            })
+        };
         let l = Light { exposure: 0.8, highlights: -0.4, shadows: 0.4 };
         let c = Color { style: "film".into(), warm: 0.3, saturation: 0.2, clarity: 0.5, vignette: 0.6, ..Color::default() }.grade(None);
         let (mut a, mut b) = (scene(1), scene(3));

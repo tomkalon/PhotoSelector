@@ -66,8 +66,7 @@ pub fn parse_time(s: &str) -> Option<i64> {
         1..=12 => 31,
         _ => return None,
     };
-    if !(1970..=9999).contains(&y) || !(1..=days_in_month).contains(&d)
-        || !(0..24).contains(&h) || !(0..60).contains(&mi) || !(0..60).contains(&sec) {
+    if !(1970..=9999).contains(&y) || !(1..=days_in_month).contains(&d) || !(0..24).contains(&h) || !(0..60).contains(&mi) || !(0..60).contains(&sec) {
         return None;
     }
     let (y2, m2) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
@@ -113,7 +112,9 @@ impl<R: Read + Seek> Tiff<'_, R> {
         let mut b = vec![0; n * 12 + 4];
         self.r.read_exact(&mut b)?;
         let e = b[..n * 12]
-            .as_chunks::<12>().0.iter()
+            .as_chunks::<12>()
+            .0
+            .iter()
             .map(|c| Entry { tag: self.u16(c), kind: self.u16(&c[2..]), count: self.u32(&c[4..]), raw: [c[8], c[9], c[10], c[11]] })
             .collect();
         Ok((e, self.u32(&b[n * 12..])))
@@ -234,10 +235,12 @@ pub fn exif_for_copy(jpg: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
         b"MM" => false,
         _ => return None,
     };
-    let get = |b: &[u8], at: usize, n: usize| b.get(at..at + n).map(|v| {
-        let one = |s: u32, v: &u8| s << 8 | u32::from(*v);
-        if le { v.iter().rev().fold(0, one) } else { v.iter().fold(0, one) }
-    });
+    let get = |b: &[u8], at: usize, n: usize| {
+        b.get(at..at + n).map(|v| {
+            let one = |s: u32, v: &u8| s << 8 | u32::from(*v);
+            if le { v.iter().rev().fold(0, one) } else { v.iter().fold(0, one) }
+        })
+    };
     let put = |b: &mut [u8], at: usize, n: usize, v: u32| {
         for i in 0..n {
             b[at + if le { i } else { n - 1 - i }] = (v >> (8 * i)) as u8;

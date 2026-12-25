@@ -64,7 +64,9 @@ fn wait<T: RuntimeType + 'static>(op: windows::core::Result<IAsyncOperation<T>>,
 fn fine(s: GattCommunicationStatus, what: &str) -> Result<()> {
     match s {
         GattCommunicationStatus::Success => Ok(()),
-        GattCommunicationStatus::AccessDenied => Err(Fault::Needs("Windows nie ma dostępu do aparatu przez Bluetooth. Sparuj aparat w ustawieniach Windows jeszcze raz.".into())),
+        GattCommunicationStatus::AccessDenied => {
+            Err(Fault::Needs("Windows nie ma dostępu do aparatu przez Bluetooth. Sparuj aparat w ustawieniach Windows jeszcze raz.".into()))
+        }
         s => Err(Fault::Lost(format!("Bluetooth, {what}, stan {}", s.0))),
     }
 }
@@ -94,7 +96,8 @@ pub fn find(secs: u64, stop: &AtomicBool) -> Result<Vec<Found>> {
     w.Received(&TypedEventHandler::new(move |_, e: windows::core::Ref<BluetoothLEAdvertisementReceivedEventArgs>| {
         let e = e.ok()?;
         let ad = e.Advertisement()?;
-        let fuji = ad.ServiceUuids()?.into_iter().any(|u| ADVERTS.contains(&u)) || ad.ManufacturerData()?.into_iter().any(|m| m.CompanyId().is_ok_and(|c| c == FUJI));
+        let fuji =
+            ad.ServiceUuids()?.into_iter().any(|u| ADVERTS.contains(&u)) || ad.ManufacturerData()?.into_iter().any(|m| m.CompanyId().is_ok_and(|c| c == FUJI));
         let (address, name) = (e.BluetoothAddress()?, ad.LocalName()?.to_string_lossy());
         // nazwa i usługi potrafią przyjść w osobnych pakietach
         let mut seen = own.lock().unwrap_or_else(|e| e.into_inner());
@@ -138,7 +141,8 @@ impl Awake {
         // pierwsze zapytanie dopiero nawiązuje połączenie i bywa, że przepada
         let mut last = Fault::Lost("Bluetooth".into());
         for _ in 0..3 {
-            let r = wait(device.GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Uncached), 20).and_then(|r| fine(r.Status()?, "usługi").and_then(|_| Ok(r.Services()?)));
+            let r = wait(device.GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Uncached), 20)
+                .and_then(|r| fine(r.Status()?, "usługi").and_then(|_| Ok(r.Services()?)));
             match r {
                 Err(e) => last = e,
                 Ok(list) => {

@@ -45,7 +45,13 @@ pub fn backup_open(app: Shared) -> Result<Option<About>, String> {
     let Some(path) = dialog().set_title("Wczytaj kopię danych").pick_file() else { return Ok(None) };
     let b = Backup::read(&std::fs::read(&path).map_err(|e| format!("Nie udało się odczytać kopii: {e}"))?)?;
     log::write("KOPIA", &format!("wybrano {}", path.display()));
-    let about = About { time: b.time, version: b.version.clone(), places: b.library.places.clone(), marked: b.marked(), hearts: b.library.photos.len() + b.library.sessions.len() };
+    let about = About {
+        time: b.time,
+        version: b.version.clone(),
+        places: b.library.places.clone(),
+        marked: b.marked(),
+        hearts: b.library.photos.len() + b.library.sessions.len(),
+    };
     *lock(&app.backup) = Some(b);
     Ok(Some(about))
 }

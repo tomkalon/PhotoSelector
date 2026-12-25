@@ -1,6 +1,10 @@
 //! Porównanie „przed i po” dla automatycznej korekty: `light <katalog> <arkusz.jpg> [co ile zdjęć] [wymuszone EV] [keep]`.
 use image::{Rgb, RgbImage, imageops};
-use photoselector_core::{analyze, light::{self, Scene, Tone, Tones}, meta};
+use photoselector_core::{
+    analyze,
+    light::{self, Scene, Tone, Tones},
+    meta,
+};
 use rayon::prelude::*;
 
 fn main() {

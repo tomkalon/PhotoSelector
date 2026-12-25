@@ -9,7 +9,10 @@ fn main() {
     for line in std::io::stdin().lines().map_while(Result::ok) {
         match line.trim() {
             "open" => inbox.open(|t| eprintln!("{t}")).expect("serwer"),
-            "aim" => { let root = place.join(&name); inbox.aim(Some(Home { name: name.clone(), dir: root.clone(), fresh: !root.exists(), root })) }
+            "aim" => {
+                let root = place.join(&name);
+                inbox.aim(Some(Home { name: name.clone(), dir: root.clone(), fresh: !root.exists(), root }))
+            }
             "code" => inbox.code(),
             "end" => inbox.end(),
             "clear" => inbox.clear(),

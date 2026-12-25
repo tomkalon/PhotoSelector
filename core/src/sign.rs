@@ -227,7 +227,8 @@ mod tests {
     #[test]
     fn only_the_sign_changes_the_photo() {
         // białe koło na czarnym, przezroczystym tle
-        let mark = RgbaImage::from_fn(100, 100, |x, y| if (x as f32 - 49.5).hypot(y as f32 - 49.5) < 40.0 { image::Rgba([255; 4]) } else { image::Rgba([0; 4]) });
+        let mark =
+            RgbaImage::from_fn(100, 100, |x, y| if (x as f32 - 49.5).hypot(y as f32 - 49.5) < 40.0 { image::Rgba([255; 4]) } else { image::Rgba([0; 4]) });
         let photo = RgbImage::from_pixel(300, 200, image::Rgb([100, 120, 140]));
         let mut img = photo.clone();
         sign(0.0, 1.0, 0.25, 0.5).draw(&mut img, &mark).unwrap();
@@ -276,7 +277,10 @@ mod tests {
             RgbaImage::from_pixel(4, 2, image::Rgba([v, v, v, a])).write_to(&mut b, image::ImageFormat::Png).unwrap();
             b.into_inner()
         };
-        assert_eq!((all.add("Logo", &png(255, 255)).unwrap(), all.add("Logo", &png(255, 255)).unwrap(), all.add("logo", &png(0, 255)).unwrap()), ("Logo".into(), "Logo".into(), "logo (2)".into()));
+        assert_eq!(
+            (all.add("Logo", &png(255, 255)).unwrap(), all.add("Logo", &png(255, 255)).unwrap(), all.add("logo", &png(0, 255)).unwrap()),
+            ("Logo".into(), "Logo".into(), "logo (2)".into())
+        );
         assert_eq!(all.add("../x", &png(9, 255)).unwrap(), "Znak");
         assert!(all.add("pusty", &png(9, 0)).is_err() && all.add("tekst", b"abc").is_err());
         assert_eq!(all.list(), ["Logo", "logo (2)", "Znak"]);

@@ -60,7 +60,12 @@ pub fn input_size(w: u32, h: u32) -> (u32, u32) {
 pub fn detect(img: &RgbImage) -> Result<Vec<Face>, String> {
     let (iw, ih) = input_size(img.width(), img.height());
     let small;
-    let img = if (iw, ih) == img.dimensions() { img } else { small = shrink_rgb(img, iw, ih); &small };
+    let img = if (iw, ih) == img.dimensions() {
+        img
+    } else {
+        small = shrink_rgb(img, iw, ih);
+        &small
+    };
     let portrait = ih > iw;
     let (w, h) = if portrait { (SHORT, LONG) } else { (LONG, SHORT) };
     let mut input = vec![0f32; 3 * w * h];
@@ -73,7 +78,12 @@ pub fn detect(img: &RgbImage) -> Result<Vec<Face>, String> {
     }
     let input = Tensor::from_shape(&[1, 3, h, w], &input).map_err(|e| e.to_string())?;
     let out = face_plan(portrait)?.run(tvec!(input.into())).map_err(|e| e.to_string())?;
-    let get = |i: usize| out.get(i).ok_or("model: brak wyjścia".to_string()).and_then(|t| t.to_plain_array_view::<f32>().map_err(|e| e.to_string())).map(|v| v.iter().copied().collect::<Vec<f32>>());
+    let get = |i: usize| {
+        out.get(i)
+            .ok_or("model: brak wyjścia".to_string())
+            .and_then(|t| t.to_plain_array_view::<f32>().map_err(|e| e.to_string()))
+            .map(|v| v.iter().copied().collect::<Vec<f32>>())
+    };
     let mut found = Vec::new();
     for (k, stride) in [8usize, 16, 32].into_iter().enumerate() {
         let (cls, obj, bbox, kps) = (get(k)?, get(k + 3)?, get(k + 6)?, get(k + 9)?);

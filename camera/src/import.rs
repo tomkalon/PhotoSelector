@@ -165,8 +165,25 @@ pub struct Import {
 
 impl Default for Import {
     fn default() -> Self {
-        let inner = Inner { phase: Phase::Off, name: String::new(), cams: vec![], pick: None, error: None, link: 0, total: 0, seen: 0, photos: vec![], thumbs: HashMap::new(), blank: HashSet::new(), want: vec![],
-            looked: Instant::now(), leave: false, quit: false, queues: 0, queue: None };
+        let inner = Inner {
+            phase: Phase::Off,
+            name: String::new(),
+            cams: vec![],
+            pick: None,
+            error: None,
+            link: 0,
+            total: 0,
+            seen: 0,
+            photos: vec![],
+            thumbs: HashMap::new(),
+            blank: HashSet::new(),
+            want: vec![],
+            looked: Instant::now(),
+            leave: false,
+            quit: false,
+            queues: 0,
+            queue: None,
+        };
         Self { inner: Mutex::new(inner), stop: Arc::default() }
     }
 }
@@ -188,8 +205,28 @@ impl Queue {
         }
         let going = self.run != Run::Done;
         let from = self.at.saturating_sub(2).min(self.tasks.len().saturating_sub(TAPE));
-        let tape = self.tasks.iter().enumerate().skip(from).take(TAPE).map(|(n, (t, step))| (n, t.name.clone(), t.photo, *step, going && n == self.at && *step == Step::Wait)).collect();
-        QueueView { serial: self.serial, run: self.run, done, total, now: self.now, bytes: self.bytes, secs: self.busy.as_secs_f32(), quiet: self.fresh.elapsed().as_secs(), failed: self.failed.clone(), error: self.error.clone(), last, tape }
+        let tape = self
+            .tasks
+            .iter()
+            .enumerate()
+            .skip(from)
+            .take(TAPE)
+            .map(|(n, (t, step))| (n, t.name.clone(), t.photo, *step, going && n == self.at && *step == Step::Wait))
+            .collect();
+        QueueView {
+            serial: self.serial,
+            run: self.run,
+            done,
+            total,
+            now: self.now,
+            bytes: self.bytes,
+            secs: self.busy.as_secs_f32(),
+            quiet: self.fresh.elapsed().as_secs(),
+            failed: self.failed.clone(),
+            error: self.error.clone(),
+            last,
+            tape,
+        }
     }
 }
 
@@ -214,7 +251,18 @@ impl Import {
         let ready = want.iter().copied().filter(|h| i.thumbs.contains_key(h)).collect();
         i.want = want;
         let from = if link == i.link { from.min(i.photos.len()) } else { 0 };
-        View { phase: i.phase, name: i.name.clone(), cams: i.cams.clone(), error: i.error.clone(), link: i.link, total: i.total, seen: i.seen, photos: i.photos[from..].to_vec(), ready, queue: i.queue.as_ref().map(Queue::view) }
+        View {
+            phase: i.phase,
+            name: i.name.clone(),
+            cams: i.cams.clone(),
+            error: i.error.clone(),
+            link: i.link,
+            total: i.total,
+            seen: i.seen,
+            photos: i.photos[from..].to_vec(),
+            ready,
+            queue: i.queue.as_ref().map(Queue::view),
+        }
     }
     pub fn thumb(&self, handle: u32) -> Option<Arc<Vec<u8>>> {
         self.lock().thumbs.get(&handle).cloned()
@@ -231,7 +279,12 @@ impl Import {
     }
 
     /// Zaczyna łączenie w osobnym wątku. `changed` dostaje znać, gdy w folderach przybyło zdjęć.
-    pub fn connect<A: Air>(self: &Arc<Self>, air: impl FnOnce() -> A + Send + 'static, log: impl Fn(&str) + Send + Sync + 'static, changed: impl Fn() + Send + 'static) -> std::result::Result<(), String> {
+    pub fn connect<A: Air>(
+        self: &Arc<Self>,
+        air: impl FnOnce() -> A + Send + 'static,
+        log: impl Fn(&str) + Send + Sync + 'static,
+        changed: impl Fn() + Send + 'static,
+    ) -> std::result::Result<(), String> {
         {
             let mut i = self.lock();
             if i.phase != Phase::Off {
@@ -248,7 +301,8 @@ impl Import {
         let own = self.clone();
         std::thread::spawn(move || {
             let (mut air, log) = (air(), Arc::new(log));
-            let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| own.talk(&mut air, &log, &changed))).unwrap_or_else(|_| Err(Fault::Odd("błąd programu".into())));
+            let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| own.talk(&mut air, &log, &changed)))
+                .unwrap_or_else(|_| Err(Fault::Odd("błąd programu".into())));
             own.phase(Phase::Closing);
             match &end {
                 Ok(()) | Err(Fault::Stopped) => log("koniec połączenia"),
@@ -258,7 +312,10 @@ impl Import {
             let home = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| air.back(if quit { 6 } else { 30 }))).unwrap_or(false);
             drop(air);
             let mut i = own.lock();
-            i.error = match end { Ok(()) | Err(Fault::Stopped) => i.error.take(), Err(e) => Some(e.to_string()) };
+            i.error = match end {
+                Ok(()) | Err(Fault::Stopped) => i.error.take(),
+                Err(e) => Some(e.to_string()),
+            };
             if !home {
                 log("nie udało się wrócić do poprzedniej sieci");
                 let back = "Nie udało się wrócić do poprzedniej sieci. Wybierz ją w Windows.";
@@ -313,7 +370,18 @@ impl Import {
         }
         i.queues += 1;
         let serial = i.queues;
-        i.queue = Some(Queue { serial, tasks: tasks.into_iter().map(|t| (t, Step::Wait)).collect(), run: Run::Going, at: 0, now: (0, 0), bytes: 0, busy: Duration::ZERO, fresh: Instant::now(), failed: vec![], error: None });
+        i.queue = Some(Queue {
+            serial,
+            tasks: tasks.into_iter().map(|t| (t, Step::Wait)).collect(),
+            run: Run::Going,
+            at: 0,
+            now: (0, 0),
+            bytes: 0,
+            busy: Duration::ZERO,
+            fresh: Instant::now(),
+            failed: vec![],
+            error: None,
+        });
         Ok(())
     }
     /// Wznawia przerwaną kolejkę, razem z plikami, które się nie udały. `false`: trzeba się najpierw połączyć.
@@ -354,7 +422,13 @@ impl Import {
             self.phase(Phase::Wifi);
             let own = log.clone();
             let write: Log = Box::new(move |t| own(t));
-            match Session::open(dial, self.stop.clone(), write, &|x| self.phase(match x { Stage::Hello => Phase::Wifi, Stage::Consent => Phase::Consent, Stage::Listing => Phase::List })) {
+            match Session::open(dial, self.stop.clone(), write, &|x| {
+                self.phase(match x {
+                    Stage::Hello => Phase::Wifi,
+                    Stage::Consent => Phase::Consent,
+                    Stage::Listing => Phase::List,
+                })
+            }) {
                 // aparat potrafi wyłączyć Wi-Fi zaraz po połączeniu, a za drugim razem działa
                 Err(Fault::Gone) if !second => {
                     log("aparat wyłączył Wi-Fi, zaczynam od Bluetooth jeszcze raz");
@@ -429,11 +503,21 @@ impl Import {
             };
             let step = if going {
                 // po pobraniu wszystkiego oddajemy komputerowi jego sieć
-                match self.load(s, log, changed) { Ok(true) => return Ok(()), r => r.map(|_| ()) }
+                match self.load(s, log, changed) {
+                    Ok(true) => return Ok(()),
+                    r => r.map(|_| ()),
+                }
             } else if let Some(h) = want {
                 s.transfer(false).and_then(|_| s.thumb(h)).map(|t| {
                     let mut i = self.lock();
-                    match t { Some(t) => { i.thumbs.insert(h, Arc::new(t)); } None => { i.blank.insert(h); } }
+                    match t {
+                        Some(t) => {
+                            i.thumbs.insert(h, Arc::new(t));
+                        }
+                        None => {
+                            i.blank.insert(h);
+                        }
+                    }
                 })
             } else if let Some(h) = handles.get(next).copied() {
                 s.info(h).map(|item| {
@@ -441,7 +525,12 @@ impl Import {
                     let mut i = self.lock();
                     i.seen = next;
                     if let Some(x) = item.filter(|x| x.kind == Kind::Jpg) {
-                        i.photos.push(Photo { handle: h, name: x.name, taken: x.taken, raw: side.map(|d| h.wrapping_add_signed(d)).filter(|r| raws.contains(r)) });
+                        i.photos.push(Photo {
+                            handle: h,
+                            name: x.name,
+                            taken: x.taken,
+                            raw: side.map(|d| h.wrapping_add_signed(d)).filter(|r| raws.contains(r)),
+                        });
                     }
                 })
             } else if heard.elapsed() > ALIVE {
@@ -534,7 +623,11 @@ fn raw_side(s: &mut Session, raws: &HashSet<u32>) -> Result<Option<i32>> {
     for h in s.handles.iter().copied().take(40).collect::<Vec<_>>() {
         for side in [-1, 1] {
             let r = h.wrapping_add_signed(side);
-            if raws.contains(&r) && let (Some(a), Some(b)) = (s.info(h)?, s.info(r)?) && b.kind == Kind::Raw && stem(&a.name) == stem(&b.name) {
+            if raws.contains(&r)
+                && let (Some(a), Some(b)) = (s.info(h)?, s.info(r)?)
+                && b.kind == Kind::Raw
+                && stem(&a.name) == stem(&b.name)
+            {
                 return Ok(Some(side));
             }
         }

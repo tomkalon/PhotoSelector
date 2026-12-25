@@ -1,6 +1,15 @@
 //! Biblioteka w oknie: lista sesji i zdjęć, odświeżanie w tle oraz przenoszenie do innych folderów.
 use crate::{App, Shared, log, shell};
-use photoselector_core::{backup::{INDEX, LOST, SAVED, SCORES, Scores}, library::{self, Index, Progress, Saved}, lock, moves::{self, Lost, Shots}, scan::{self, FileRef, Shot}, store::{self, Fate, Mark, Placed}, transfer::{self, Put}, trashing};
+use photoselector_core::{
+    backup::{INDEX, LOST, SAVED, SCORES, Scores},
+    library::{self, Index, Progress, Saved},
+    lock,
+    moves::{self, Lost, Shots},
+    scan::{self, FileRef, Shot},
+    store::{self, Fate, Mark, Placed},
+    transfer::{self, Put},
+    trashing,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -161,23 +170,46 @@ pub fn now() -> u64 {
 
 impl Library {
     pub fn new(app: &store::Store) -> Self {
-        let saved = app.read_file::<Saved>(SAVED).map(|s| s.unwrap_or_else(|| {
-            // pierwsze uruchomienie z biblioteką: zaczynamy od folderu, na którym skończono
-            let mut s = Saved::default();
-            if let Some(p) = app.last_root() {
-                s.add(&p);
-                s.opened(&p, now());
-            }
-            s
-        }));
+        let saved = app.read_file::<Saved>(SAVED).map(|s| {
+            s.unwrap_or_else(|| {
+                // pierwsze uruchomienie z biblioteką: zaczynamy od folderu, na którym skończono
+                let mut s = Saved::default();
+                if let Some(p) = app.last_root() {
+                    s.add(&p);
+                    s.opened(&p, now());
+                }
+                s
+            })
+        });
         if let Err(e) = &saved {
             log::write("BŁĄD", &format!("biblioteka: {e}"));
         }
         let scores = app.read_file::<Scores>(SCORES).ok().flatten().filter(|s| s.0 == store::VERSION).map(|s| s.1).unwrap_or_default();
         Self {
-            saved: Mutex::new(saved), index: Mutex::new(app.read_file(INDEX).ok().flatten().unwrap_or_default()), scores: Mutex::new(scores),
-            offline: Mutex::default(), gone: Mutex::default(), lost: Mutex::new(app.read_file(LOST).unwrap_or_else(|e| { log::write("BŁĄD", &e); None }).unwrap_or_default()), offer: Mutex::default(), view: Mutex::default(), rev: AtomicU64::new(0), building: Mutex::new(()), refreshing: AtomicBool::new(false), again: AtomicBool::new(false),
-            progress: Mutex::default(), ids: Mutex::default(), job: Mutex::new(None), stop: AtomicBool::new(false), binned: Mutex::default(),
+            saved: Mutex::new(saved),
+            index: Mutex::new(app.read_file(INDEX).ok().flatten().unwrap_or_default()),
+            scores: Mutex::new(scores),
+            offline: Mutex::default(),
+            gone: Mutex::default(),
+            lost: Mutex::new(
+                app.read_file(LOST)
+                    .unwrap_or_else(|e| {
+                        log::write("BŁĄD", &e);
+                        None
+                    })
+                    .unwrap_or_default(),
+            ),
+            offer: Mutex::default(),
+            view: Mutex::default(),
+            rev: AtomicU64::new(0),
+            building: Mutex::new(()),
+            refreshing: AtomicBool::new(false),
+            again: AtomicBool::new(false),
+            progress: Mutex::default(),
+            ids: Mutex::default(),
+            job: Mutex::new(None),
+            stop: AtomicBool::new(false),
+            binned: Mutex::default(),
         }
     }
     /// Ten sam numer dla tego samego pliku, dopóki program działa.
@@ -265,7 +297,10 @@ impl Library {
     /// Składa listę dla interfejsu z tego, co już wiadomo. Nie dotyka folderów ze zdjęciami.
     pub fn build(&self, app: &App) {
         let _one = lock(&self.building);
-        let (saved, mut errors) = match &*lock(&self.saved) { Ok(s) => (s.clone(), vec![]), Err(e) => (Saved::default(), vec![e.clone()]) };
+        let (saved, mut errors) = match &*lock(&self.saved) {
+            Ok(s) => (s.clone(), vec![]),
+            Err(e) => (Saved::default(), vec![e.clone()]),
+        };
         let history = app.store.history().unwrap_or_else(|e| {
             errors.push(e);
             Default::default()
@@ -285,7 +320,11 @@ impl Library {
         let edited = app.store.edits().is_ok_and(|e| !e.is_empty());
         let mut v = View::default();
         for (place, sessions) in parts.into_iter().enumerate() {
-            v.data.places.push(PlaceRow { path: saved.places[place].clone(), offline: offline.contains(&saved.places[place]), gone: gone.contains(&saved.places[place]) });
+            v.data.places.push(PlaceRow {
+                path: saved.places[place].clone(),
+                offline: offline.contains(&saved.places[place]),
+                gone: gone.contains(&saved.places[place]),
+            });
             for s in sessions {
                 let mut known = app.store.marks_in(&s.root, &s.shots, &mut marks).unwrap_or_else(|e| {
                     if !errors.contains(&e) {
@@ -303,15 +342,43 @@ impl Library {
                     if chosen.is_none() && cover.is_some_and(|c| *c == library::heart(&s.root, shot)) {
                         chosen = Some(id);
                     }
-                    let kinds = shot.files().fold(0, |k, f| k | match photoselector_core::meta::ext(Path::new(&f.rel)).as_str() { "raf" => 2, "nef" => 4, "arw" => 8, _ => 1 });
+                    let kinds = shot.files().fold(0, |k, f| {
+                        k | match photoselector_core::meta::ext(Path::new(&f.rel)).as_str() {
+                            "raf" => 2,
+                            "nef" => 4,
+                            "arw" => 8,
+                            _ => 1,
+                        }
+                    });
                     // zdjęcie z zapisanymi ustawieniami wygląda tu tak samo jak w selekcji
                     let edit = if edited { app.store.edit(&s.root, f).filter(|e| e.valid() && !e.is_none()) } else { None };
                     let shape = edit.as_ref().and_then(|e| e.crop).map_or(1.0, |c| c.w / c.h);
-                    v.data.shots.push((id, shot.name.clone(), at, shot.time.unwrap_or(f.mtime as i64 / 1000), (shot.ratio.unwrap_or(1.5) * shape).clamp(0.3, 4.0), number(0, &shot.camera), number(1, &shot.lens),
-                        known.get(&f.rel).copied(), saved.photos.contains(&library::heart(&s.root, shot)), scores.get(&app.store.stamp(&s.root, f)).map(|v| v.round() as u8), shot.files().map(|f| f.size).sum(), kinds, shot.raw.as_ref().filter(|_| shot.jpg.is_some()).map_or(0, |f| f.size), edit.map_or(0, |e| e.stamp())));
+                    v.data.shots.push((
+                        id,
+                        shot.name.clone(),
+                        at,
+                        shot.time.unwrap_or(f.mtime as i64 / 1000),
+                        (shot.ratio.unwrap_or(1.5) * shape).clamp(0.3, 4.0),
+                        number(0, &shot.camera),
+                        number(1, &shot.lens),
+                        known.get(&f.rel).copied(),
+                        saved.photos.contains(&library::heart(&s.root, shot)),
+                        scores.get(&app.store.stamp(&s.root, f)).map(|v| v.round() as u8),
+                        shot.files().map(|f| f.size).sum(),
+                        kinds,
+                        shot.raw.as_ref().filter(|_| shot.jpg.is_some()).map_or(0, |f| f.size),
+                        edit.map_or(0, |e| e.stamp()),
+                    ));
                 }
                 let (id, low) = (self.session_id(&s.root), library::low(&s.root));
-                v.data.sessions.push(SessionRow { id, root: s.root.clone(), place, star: saved.sessions.contains(&low), opened: opened.get(&low).copied().unwrap_or(0), chosen });
+                v.data.sessions.push(SessionRow {
+                    id,
+                    root: s.root.clone(),
+                    place,
+                    star: saved.sessions.contains(&low),
+                    opened: opened.get(&low).copied().unwrap_or(0),
+                    chosen,
+                });
                 v.sessions.push(Shown { id, root: s.root, shots: s.shots, marks: known });
             }
         }
@@ -330,8 +397,13 @@ impl Library {
         let rated = app.store.rated();
         let v = lock(&self.view).clone();
         let known = lock(&self.scores).clone();
-        let new: Vec<(String, f32)> = v.sessions.iter().flat_map(|s| s.shots.iter().map(|x| app.store.stamp(&s.root, x.source())))
-            .filter(|k| rated.contains(k) && !known.contains_key(k)).filter_map(|k| app.store.score(&k).map(|s| (k, s))).collect();
+        let new: Vec<(String, f32)> = v
+            .sessions
+            .iter()
+            .flat_map(|s| s.shots.iter().map(|x| app.store.stamp(&s.root, x.source())))
+            .filter(|k| rated.contains(k) && !known.contains_key(k))
+            .filter_map(|k| app.store.score(&k).map(|s| (k, s)))
+            .collect();
         if new.is_empty() {
             return false;
         }
@@ -369,7 +441,10 @@ impl Library {
             let away = new.is_none() && wanted(p);
             changed |= if away { lock(&self.offline).insert(p.clone()) } else { lock(&self.offline).remove(p) };
             changed |= if away && moves::vanished(p) { lock(&self.gone).insert(p.clone()) } else { lock(&self.gone).remove(p) };
-            if let Some(new) = new && new != old && wanted(p) {
+            if let Some(new) = new
+                && new != old
+                && wanted(p)
+            {
                 changed = true;
                 lock(&self.index).insert(p.clone(), new);
             }
@@ -395,7 +470,9 @@ impl Library {
         let after = lock(&self.index).clone();
         let offline = lock(&self.offline).clone();
         let gone_place = |p: &PathBuf| offline.contains(p) && moves::vanished(p);
-        let split = |index: &Index, keep: &dyn Fn(&PathBuf) -> bool| -> Vec<library::Session> { index.iter().filter(|(p, _)| keep(p)).flat_map(|(p, f)| library::sessions(p, f)).collect() };
+        let split = |index: &Index, keep: &dyn Fn(&PathBuf) -> bool| -> Vec<library::Session> {
+            index.iter().filter(|(p, _)| keep(p)).flat_map(|(p, f)| library::sessions(p, f)).collect()
+        };
         // folder usunięty z biblioteki albo na odłączonym dysku niczego nie zgubił
         let old = split(before, &|p| after.contains_key(p) && (!offline.contains(p) || gone_place(p)));
         let new = split(&after, &|p| !offline.contains(p));
@@ -419,8 +496,12 @@ impl Library {
             });
             let heart = library::heart(root, shot);
             let l = Lost {
-                session: root.to_path_buf(), files: moves::files(root, shot), mark: marks.get(&shot.source().rel).copied(), heart: heart.starts_with('|') && saved.photos.contains(&heart),
-                star: (saved.sessions.contains(&library::low(root)) || saved.covers.contains_key(&library::low(root))) && !still.contains(root), copies: old.copies(at),
+                session: root.to_path_buf(),
+                files: moves::files(root, shot),
+                mark: marks.get(&shot.source().rel).copied(),
+                heart: heart.starts_with('|') && saved.photos.contains(&heart),
+                star: (saved.sessions.contains(&library::low(root)) || saved.covers.contains_key(&library::low(root))) && !still.contains(root),
+                copies: old.copies(at),
             };
             // miniatury i oceny to tylko pamięć podręczna, więc idą za zdjęciem bez pytania
             if let [to] = new.find(&l)[..] {
@@ -478,8 +559,15 @@ impl Library {
         for (l, to, _) in &found {
             *rows.entry((l.session.clone(), to.clone())).or_default() += 1;
         }
-        let places = if found.is_empty() { vec![] } else {
-            v.data.places.iter().filter(|p| p.offline && moves::vanished(&p.path) && found.iter().any(|(l, ..)| l.session.starts_with(&p.path))).map(|p| p.path.clone()).collect()
+        let places = if found.is_empty() {
+            vec![]
+        } else {
+            v.data
+                .places
+                .iter()
+                .filter(|p| p.offline && moves::vanished(&p.path) && found.iter().any(|(l, ..)| l.session.starts_with(&p.path)))
+                .map(|p| p.path.clone())
+                .collect()
         };
         let offer = (!found.is_empty()).then(|| Offer { shots: found.len(), rows: rows.into_iter().map(|((a, b), n)| (a, b, n)).collect(), unclear, places });
         let mut old = lock(&self.offer);
@@ -500,7 +588,12 @@ impl Library {
         let (found, _) = self.matched(&v);
         let places = lock(&self.offer).as_ref().map(|o| o.places.clone()).unwrap_or_default();
         // od pokazania pytania coś mogło się znowu zmienić
-        let found: Vec<_> = found.into_iter().filter(|(l, root, shot)| l.files.iter().all(|f| !f.0.exists()) && shot.files().all(|f| scan::stat(&root.join(&f.rel)).is_ok_and(|s| s == (f.size, f.mtime)))).collect();
+        let found: Vec<_> = found
+            .into_iter()
+            .filter(|(l, root, shot)| {
+                l.files.iter().all(|f| !f.0.exists()) && shot.files().all(|f| scan::stat(&root.join(&f.rel)).is_ok_and(|s| s == (f.size, f.mtime)))
+            })
+            .collect();
         if found.is_empty() {
             return Err("Tych zdjęć nie ma już w tym miejscu. Odśwież bibliotekę i spróbuj jeszcze raz.".into());
         }
@@ -522,19 +615,24 @@ impl Library {
         for (l, to, _) in &found {
             *votes.entry(&l.session).or_default().entry(to).or_default() += 1;
         }
-        let still: HashSet<String> = v.sessions.iter().zip(&v.data.sessions).filter(|(_, r)| !v.data.places[r.place].offline).map(|(s, _)| library::low(&s.root)).collect();
+        let still: HashSet<String> =
+            v.sessions.iter().zip(&v.data.sessions).filter(|(_, r)| !v.data.places[r.place].offline).map(|(s, _)| library::low(&s.root)).collect();
         self.change(app, |s| {
             for (l, root, shot) in found.iter().filter(|f| f.0.heart) {
                 s.photos.remove(&format!("|{}", library::low(&l.files[0].0)));
                 s.photos.insert(library::heart(root, shot));
             }
-            for (from, to) in votes.iter().filter(|(f, _)| !still.contains(&library::low(f))).filter_map(|(f, t)| Some((*f, *t.iter().max_by_key(|x| x.1)?.0))) {
+            for (from, to) in votes.iter().filter(|(f, _)| !still.contains(&library::low(f))).filter_map(|(f, t)| Some((*f, *t.iter().max_by_key(|x| x.1)?.0)))
+            {
                 if s.sessions.remove(&library::low(from)) {
                     s.sessions.insert(library::low(to));
                 }
                 if let Some(key) = s.covers.remove(&library::low(from)) {
                     // zdjęcie bez daty było zapamiętane po ścieżce, więc dostaje nową
-                    let key = found.iter().find(|(l, ..)| key == format!("|{}", library::low(&l.files[0].0))).map_or(key, |(_, root, shot)| library::heart(root, shot));
+                    let key = found
+                        .iter()
+                        .find(|(l, ..)| key == format!("|{}", library::low(&l.files[0].0)))
+                        .map_or(key, |(_, root, shot)| library::heart(root, shot));
                     s.covers.entry(library::low(to)).or_insert(key);
                 }
                 if let Some(i) = s.recent.iter().position(|r| library::low(&r.0) == library::low(from)) {
@@ -610,9 +708,14 @@ pub fn library(rev: u64, app: Shared) -> Answer {
     let new = l.rev.load(Ordering::SeqCst);
     let v = lock(&l.view).clone();
     Answer {
-        rev: new, stamp: app.session, data: (new != rev).then(|| serde_json::to_value(&v.data).ok()).flatten(),
+        rev: new,
+        stamp: app.session,
+        data: (new != rev).then(|| serde_json::to_value(&v.data).ok()).flatten(),
         scan: lock(&l.progress).as_ref().map(|p| (p.done.load(Ordering::Relaxed), p.total.load(Ordering::Relaxed))),
-        refreshing: l.refreshing.load(Ordering::SeqCst), job: lock(&l.job).as_ref().map(|j| j.row.clone()), moved: lock(&l.offer).clone(), restorable: lock(&l.binned).is_some(),
+        refreshing: l.refreshing.load(Ordering::SeqCst),
+        job: lock(&l.job).as_ref().map(|j| j.row.clone()),
+        moved: lock(&l.offer).clone(),
+        restorable: lock(&l.binned).is_some(),
     }
 }
 
@@ -671,14 +774,26 @@ pub fn library_heart(id: u32, on: bool, app: Shared) -> Result<(), String> {
     let v = lock(&app.library.view).clone();
     let (s, i) = *v.spots.get(&id).ok_or("Nieznane zdjęcie")?;
     let key = library::heart(&v.sessions[s].root, &v.sessions[s].shots[i]);
-    app.library.change(&app, |s| if on { s.photos.insert(key); } else { s.photos.remove(&key); })
+    app.library.change(&app, |s| {
+        if on {
+            s.photos.insert(key);
+        } else {
+            s.photos.remove(&key);
+        }
+    })
 }
 
 #[tauri::command(async)]
 pub fn library_star(id: u32, on: bool, app: Shared) -> Result<(), String> {
     let v = lock(&app.library.view).clone();
     let key = library::low(&v.sessions.iter().find(|s| s.id == id).ok_or("Nieznana sesja")?.root);
-    app.library.change(&app, |s| if on { s.sessions.insert(key); } else { s.sessions.remove(&key); })
+    app.library.change(&app, |s| {
+        if on {
+            s.sessions.insert(key);
+        } else {
+            s.sessions.remove(&key);
+        }
+    })
 }
 
 /// Okładka sesji, w której jest zdjęcie. `on: false` wraca do dobieranej automatycznie.
@@ -693,7 +808,13 @@ fn set_cover(app: &App, id: u32, on: bool) -> Result<(), String> {
 }
 fn keep_cover(app: &App, root: &Path, shot: &Shot, on: bool) -> Result<(), String> {
     let (session, key) = (library::low(root), library::heart(root, shot));
-    app.library.change(app, |s| if on { s.covers.insert(session, key); } else { s.covers.remove(&session); })
+    app.library.change(app, |s| {
+        if on {
+            s.covers.insert(session, key);
+        } else {
+            s.covers.remove(&session);
+        }
+    })
 }
 
 /// To samo w selekcji, gdzie zdjęcia mają inne numery niż w bibliotece.
@@ -739,7 +860,10 @@ pub fn library_reveal(id: u32, app: Shared) -> Result<(), String> {
 impl Library {
     /// Dodaje folder i od razu go wczytuje.
     pub fn start(&self, app: &App, place: &Path) {
-        self.change(app, |s| { s.add(place); }).unwrap();
+        self.change(app, |s| {
+            s.add(place);
+        })
+        .unwrap();
         self.scan(app);
     }
     /// Ile przeniesionych zdjęć czeka na zgodę.
@@ -798,7 +922,13 @@ fn room_in(app: &App, v: &View, target: Option<u32>, place: Option<&Path>, name:
     let room = match target {
         Some(id) => {
             let s = v.sessions.iter().find(|s| s.id == id).ok_or("Nie ma już tego folderu")?;
-            Room { homes: transfer::homes(&s.root, &s.shots), root: s.root.clone(), disk: s.root.clone(), name: s.root.file_name().unwrap_or(s.root.as_os_str()).to_string_lossy().into_owned(), fresh: false }
+            Room {
+                homes: transfer::homes(&s.root, &s.shots),
+                root: s.root.clone(),
+                disk: s.root.clone(),
+                name: s.root.file_name().unwrap_or(s.root.as_os_str()).to_string_lossy().into_owned(),
+                fresh: false,
+            }
         }
         None => {
             let place = place.ok_or("Wybierz folder")?;
@@ -920,7 +1050,17 @@ fn background(app: &Arc<App>, f: impl FnOnce(&App) + Send + 'static) {
         if let Some(j) = &mut *lock(&app.library.job) {
             j.row.can_undo = !j.row.undo && !j.steps.is_empty();
             j.row.ended = true;
-            log::write("PRZENOSZENIE", &format!("koniec{}: ujęć {} z {}, błędów {}{}", if j.row.undo { " cofania" } else { "" }, j.row.done, j.row.total, j.row.failed, if j.row.stopped { ", przerwane przez użytkownika" } else { "" }));
+            log::write(
+                "PRZENOSZENIE",
+                &format!(
+                    "koniec{}: ujęć {} z {}, błędów {}{}",
+                    if j.row.undo { " cofania" } else { "" },
+                    j.row.done,
+                    j.row.total,
+                    j.row.failed,
+                    if j.row.stopped { ", przerwane przez użytkownika" } else { "" }
+                ),
+            );
         }
         refresh(&app);
     });
@@ -964,7 +1104,9 @@ fn placed(mark: Mark, files: &[PathBuf]) -> Placed {
 type Changes = Vec<(PathBuf, Option<Placed>)>;
 
 fn flush(app: &App, root: &Path, changes: &mut Changes) {
-    if !changes.is_empty() && let Err(e) = app.store.place_marks(root, changes) {
+    if !changes.is_empty()
+        && let Err(e) = app.store.place_marks(root, changes)
+    {
         problem(app, format!("Zdjęcia są na miejscu, ale ich oznaczeń nie zapisano: {e}"));
     }
     changes.clear();
@@ -1046,7 +1188,11 @@ pub fn transfer_undo(app: Shared) -> Result<(), String> {
     };
     background(app.inner(), move |app| {
         let _operation = lock(&app.operation);
-        if copy { undo_copy(app, &steps, &target) } else { undo_move(app, steps) }
+        if copy {
+            undo_copy(app, &steps, &target)
+        } else {
+            undo_move(app, steps)
+        }
         if created {
             let _ = std::fs::remove_dir(&target);
         }
@@ -1075,10 +1221,18 @@ fn undo_move(app: &App, steps: Vec<Step>) {
 }
 
 fn undo_copy(app: &App, steps: &[Step], target: &Path) {
-    let files: Vec<Vec<FileRef>> = steps.iter().map(|s| s.puts.iter().filter_map(|p| {
-        let (size, mtime) = scan::stat(&p.to).ok()?;
-        Some(FileRef { rel: p.to.strip_prefix(target).ok()?.to_string_lossy().into_owned(), size, mtime })
-    }).collect()).collect();
+    let files: Vec<Vec<FileRef>> = steps
+        .iter()
+        .map(|s| {
+            s.puts
+                .iter()
+                .filter_map(|p| {
+                    let (size, mtime) = scan::stat(&p.to).ok()?;
+                    Some(FileRef { rel: p.to.strip_prefix(target).ok()?.to_string_lossy().into_owned(), size, mtime })
+                })
+                .collect()
+        })
+        .collect();
     match trashing::to_bin(target, &files) {
         Err(e) => problem(app, format!("{e} Kopie zostały w folderze.")),
         Ok(rep) => {
@@ -1087,7 +1241,13 @@ fn undo_copy(app: &App, steps: &[Step], target: &Path) {
             for (place, files) in lock(&app.library.index).iter_mut() {
                 files.retain(|e| !gone.contains(&place.join(&e.file.rel)));
             }
-            let mut changes: Changes = steps.iter().filter(|s| s.mark.is_some()).filter_map(|s| s.puts.iter().find(|p| p.from == s.old[0])).filter(|p| gone.contains(&p.to)).map(|p| (p.to.clone(), None)).collect();
+            let mut changes: Changes = steps
+                .iter()
+                .filter(|s| s.mark.is_some())
+                .filter_map(|s| s.puts.iter().find(|p| p.from == s.old[0]))
+                .filter(|p| gone.contains(&p.to))
+                .map(|p| (p.to.clone(), None))
+                .collect();
             flush(app, target, &mut changes);
         }
     }
@@ -1121,7 +1281,8 @@ fn purge(app: &App, ids: &[u32], raw: bool) -> Result<trashing::Report, String> 
     let _operation = lock(&app.operation);
     let by = rejected(app, ids)?;
     let _task = log::task(format!("przenoszenie do Kosza z biblioteki, ujęć {}", ids.len()));
-    let files: Vec<(&Path, Vec<Vec<FileRef>>)> = by.iter().map(|(root, shots)| (root.as_path(), shots.iter().map(|s| s.doomed(raw).cloned().collect()).collect())).collect();
+    let files: Vec<(&Path, Vec<Vec<FileRef>>)> =
+        by.iter().map(|(root, shots)| (root.as_path(), shots.iter().map(|s| s.doomed(raw).cloned().collect()).collect())).collect();
     let mut rep = trashing::to_bin_all(&files.iter().map(|(root, f)| (*root, &f[..])).collect::<Vec<_>>())?;
     if !rep.moved.is_empty() {
         let moved: HashSet<PathBuf> = rep.moved.iter().map(PathBuf::from).collect();
@@ -1135,12 +1296,15 @@ fn purge(app: &App, ids: &[u32], raw: bool) -> Result<trashing::Report, String> 
                     gone.extend(s.identity());
                 }
             }
-            if !changes.is_empty() && let Err(e) = app.store.place_marks(root, &changes) {
+            if !changes.is_empty()
+                && let Err(e) = app.store.place_marks(root, &changes)
+            {
                 rep.warnings.push(e);
             }
         }
         // Po przeniesieniu nawet błąd zapisu oznaczeń nie może zgubić opcji przywracania.
-        *lock(&app.library.binned) = (!rep.items.is_empty()).then(|| Binned { items: std::mem::take(&mut rep.items), raws: false, shots: kept, gone: gone.clone() });
+        *lock(&app.library.binned) =
+            (!rep.items.is_empty()).then(|| Binned { items: std::mem::take(&mut rep.items), raws: false, shots: kept, gone: gone.clone() });
         if let Err(e) = app.store.change_history(|h| h.extend(gone.into_iter().map(|i| (i, Fate::Gone)))) {
             rep.warnings.push(e);
         }
@@ -1217,7 +1381,9 @@ fn purge_raws(app: &App, ids: &[u32]) -> Result<trashing::Report, String> {
                     changes.push((root.join(&x.source().rel), Some(Placed::new(root, &Shot { raw: None, ..(*x).clone() }, *mark))));
                 }
             }
-            if !changes.is_empty() && let Err(e) = app.store.place_marks(root, &changes) {
+            if !changes.is_empty()
+                && let Err(e) = app.store.place_marks(root, &changes)
+            {
                 rep.warnings.push(e);
             }
         }
@@ -1282,22 +1448,37 @@ fn whole(app: &App, id: u32) -> Result<(Whole, PathBuf, Vec<Shot>, Groups), Stri
     };
     for s in shots {
         // rozmiar i data z listy, żeby plik zmieniony od czasu wczytania został na miejscu
-        let own = s.files().flat_map(|f| std::iter::once(f.clone()).chain(transfer::sidecars(&root.join(&f.rel)).into_iter().filter_map(|p| extra(&p)))).collect();
-        let copies = s.copies.iter().map(|rel| root.join(rel)).map(|p| std::iter::once(p.clone()).chain(transfer::sidecars(&p)).filter_map(|p| extra(&p)).collect());
+        let own =
+            s.files().flat_map(|f| std::iter::once(f.clone()).chain(transfer::sidecars(&root.join(&f.rel)).into_iter().filter_map(|p| extra(&p)))).collect();
+        let copies =
+            s.copies.iter().map(|rel| root.join(rel)).map(|p| std::iter::once(p.clone()).chain(transfer::sidecars(&p)).filter_map(|p| extra(&p)).collect());
         for group in std::iter::once::<Vec<FileRef>>(own).chain(copies) {
             groups.push(group.into_iter().filter(|f| seen.insert(library::low(&root.join(&f.rel)))).collect());
         }
     }
     groups.retain(|g| !g.is_empty());
     let nested: HashSet<String> = v.sessions.iter().filter(|s| s.id != id && s.root.starts_with(root)).map(|s| library::low(&s.root)).collect();
-    let others = walkdir::WalkDir::new(root).into_iter().filter_entry(|e| e.depth() == 0 || !nested.contains(&library::low(e.path()))).take(LOOK).flatten()
-        .filter(|e| !e.file_type().is_dir() && !seen.contains(&library::low(e.path()))).count();
+    let others = walkdir::WalkDir::new(root)
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !nested.contains(&library::low(e.path())))
+        .take(LOOK)
+        .flatten()
+        .filter(|e| !e.file_type().is_dir() && !seen.contains(&library::low(e.path())))
+        .count();
     let size = groups.iter().flatten().map(|f| f.size).sum();
     let rows = || v.data.shots.iter().filter(|r| r.2 == at);
     let marked = |m| rows().filter(|r| r.7 == Some(m)).count();
     let w = Whole {
-        shots: shots.len(), files: groups.iter().map(Vec::len).sum(), size, keep: marked(Mark::Keep), edit: marked(Mark::Edit), fav: rows().filter(|r| r.8).count(),
-        others, inner: nested.len(), folder: others == 0 && nested.is_empty() && !fixed(&v, root), crowded: trashing::crowded(root, size)?,
+        shots: shots.len(),
+        files: groups.iter().map(Vec::len).sum(),
+        size,
+        keep: marked(Mark::Keep),
+        edit: marked(Mark::Edit),
+        fav: rows().filter(|r| r.8).count(),
+        others,
+        inner: nested.len(),
+        folder: others == 0 && nested.is_empty() && !fixed(&v, root),
+        crowded: trashing::crowded(root, size)?,
     };
     Ok((w, root.clone(), shots.clone(), groups))
 }
@@ -1330,9 +1511,11 @@ fn purge_session(app: &App, id: u32, files: usize, size: u64) -> Result<trashing
     let mut rep = trashing::to_bin_all(&[(&root, &groups)])?;
     if !rep.moved.is_empty() {
         let moved: HashSet<PathBuf> = rep.moved.iter().map(PathBuf::from).collect();
-        let gone: Vec<String> = shots.iter().filter(|s| s.jpg.as_ref().is_some_and(|f| moved.contains(&root.join(&f.rel)))).filter_map(Shot::identity).collect();
+        let gone: Vec<String> =
+            shots.iter().filter(|s| s.jpg.as_ref().is_some_and(|f| moved.contains(&root.join(&f.rel)))).filter_map(Shot::identity).collect();
         // Oznaczenia zostają zapisane przy ścieżkach, więc wrócą ze zdjęciami także po przywróceniu ich w Koszu Windows.
-        *lock(&app.library.binned) = (!rep.items.is_empty()).then(|| Binned { items: std::mem::take(&mut rep.items), raws: false, shots: vec![], gone: gone.clone() });
+        *lock(&app.library.binned) =
+            (!rep.items.is_empty()).then(|| Binned { items: std::mem::take(&mut rep.items), raws: false, shots: vec![], gone: gone.clone() });
         if let Err(e) = app.store.change_history(|h| h.extend(gone.into_iter().map(|i| (i, Fate::Gone)))) {
             rep.warnings.push(e);
         }
@@ -1375,7 +1558,14 @@ fn unbin(app: &App) -> Result<(usize, Option<String>), String> {
     let _task = log::task("przywracanie z Kosza do biblioteki".into());
     let n = trashing::restore(&b.items)?;
     log::write("KOSZ", &format!("przywrócono do biblioteki plików {n}"));
-    let mut warning = app.store.change_history(|h| b.gone.iter().for_each(|i| { h.remove(i); })).err();
+    let mut warning = app
+        .store
+        .change_history(|h| {
+            b.gone.iter().for_each(|i| {
+                h.remove(i);
+            })
+        })
+        .err();
     // same RAW-y wracają do zdjęć, które przez ten czas mogły dostać inne oznaczenie
     let now: HashMap<PathBuf, Mark> = if b.raws {
         app.library.build(app);
@@ -1426,7 +1616,8 @@ mod tests {
 
     /// Najmniejszy JPG z aparatem i datą, a dla RAF ten sam JPG jako podgląd.
     fn photo(raw: bool, second: u8) -> Vec<u8> {
-        let entry = |tag: u16, kind: u16, count: u32, value: u32| [&tag.to_le_bytes()[..], &kind.to_le_bytes(), &count.to_le_bytes(), &value.to_le_bytes()].concat();
+        let entry =
+            |tag: u16, kind: u16, count: u32, value: u32| [&tag.to_le_bytes()[..], &kind.to_le_bytes(), &count.to_le_bytes(), &value.to_le_bytes()].concat();
         let mut tiff = b"II*\0\x08\0\0\0\x02\0".to_vec();
         tiff.extend(entry(0x0110, 2, 6, 56));
         tiff.extend(entry(0x8769, 4, 1, 38));
@@ -1463,14 +1654,22 @@ mod tests {
         let img = RgbImage::from_fn(300, 200, |x, y| [x as u8, y as u8, 90].into());
         std::fs::write(place.join("a.jpg"), analyze::encode_copy(&img, None, None).unwrap()).unwrap();
         let app = App::new(store::Store::new(dir.join("dane")).unwrap(), 1, false).unwrap();
-        app.library.change(&app, |s| { s.add(&place); }).unwrap();
+        app.library
+            .change(&app, |s| {
+                s.add(&place);
+            })
+            .unwrap();
         app.library.scan(&app);
         let row = || lock(&app.library.view).data.shots[0].clone();
         let (id, plain) = (row().0, row().13);
         let size = |look: &str| analyze::upright(&crate::image(&app, &format!("/lthumb/1/{id}{look}")).unwrap()).unwrap().0.dimensions();
         assert_eq!((plain, size("")), (0, (300, 200)));
         let file = lock(&app.library.view).sessions[0].shots[0].jpg.clone().unwrap();
-        let keep = |e: Option<Edit>| { app.store.keep_edits(&place, &[(file.clone(), e)]).unwrap(); app.library.build(&app); row() };
+        let keep = |e: Option<Edit>| {
+            app.store.keep_edits(&place, &[(file.clone(), e)]).unwrap();
+            app.library.build(&app);
+            row()
+        };
         let half = keep(Some(Edit { crop: Some(Crop { w: 0.5, ..Crop::FULL }), ..Edit::default() }));
         assert!(half.13 != 0 && (half.4 - 0.75).abs() < 0.01, "{} {}", half.4, half.13);
         assert_eq!((size(&format!("/{}", half.13)), size("")), ((150, 200), (300, 200)));
@@ -1491,10 +1690,17 @@ mod tests {
             std::fs::write(place.join("Lato").join(name), data).unwrap();
         }
         let app = App::new(store::Store::new(dir.join("dane")).unwrap(), 1, false).unwrap();
-        app.library.change(&app, |s| { s.add(&place); }).unwrap();
+        app.library
+            .change(&app, |s| {
+                s.add(&place);
+            })
+            .unwrap();
         app.library.scan(&app);
         let id = |name: &str| lock(&app.library.view).data.shots.iter().find(|x| x.1 == name).unwrap().0;
-        let chosen = || { let v = lock(&app.library.view).clone(); v.data.sessions[0].chosen.map(|c| v.data.shots.iter().find(|x| x.0 == c).unwrap().1.clone()) };
+        let chosen = || {
+            let v = lock(&app.library.view).clone();
+            v.data.sessions[0].chosen.map(|c| v.data.shots.iter().find(|x| x.0 == c).unwrap().1.clone())
+        };
         assert_eq!(chosen(), None);
         for name in ["c", "b"] {
             set_cover(&app, id(name), true).unwrap();
@@ -1523,7 +1729,20 @@ mod tests {
         let place = dir.join("zdjecia");
         let write = |session: &str, name: &str| {
             std::fs::create_dir_all(place.join(session)).unwrap();
-            std::fs::write(place.join(session).join(name), photo(name.ends_with("raf"), if session == "a" { 1 } else if name.starts_with('x') { 2 } else { 3 })).unwrap();
+            std::fs::write(
+                place.join(session).join(name),
+                photo(
+                    name.ends_with("raf"),
+                    if session == "a" {
+                        1
+                    } else if name.starts_with('x') {
+                        2
+                    } else {
+                        3
+                    },
+                ),
+            )
+            .unwrap();
         };
         // te same nazwy w obu sesjach, a w drugiej także zdjęcie, które ma zostać
         for (s, n) in [("a", "x.jpg"), ("a", "x.raf"), ("b", "x.jpg"), ("b", "x.raf"), ("b", "zostaje.jpg")] {
@@ -1531,7 +1750,11 @@ mod tests {
         }
         let store = store::Store::new(dir.join("dane")).unwrap();
         let app = App::new(store, 1, false).unwrap();
-        app.library.change(&app, |s| { s.add(&place); }).unwrap();
+        app.library
+            .change(&app, |s| {
+                s.add(&place);
+            })
+            .unwrap();
         app.library.scan(&app);
         let shown = |mark: Option<Mark>| -> Vec<u32> { lock(&app.library.view).data.shots.iter().filter(|r| r.7 == mark).map(|r| r.0).collect() };
         assert_eq!(shown(None).len(), 3);
@@ -1603,7 +1826,11 @@ mod tests {
         write("inna/3.jpg", 3);
         std::fs::create_dir_all(place.join("las/Pusty")).unwrap();
         let app = App::new(store::Store::new(dir.join("dane")).unwrap(), 1, false).unwrap();
-        app.library.change(&app, |s| { s.add(&place); }).unwrap();
+        app.library
+            .change(&app, |s| {
+                s.add(&place);
+            })
+            .unwrap();
         app.library.scan(&app);
         let id = |name: &str| lock(&app.library.view).sessions.iter().find(|s| s.root.ends_with(name)).map(|s| s.id);
         let there = || own.iter().filter(|f| place.join(f).exists()).count();
@@ -1634,7 +1861,12 @@ mod tests {
         std::fs::write(place.join("las/JPG/2.jpg"), b"nowsze").unwrap();
         let rep = purge_session(&app, las, w.files, w.size).unwrap();
         assert_eq!((rep.moved.len(), rep.failed.len(), there()), (6, 1, 1));
-        assert!(place.join("las/film.mp4").exists() && place.join("las/Wybrane/4.jpg").exists() && place.join("las/JPG/2.jpg").exists() && !place.join("las/RAW").exists());
+        assert!(
+            place.join("las/film.mp4").exists()
+                && place.join("las/Wybrane/4.jpg").exists()
+                && place.join("las/JPG/2.jpg").exists()
+                && !place.join("las/RAW").exists()
+        );
         assert_eq!(unbin(&app).unwrap(), (6, None));
         assert_eq!(there(), 7);
 

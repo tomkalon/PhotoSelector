@@ -13,9 +13,15 @@ fn open(dial: Dial) -> Session {
 
 #[test]
 fn a_long_queue_survives_cuts() {
-    let names: Vec<(u32, &'static str, Vec<u8>)> = (0..24u32).flat_map(|i| [(false, "JPG", 700_001), (true, "RAF", 2_300_000)].map(|(raw, ext, len)|
-        (i * 2 + raw as u32 + 1, &*Box::leak(format!("DSCF{:04}.{ext}", 100 + i).into_boxed_str()), photo(raw, len + i as usize * 77)))).collect();
-    let (card, dial) = camera(Card { files: names, refuse_hello: 1.into(), ask: 2.into(), cut: vec![3, 4, 20, 41].into(), short: vec![7, 30].into(), ..Default::default() });
+    let names: Vec<(u32, &'static str, Vec<u8>)> = (0..24u32)
+        .flat_map(|i| {
+            [(false, "JPG", 700_001), (true, "RAF", 2_300_000)].map(|(raw, ext, len)| {
+                (i * 2 + raw as u32 + 1, &*Box::leak(format!("DSCF{:04}.{ext}", 100 + i).into_boxed_str()), photo(raw, len + i as usize * 77))
+            })
+        })
+        .collect();
+    let (card, dial) =
+        camera(Card { files: names, refuse_hello: 1.into(), ask: 2.into(), cut: vec![3, 4, 20, 41].into(), short: vec![7, 30].into(), ..Default::default() });
     let stages = Mutex::new(vec![]);
     let mut s = Session::open(dial, Arc::default(), Box::new(|_| {}), &|x| stages.lock().unwrap().push(x)).unwrap();
     assert_eq!(*stages.lock().unwrap(), [Stage::Hello, Stage::Consent, Stage::Listing]);
@@ -49,7 +55,13 @@ fn stopped_download_goes_on_from_the_same_place() {
     let dir = folder("przerwane");
     let stop = Arc::new(AtomicBool::new(false));
     let mut s = Session::open(dial, stop.clone(), Box::new(|_| {}), &|_| {}).unwrap();
-    assert_eq!(save(&mut s, 1, None, &dir, &mut |_, got| if got >= 3 << 20 { stop.store(true, SeqCst) }).unwrap_err(), Fault::Stopped);
+    assert_eq!(
+        save(&mut s, 1, None, &dir, &mut |_, got| if got >= 3 << 20 {
+            stop.store(true, SeqCst)
+        })
+        .unwrap_err(),
+        Fault::Stopped
+    );
     // niepełny plik nie udaje zdjęcia
     assert!(!dir.join("DSCF0001.RAF").exists() && std::fs::read_dir(&dir).unwrap().count() == 1);
     stop.store(false, SeqCst);
@@ -64,7 +76,8 @@ fn stopped_download_goes_on_from_the_same_place() {
 #[test]
 fn raws_are_listed_with_a_filter_and_come_in_portions() {
     const PORTION: usize = (3 << 20) - 32;
-    let files = || vec![(1, "DSCF0001.RAF", photo(true, (7 << 20) + 77)), (2, "DSCF0001.JPG", photo(false, (4 << 20) + 5)), (3, "DSCF0002.JPG", photo(false, 5000))];
+    let files =
+        || vec![(1, "DSCF0001.RAF", photo(true, (7 << 20) + 77)), (2, "DSCF0001.JPG", photo(false, (4 << 20) + 5)), (3, "DSCF0002.JPG", photo(false, 5000))];
     for (step, cut) in [(0, vec![]), (1 << 20, vec![]), (0, vec![1, 4]), (1 << 20, vec![2, 7])] {
         let (card, dial) = camera(Card { files: files(), hidden: vec![1], portion: PORTION, cut: cut.into(), ..Default::default() });
         let mut s = open(dial);

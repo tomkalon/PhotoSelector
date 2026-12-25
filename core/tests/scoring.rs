@@ -16,15 +16,16 @@ fn jpeg_noise_and_ranking_survive_cache() {
         let rel = format!("{name}.jpg");
         let path = root.join(&rel);
         let mut r = 42u32;
-        let pixels: Vec<u8> = (0..640 * 480).map(|i| {
-            r = r.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let grain = ((r >> 24) as i32 - 128) * level / 128;
-            let tone = if i % 640 < 320 { 96 } else { 160 };
-            if name == "white" { 255 } else { (tone + grain) as u8 }
-        }).collect();
+        let pixels: Vec<u8> = (0..640 * 480)
+            .map(|i| {
+                r = r.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let grain = ((r >> 24) as i32 - 128) * level / 128;
+                let tone = if i % 640 < 320 { 96 } else { 160 };
+                if name == "white" { 255 } else { (tone + grain) as u8 }
+            })
+            .collect();
         let mut jpeg = Vec::new();
-        JpegEncoder::new_with_quality(&mut jpeg, 93)
-            .encode(&pixels, 640, 480, ExtendedColorType::L8).unwrap();
+        JpegEncoder::new_with_quality(&mut jpeg, 93).encode(&pixels, 640, 480, ExtendedColorType::L8).unwrap();
         std::fs::write(&path, jpeg).unwrap();
         let (size, mtime) = scan::stat(&path).unwrap();
         let file = scan::FileRef { rel, size, mtime };

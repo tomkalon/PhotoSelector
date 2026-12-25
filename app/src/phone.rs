@@ -25,7 +25,10 @@ pub fn is_phone(serial: u64) -> bool {
 }
 
 fn say(t: &str) {
-    match t.strip_prefix("BŁĄD: ") { Some(e) => log::write("BŁĄD", &format!("telefon: {e}")), None => log::write("TELEFON", t) }
+    match t.strip_prefix("BŁĄD: ") {
+        Some(e) => log::write("BŁĄD", &format!("telefon: {e}")),
+        None => log::write("TELEFON", t),
+    }
 }
 
 /// Stan odbierania. `shown`: ekran telefonu jest otwarty.

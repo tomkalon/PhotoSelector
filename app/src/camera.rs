@@ -69,12 +69,19 @@ fn connect<A: Air>(app: &Arc<App>, air: impl FnOnce() -> A + Send + 'static) -> 
     app.phone.inbox.end();
     log::write("APARAT", "łączenie");
     let own = app.clone();
-    app.camera.import.connect(air, |t| {
-        // pytanie o zdarzenia co kilka sekund tylko zaśmiecałoby dziennik
-        if !(t.starts_with("1015 d212") && t.contains(" B, ")) {
-            match t.strip_prefix("BŁĄD: ") { Some(e) => log::write("BŁĄD", &format!("aparat: {e}")), None => log::write("APARAT", t) }
-        }
-    }, move || library::refresh(&own))
+    app.camera.import.connect(
+        air,
+        |t| {
+            // pytanie o zdarzenia co kilka sekund tylko zaśmiecałoby dziennik
+            if !(t.starts_with("1015 d212") && t.contains(" B, ")) {
+                match t.strip_prefix("BŁĄD: ") {
+                    Some(e) => log::write("BŁĄD", &format!("aparat: {e}")),
+                    None => log::write("APARAT", t),
+                }
+            }
+        },
+        move || library::refresh(&own),
+    )
 }
 
 /// Stan importu. `from`: ile zdjęć z połączenia `link` okno już zna, `want`: jakich miniatur potrzebuje.
@@ -84,11 +91,19 @@ pub fn camera(link: u32, from: usize, want: Vec<u32>, open: bool, app: Shared) -
 }
 fn answer(app: &App, link: u32, from: usize, want: Vec<u32>, open: bool) -> Answer {
     let view = app.camera.import.view(link, from, want, open);
-    let gone = if view.link == link { vec![] } else {
-        app.store.history().unwrap_or_default().iter().filter(|(_, f)| **f == Fate::Gone).filter_map(|(id, _)| {
-            let mut parts = id.split('|');
-            Some((parts.next()?.to_string(), parts.next()?.parse().ok()?))
-        }).collect()
+    let gone = if view.link == link {
+        vec![]
+    } else {
+        app.store
+            .history()
+            .unwrap_or_default()
+            .iter()
+            .filter(|(_, f)| **f == Fate::Gone)
+            .filter_map(|(id, _)| {
+                let mut parts = id.split('|');
+                Some((parts.next()?.to_string(), parts.next()?.parse().ok()?))
+            })
+            .collect()
     };
     Answer { view, trip: lock(&app.camera.trip).clone(), gone }
 }
@@ -134,7 +149,8 @@ fn fetch(app: &App, order: Order) -> Result<(), String> {
     if app.camera.import.view(0, 0, vec![], true).queue.is_some_and(|q| q.run == Run::Going) {
         return Err("Poprzednie pobieranie jeszcze trwa".into());
     }
-    let main = if order.items.iter().any(|i| i.session.is_none()) { Some(library::room(app, order.target, order.place.as_deref(), &order.name)?) } else { None };
+    let main =
+        if order.items.iter().any(|i| i.session.is_none()) { Some(library::room(app, order.target, order.place.as_deref(), &order.name)?) } else { None };
     let mut homes = HashMap::new();
     for id in order.items.iter().filter_map(|i| i.session) {
         if let std::collections::hash_map::Entry::Vacant(e) = homes.entry(id) {
@@ -147,8 +163,14 @@ fn fetch(app: &App, order: Order) -> Result<(), String> {
         return Err(format!("Za mało miejsca na dysku. Potrzeba około {}, a wolne jest {}.", gb(order.need), gb(free)));
     }
 
-    let photos: HashMap<u32, _> = app.camera.import.photos(&order.items.iter().map(|i| i.handle).collect::<Vec<_>>()).into_iter().map(|p| (p.handle, p)).collect();
-    let mut items = order.items.iter().map(|i| photos.get(&i.handle).map(|p| (p, i))).collect::<Option<Vec<_>>>().ok_or("Lista zdjęć zmieniła się w międzyczasie. Zaznacz je jeszcze raz.")?;
+    let photos: HashMap<u32, _> =
+        app.camera.import.photos(&order.items.iter().map(|i| i.handle).collect::<Vec<_>>()).into_iter().map(|p| (p.handle, p)).collect();
+    let mut items = order
+        .items
+        .iter()
+        .map(|i| photos.get(&i.handle).map(|p| (p, i)))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("Lista zdjęć zmieniła się w międzyczasie. Zaznacz je jeszcze raz.")?;
     // od najstarszych, żeby serie przychodziły w całości
     items.sort_by(|a, b| (&a.0.taken, a.0.handle).cmp(&(&b.0.taken, b.0.handle)));
     // najpierw wszystkie JPG, bo od nich zaczyna się selekcję
@@ -227,7 +249,8 @@ mod tests {
     }
     /// Prawdziwy JPG z EXIF byłby zbędny: biblioteka potrzebuje tylko obrazu, który da się otworzyć.
     fn picture() -> Vec<u8> {
-        photoselector_core::analyze::encode_view(photoselector_core::RgbImage::from_fn(640, 480, |x, y| [x as u8, y as u8, (x ^ y) as u8].into()), None, 1).unwrap()
+        photoselector_core::analyze::encode_view(photoselector_core::RgbImage::from_fn(640, 480, |x, y| [x as u8, y as u8, (x ^ y) as u8].into()), None, 1)
+            .unwrap()
     }
 
     #[test]
@@ -244,7 +267,11 @@ mod tests {
             c
         };
         let order = |items: &[(u32, bool, bool, Option<u32>)], name: &str, need| Order {
-            items: items.iter().map(|&(handle, jpg, raw, session)| Item { handle, jpg, raw, session }).collect(), target: None, place: Some(place.clone()), name: name.into(), need,
+            items: items.iter().map(|&(handle, jpg, raw, session)| Item { handle, jpg, raw, session }).collect(),
+            target: None,
+            place: Some(place.clone()),
+            name: name.into(),
+            need,
         };
         assert!(fetch(&app, order(&[(2, true, false, None)], "Ferie", 0)).is_err());
         let dial = camera(card()).1;
@@ -253,7 +280,12 @@ mod tests {
         assert_eq!(a.view.photos.iter().map(|p| (p.handle, p.raw)).collect::<Vec<_>>(), [(6, Some(5)), (4, Some(3)), (2, Some(1))]);
 
         // zła nazwa, brak miejsca i nieznane zdjęcie niczego nie zakładają
-        for (o, part) in [(order(&[(2, true, false, None)], "a?b", 0), "Nazwa"), (order(&[(2, true, false, None)], "Ferie", u64::MAX), "Za mało miejsca"), (order(&[(99, true, false, None)], "Ferie", 0), "Lista zdjęć"), (order(&[], "Ferie", 0), "Wybierz")] {
+        for (o, part) in [
+            (order(&[(2, true, false, None)], "a?b", 0), "Nazwa"),
+            (order(&[(2, true, false, None)], "Ferie", u64::MAX), "Za mało miejsca"),
+            (order(&[(99, true, false, None)], "Ferie", 0), "Lista zdjęć"),
+            (order(&[], "Ferie", 0), "Wybierz"),
+        ] {
             let e = fetch(&app, o).err().unwrap_or_default();
             assert!(e.contains(part) || e.contains("Te pliki"), "{part}: {e}");
         }
@@ -261,15 +293,24 @@ mod tests {
         fetch(&app, order(&[(6, true, false, None), (2, true, false, None)], "Ferie", 1)).unwrap();
         let a = until(&app, "koniec", |a| a.view.phase == Phase::Off);
         let q = a.view.queue.unwrap();
-        assert_eq!((q.run, q.done, q.tape.iter().map(|t| (&*t.1, t.3)).collect::<Vec<_>>()), (Run::Done, [2, 0], vec![("DSCF0301.JPG", Step::Done), ("DSCF0303.JPG", Step::Done)]));
+        assert_eq!(
+            (q.run, q.done, q.tape.iter().map(|t| (&*t.1, t.3)).collect::<Vec<_>>()),
+            (Run::Done, [2, 0], vec![("DSCF0301.JPG", Step::Done), ("DSCF0303.JPG", Step::Done)])
+        );
         assert_eq!(a.trip.unwrap().root.unwrap(), place.join("Ferie"));
         // podgląd pobranego pliku i miniatura pod adresami, o które prosi okno
-        assert!(crate::image(&app, &format!("/dview/{}/1", q.serial)).is_some() && crate::image(&app, &format!("/dthumb/{}/0", q.serial)).is_some() && crate::image(&app, &format!("/dthumb/{}/0", q.serial + 1)).is_none());
+        assert!(
+            crate::image(&app, &format!("/dview/{}/1", q.serial)).is_some()
+                && crate::image(&app, &format!("/dthumb/{}/0", q.serial)).is_some()
+                && crate::image(&app, &format!("/dthumb/{}/0", q.serial + 1)).is_none()
+        );
 
         // biblioteka sama zauważa nową sesję, a RAW wraca do niej
         let start = Instant::now();
         let id = loop {
-            if let Some(id) = library::session_at(&app, &place.join("Ferie")).filter(|s| s.1 == 2) { break id.0; }
+            if let Some(id) = library::session_at(&app, &place.join("Ferie")).filter(|s| s.1 == 2) {
+                break id.0;
+            }
             assert!(start.elapsed().as_secs() < 20);
             std::thread::sleep(Duration::from_millis(20));
         };

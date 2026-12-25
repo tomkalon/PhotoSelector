@@ -59,7 +59,9 @@ mod tests {
             t.extend(if with { 0x8825u16 } else { 0x0110 }.to_le_bytes());
             t.extend([4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0]);
             t.extend([1, 0, 2, 0, 5, 0, 3, 0, 0, 0, 44, 0, 0, 0, 0, 0, 0, 0]);
-            for v in [lat, 1, 0, 1, 0, 1] { t.extend(v.to_le_bytes()) }
+            for v in [lat, 1, 0, 1, 0, 1] {
+                t.extend(v.to_le_bytes())
+            }
             t
         };
         assert_eq!((place(&make(52, true)), place(&make(0, true)), place(&make(52, false)), place(b"II*")), (Some(true), Some(false), Some(false), None));
