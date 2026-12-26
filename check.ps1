@@ -41,7 +41,15 @@ $results = [ordered]@{}
 function Invoke-Step($name, [scriptblock]$run) {
     Write-Host "`n== $name" -ForegroundColor Cyan
     $time = [Diagnostics.Stopwatch]::StartNew()
-    & $run | Out-Host
+    if ($env:GITHUB_ACTIONS) {
+        # na GitHubie koniec komunikatu trafia też do adnotacji, bo pełny dziennik widać dopiero po zalogowaniu
+        $ErrorActionPreference = 'Continue'
+        & $run 2>&1 | ForEach-Object { "$_" } | Tee-Object -Variable lines | Out-Host
+        if ($LASTEXITCODE) {
+            $text = "$name`n" + (($lines | Select-Object -Last 40) -join "`n")
+            Write-Host ('::error::' + $text.Replace('%', '%25').Replace("`r", '').Replace("`n", '%0A'))
+        }
+    } else { & $run | Out-Host }
     $results[$name] = @(($LASTEXITCODE -eq 0), $time.Elapsed.TotalSeconds)
 }
 

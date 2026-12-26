@@ -18,6 +18,7 @@ pub mod scan;
 pub mod series;
 pub mod shelf;
 pub mod sign;
+pub mod steps;
 pub mod store;
 pub mod transfer;
 pub mod trashing;

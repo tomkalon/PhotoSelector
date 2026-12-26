@@ -2,7 +2,7 @@
 use crate::analyze;
 use crate::color::{Color, Cube};
 use crate::crop::{self, Crop};
-use crate::effect::Effects;
+use crate::effect::{Effects, Whole};
 use crate::light::{self, Around, Light};
 use crate::meta;
 use crate::scan::FileRef;
@@ -90,6 +90,11 @@ impl Edit {
         self.effects.glow(&mut img);
         light::develop_with(&mut img, &self.light, &grade, map.or(own.as_ref()));
         self.effects.finish(img, zoom)
+    }
+    /// Wycinek `area` tego, co dałoby `look` na całym zdjęciu, punkt w punkt.
+    pub fn look_part(&self, all: &Whole, lut: Option<&Cube>, area: [u32; 4]) -> RgbImage {
+        let grade = self.color.grade(lut);
+        self.effects.part(all.img, all.small, area, |img, from| light::develop_part(img, &self.light, &grade, Some(all.around), from, all.img.dimensions()))
     }
     /// Gotowy plik JPG w pełnej rozdzielczości.
     fn render(&self, path: &Path, kit: &Kit) -> Result<Vec<u8>, String> {
@@ -266,6 +271,42 @@ mod tests {
         store.forget_edits();
         assert!(store.keep_edits(root, &[(file("a.jpg", 1), None)]).is_err() && std::fs::read(dir.join(FILE)).unwrap() == b"{");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_part_is_the_same_as_in_the_whole_photo() {
+        let img = RgbImage::from_fn(421, 287, |x, y| image::Rgb([(x * 7 % 256) as u8, (y * 5 % 256) as u8, if x < 200 { 250 } else { 40 }]));
+        let (around, small) = (Around::new(&img), crate::effect::faint(&img));
+        let all = Whole { img: &img, small: &small, around: &around };
+        let color = Color { style: "retro".into(), clarity: 0.5, vignette: 0.6, ..Color::default() };
+        let light = Light { exposure: 0.4, highlights: -0.3, shadows: 0.2 };
+        let effects = |frame: Option<FrameKind>| Effects {
+            seed: 5,
+            grain: Some(Grain::default()),
+            paper: Some(Default::default()),
+            chips: Some(Default::default()),
+            leak: Some(Default::default()),
+            glow: Some(Default::default()),
+            dust: Some(Default::default()),
+            frame: frame.map(|kind| Frame { kind, ..Frame::default() }),
+        };
+        for e in [
+            Edit::default(),
+            Edit { light, color: color.clone(), ..Edit::default() },
+            Edit { effects: Effects { glow: Some(Default::default()), ..Effects::default() }, ..Edit::default() },
+            Edit { light, color: color.clone(), effects: effects(None), ..Edit::default() },
+            Edit { light, color, effects: effects(Some(FrameKind::Instant)), ..Edit::default() },
+            Edit { effects: effects(Some(FrameKind::Deckle)), ..Edit::default() },
+            Edit { effects: effects(Some(FrameKind::Film)), ..Edit::default() },
+        ] {
+            let whole = e.look(img.clone(), None, Some(&around), 1.0);
+            let (w, h) = whole.dimensions();
+            // środek, rogi, sam brzeg ramki i cały obraz
+            for area in [[100, 90, 120, 80], [0, 0, 60, 50], [w - 70, h - 40, 70, 40], [0, 0, w, 3], [w - 1, 0, 1, h], [0, 0, w, h]] {
+                let [x, y, aw, ah] = area;
+                assert!(e.look_part(&all, None, area) == image::imageops::crop_imm(&whole, x, y, aw, ah).to_image(), "{area:?} {e:?}");
+            }
+        }
     }
 
     #[test]

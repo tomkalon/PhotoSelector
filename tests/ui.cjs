@@ -1,9 +1,107 @@
 // Test interfejsu bez dostępu do katalogu zdjęć. Wymaga Node.js, Playwright i Chrome.
 // Zdjęcia bieżącej serii od najlepszego: w krótkiej serii wybrane jest duże, a reszta wokół niego.
 const { chromium } = require('playwright');
+const { runParts, visit, WAIT } = require('./parts.cjs');
 const assert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
+const fs = require('node:fs');
+
+/** Foldery w pasku kafelków: zwijanie, przeciąganie, okno folderu, cofnięcie usunięcia i pamięć. */
+async function folders(page, row, drag, usual) {
+  const names = () => page.locator('.fold .tab span').allTextContents(), saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('settings')).folders.lut), tall = async () => (await page.locator('#looks').boundingBox()).height;
+  const before = await tall();
+  // zwinięty folder pokazuje zawartość na jednym kafelku i nie rusza wysokości paska
+  await page.click('.fold[data-n="1"] .tab [data-fold]');
+  assert.deepEqual([await row(), await page.locator('.pile').count(), await page.locator('.pile [data-at]').count(), await tall()], [['', 'warm', 'retro', 'cool', 'faded', 'mono'], 1, 3, before]);
+  assert.equal((await saved()).list[1].shut, true);
+  // kafelek upuszczony na zwinięty folder trafia do środka, a w otwartym staje tam, gdzie kreska
+  await drag('[data-look=warm]', '.pile');
+  assert.deepEqual((await saved()).list.map(f => f.ids.length), [1, 4, 3]);
+  await page.click('.pile');
+  assert.deepEqual(await row(), ['', 'retro', 'film', 'portrait', 'bold', 'warm', 'cool', 'faded', 'mono']);
+  await drag('[data-look=warm]', '[data-look=retro]', -20);
+  assert.deepEqual([await row(), await page.evaluate(() => L.c.style)], [usual, '']);
+  await drag('.fold[data-n="2"] .tab [data-fold]', '.fold[data-n="0"]', -60);
+  assert.deepEqual(await names(), ['Stonowane', 'Ciepłe', 'Naturalne']);
+  // nowy folder: nazwa, zaznaczenie i kafelek zabrany z innego folderu
+  await page.click('[data-strip=new]');
+  await page.fill('#folderName', 'Moje <b>'); await page.click('[data-pick=film]'); await page.click('[data-pick=mono]');
+  assert.equal(await page.locator('#folderCount').textContent(), 'Zaznaczone: 2');
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/folder.png' });
+  await page.press('#folderName', 'Enter');
+  assert.deepEqual([await names(), (await saved()).list.at(-1).ids, (await saved()).list[0].ids], [['Stonowane', 'Ciepłe', 'Naturalne', 'Moje <b>'], ['film', 'mono'], ['cool', 'faded']]);
+  // usunięty folder oddaje kafelki, a „Cofnij” przywraca wszystko
+  await page.hover('.fold[data-n="3"]'); await page.click('[data-foldedit="3"]'); await page.click('#folderDrop');
+  assert.deepEqual([await names(), (await row()).slice(-2)], [['Stonowane', 'Ciepłe', 'Naturalne', 'Bez folderu'], ['film', 'mono']]);
+  await page.click('#lutUndo');
+  assert.equal((await names()).at(-1), 'Moje <b>');
+  // Esc zamyka samo okno folderu, a niższy pasek jest naprawdę niższy i zapamiętany
+  await page.click('[data-strip=new]'); await page.keyboard.press('Escape');
+  assert.ok(await page.locator('#folderBox').isHidden() && await page.locator('#light').isVisible());
+  await page.click('[data-strip=low]');
+  assert.ok(await tall() < before - 30 && await page.evaluate(() => JSON.parse(localStorage.getItem('settings')).low));
+  await page.click('[data-strip=low]');
+  // zepsute ustawienia nie psują paska, a przywrócenie domyślnych nie kasuje folderów
+  assert.deepEqual(await page.evaluate(() => { const old = localStorage.getItem('settings'); localStorage.setItem('settings', JSON.stringify({ folders: { lut: { list: [{ name: 'A', ids: ['warm', 'warm', 5] }, { ids: [] }, { name: 'B', ids: ['warm', 'x'] }] }, fx: 7 }, shelf: 'zle' })); recall(); const out = [S.folders.lut.list.map(f => f.ids), S.folders.fx.list.length, S.shelf]; localStorage.setItem('settings', old); recall(); return out; }), [[['warm'], ['x']], 2, 'lut']);
+  await page.evaluate(() => { S.folders = structuredClone(FOLDERS); remember(); drawLight(); });
+}
+
+/** Historia zmian i powiększenie w Korekcie. */
+async function history(page, key, slide) {
+  const what = () => page.evaluate(() => { settleStep(); return [L.steps.map(s => s.what + (s.how && ': ' + s.how)), L.step]; }), look = () => page.evaluate(() => [L.c.style, L.c.warm]);
+  await page.evaluate(() => { window.past = []; S.edits = {}; Object.assign(S, structuredClone(DEFAULTS)); });
+  await key('b'); await page.waitForFunction(() => L.looks);
+  await page.click('[data-look=retro]'); await what();
+  // ruch jednego suwaka to jeden krok
+  for (const v of [.1, .2, .3]) { await slide('color-warm', v); await what(); }
+  await page.click('[data-look=cool]');
+  assert.deepEqual(await what(), [['Oryginał: zdjęcie bez korekty', 'Styl: Retro', 'Ciepło: 0 → +30', 'Styl: Chłodny: zamiast: Retro'], 3]);
+  await key('Control+z'); assert.deepEqual(await look(), ['retro', .3]);
+  await page.click('#stepUndo'); assert.deepEqual(await look(), ['retro', 0]);
+  assert.ok((await page.locator('#colorAbout').textContent()).includes('Cofnięto: Ciepło'));
+  await key('Control+y'); assert.deepEqual(await look(), ['retro', .3]);
+  // okno: powrót do dowolnego kroku od razu widać, a Esc zamyka tylko okno
+  await page.click('#pastOpen');
+  assert.deepEqual([await page.locator('#pastAll button').count(), await page.locator('#pastAll .later').count(), await page.locator('#pastAll b').first().textContent()], [4, 1, 'Styl: Chłodny']);
+  await page.click('#pastAll [data-step="0"]'); assert.deepEqual(await look(), ['', 0]);
+  await page.click('#pastAll [data-step="3"]'); assert.deepEqual(await look(), ['cool', .3]);
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/historia.png' });
+  await key('Escape');
+  assert.ok(await page.locator('#past').isHidden() && await page.locator('#light').isVisible());
+  // wyzerowanie też jest krokiem, a nowa zmiana po cofnięciu zastępuje cofnięte
+  await page.click('#lightZero'); assert.equal((await what())[0].at(-1), 'Wyzerowany kolor');
+  await key('Control+z'); await key('Control+z'); await page.click('[data-look=mono]');
+  assert.deepEqual((await what())[0].slice(-2), ['Ciepło: 0 → +30', 'Styl: Czarno-biały: zamiast: Retro']);
+  // powiększenie: klik w zdjęcie, przesuwanie, oryginał w tym samym miejscu i Esc
+  const part = () => page.evaluate(() => window.calls.filter(c => c.method === 'light_part').at(-1).args), b = await page.locator('#lightArea').boundingBox();
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await page.waitForFunction(() => L.parts.edit);
+  assert.deepEqual([await page.locator('#lightZoom [aria-pressed=true]').innerText(), (await part()).color.style, (await part()).bare], ['100%', 'mono', false]);
+  const from = await page.evaluate(() => L.zoom.x);
+  await page.mouse.move(b.x + 200, b.y + 200); await page.mouse.down(); await page.mouse.move(b.x + 100, b.y + 200, { steps: 3 }); await page.mouse.up();
+  assert.ok(Math.abs(await page.evaluate(() => L.zoom.x) - from - 100 / 6000) < .002);
+  await page.focus('#light'); await page.keyboard.down(' '); await page.waitForFunction(() => L.parts.bare); await page.keyboard.up(' ');
+  assert.equal((await part()).bare, true);
+  await page.click('[data-scale="2"]'); await page.waitForFunction(() => !L.cutting);
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/powiekszenie.png' });
+  await slide('color-warm', .5); await page.waitForFunction(() => !L.cutting && window.calls.filter(c => c.method === 'light_part').at(-1).args.color.warm === .5);
+  await key('Escape');
+  assert.ok(await page.locator('#light').isVisible() && await page.locator('#lightExact').isHidden() && await page.evaluate(() => !L.zoom));
+  // historia zapisuje się z ustawieniami i wraca po ponownym otwarciu
+  await key('Enter'); await page.waitForSelector('#light', { state: 'hidden' });
+  assert.deepEqual(await page.evaluate(() => [window.past.length, 'state' in window.past[1], window.calls.some(c => c.method === 'light_end')]), [5, false, true]);
+  await key('b'); await page.waitForFunction(() => L.steps.length === 5);
+  assert.equal(await page.evaluate(() => L.step), 4);
+  await page.click('#stepUndo'); assert.deepEqual(await look(), ['mono', .3]);
+  await key('Escape');
+  // zmiana spoza okna dochodzi jako osobny krok
+  await page.evaluate(() => { S.edits[0].color.warm = -.2; });
+  await key('b'); await page.waitForFunction(() => L.steps.length === 6);
+  assert.equal((await what())[0].at(-1).split(':')[0], 'Zmienione poza korektą');
+  await key('Escape');
+  await page.evaluate(() => { S.edits = {}; window.past = []; });
+}
 
 /** Panel jako okno: przesuwanie, wielkość i przypięcie są zapamiętane, a treść jest zawsze w jednym miejscu. */
 async function panel(page, key) {
@@ -115,7 +213,7 @@ async function check(browser) {
   const page = await browser.newPage({ viewport: { width: 1400, height: 920 } });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.setDefaultTimeout(4000);
+  page.setDefaultTimeout(WAIT);
   const take = async name => {
     if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({path: 'target/' + name + '.png'});
   };
@@ -322,7 +420,7 @@ async function late(browser) {
   const page = await browser.newPage({ viewport: { width: 1400, height: 920 } });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.setDefaultTimeout(4000);
+  page.setDefaultTimeout(WAIT);
   await page.route('http://photo.localhost/**', route => route.fulfill({
     contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="900" height="600" fill="#435460"/></svg>'
   }));
@@ -441,7 +539,7 @@ async function extras(browser) {
   const page = await browser.newPage({ viewport: { width: 2560, height: 1360 } });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.setDefaultTimeout(4000);
+  page.setDefaultTimeout(WAIT);
   await page.route('http://photo.localhost/**', route => route.fulfill({
     contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="900" height="600" fill="#435460"/></svg>'
   }));
@@ -465,7 +563,7 @@ async function extras(browser) {
       }
       if (method === 'frame') return { crop: { angle: -2, x: 0, y: 0, w: .9, h: .9 }, faces: 3, kept: args.ratio === 1 ? 2 : 3 };
       if (method === 'light_plan') { if (window.slow) await new Promise(r => setTimeout(r, 150)); const e = args.exposure ?? .5, v = t => t.own ?? { plain: 0, keep: -.4, auto: .3 }[t]; return { exposure: e, faces: 2, light: { exposure: e, highlights: v(args.tones.highlights), shadows: v(args.tones.shadows) } }; }
-      if (method === 'color_styles') return ['', 'warm', 'retro', 'film', 'portrait', 'faded', 'bold', 'cool', 'mono', ...(window.luts ?? [])];
+      if (method === 'color_styles') return ['', 'warm', 'retro', 'film', 'portrait', 'bold', 'cool', 'faded', 'mono', ...(window.luts ?? [])];
       if (method === 'preset_list') return { effects: window.ownFx ?? [], presets: window.ownPresets ?? [] };
       if (method === 'preset_use') return { ...window.ownPresets.find(p => p.name === args.name), lut: null };
       if (method === 'preset_save') {
@@ -481,6 +579,9 @@ async function extras(browser) {
       if (method === 'lut_remove') { window.luts = []; return null; }
       if (method === 'lut_undo') { if (window.fail) throw new Error('test cofania'); window.luts = [args.style]; return args.style; }
       if (method === 'light_view' && args.color.style === 'faded') { await new Promise(r => setTimeout(r, 60)); throw new Error('test zepsutego stylu'); }
+      if (method === 'light_part') { const at = args.at.map((v, i) => Math.round(v * [6000, 4000][i] - args.size[i] / 2)), head = [...at.map(v => Math.max(0, v)), ...args.size, 6000, 4000]; return new Uint8Array(new Uint32Array(head).buffer).buffer; }
+      if (method === 'steps') return window.past ?? [];
+      if (method === 'keep_steps') { window.past = args.steps; return null; }
       if (method === 'light_view') return new TextEncoder().encode('obraz').buffer;
       if (method === 'set_edits') { if (window.fail) throw new Error('test zapisu poprawki'); return null; }
       if (method === 'approve') {
@@ -499,7 +600,7 @@ async function extras(browser) {
       if (method === 'fullscreen') return args.on;
     } } };
   });
-  const open = async () => { await page.goto(pathToFileURL(path.resolve(__dirname, '../ui/index.html')).href); await page.waitForSelector('#strip .card'); };
+  const open = async () => { await visit(page, pathToFileURL(path.resolve(__dirname, '../ui/index.html')).href); await page.waitForSelector('#strip .card'); };
   await open();
   // trzecie zdjęcie to sam RAW, domyślnie ukryty
   await page.evaluate(() => showOnly('all'));
@@ -572,9 +673,12 @@ async function extras(browser) {
   assert.deepEqual(await calls('fullscreen'), [{ on: true }]);
   assert.equal(await page.locator('.over .spot').count(), 1);
   await page.click('#more');
+  // foldery to praca użytkownika, więc zostają
+  await page.evaluate(() => { S.folders.lut.list[0].name = 'Mój'; });
   await page.click('#reset');
+  assert.equal(await page.evaluate(() => S.folders.lut.list[0].name), 'Mój');
   await page.waitForFunction(() => !S.full);
-  assert.ok(await page.evaluate(() => Object.keys(DEFAULTS).every(k => JSON.stringify(S[k]) === JSON.stringify(DEFAULTS[k]))));
+  assert.ok(await page.evaluate(() => Object.keys(DEFAULTS).every(k => k === 'folders' || JSON.stringify(S[k]) === JSON.stringify(DEFAULTS[k]))));
   await page.evaluate(() => localStorage.setItem('settings', '{"sort":"zło","level":9,"use":5,"keys":{"drop":"k"}}'));
   await open();
   assert.ok(await page.evaluate(() => S.sort === 'total' && S.level === 1 && S.keys.drop === 'k' && S.keys.keep !== 'k' && S.use.sharp));
@@ -857,7 +961,7 @@ async function extras(browser) {
   await key('b');
   assert.ok(await page.locator('#colorPick').isVisible());
   // kolejność: podobne barwy obok siebie, a przeciągnięcie przestawia kafelek i niczego nie wybiera
-  const row = () => page.locator('#lookTiles>span>:first-child').evaluateAll(b => b.map(x => x.dataset.look ?? x.dataset.preset));
+  const row = () => page.locator('#lookTiles .cell>:first-child').evaluateAll(b => b.map(x => x.dataset.look ?? x.dataset.preset));
   const drag = async (a, b, by = 0) => {
     const box = async s => { const r = await page.locator(s).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
     const [x, y] = await box(a), [to] = await box(b);
@@ -865,11 +969,15 @@ async function extras(browser) {
     if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/przeciaganie.png' });
     await page.mouse.up();
   };
-  const usual = ['', 'warm', 'retro', 'film', 'portrait', 'faded', 'bold', 'cool', 'mono'];
+  const usual = ['', 'warm', 'retro', 'film', 'portrait', 'bold', 'cool', 'faded', 'mono'];
   await page.waitForFunction(() => L.looks);
+  assert.deepEqual([await row(), await page.locator('.fold .tab span').allTextContents()], [usual, ['Ciepłe', 'Naturalne', 'Stonowane']]);
+  await folders(page, row, drag, usual);
+  await page.click('[data-strip=grouped]');
+  assert.equal(await page.locator('.fold').count(), 0);
   assert.deepEqual(await row(), usual);
-  await drag('[data-look=mono]', '[data-look=retro]');
-  assert.deepEqual([await row(), await page.evaluate(() => L.c.style)], [['', 'warm', 'mono', 'retro', 'film', 'portrait', 'faded', 'bold', 'cool'], '']);
+  await drag('[data-look=mono]', '[data-look=retro]', -20);
+  assert.deepEqual([await row(), await page.evaluate(() => L.c.style)], [['', 'warm', 'mono', 'retro', 'film', 'portrait', 'bold', 'cool', 'faded'], '']);
   // „Bez stylu” zostaje pierwszy, także gdy kafelek wyjedzie poza pasek
   await drag('[data-look=film]', '[data-look=""]', -60);
   assert.deepEqual((await row()).slice(0, 3), ['', 'film', 'warm']);
@@ -880,7 +988,7 @@ async function extras(browser) {
   assert.equal(await page.evaluate(() => L.c.style), 'film');
   await page.click('[data-kind=preset]');
   assert.equal((await row()).at(-1), 'preset:report');
-  await drag('[data-preset="preset:report"]', '[data-preset="preset:album"]');
+  await drag('[data-preset="preset:report"]', '[data-preset="preset:album"]', -20);
   assert.deepEqual([(await row())[0], await page.evaluate(() => L.preset)], ['preset:report', null]);
   await page.evaluate(() => { S.order = structuredClone(DEFAULTS.order); remember(); });
   await page.click('[data-kind=lut]');
@@ -948,6 +1056,7 @@ async function extras(browser) {
   assert.deepEqual(await page.evaluate(() => [active().length, untouched()]), [0, true]);
   await key('Enter'); await page.waitForSelector('#light', { state: 'hidden' });
   assert.ok(!await page.evaluate(() => S.edits[0]?.effects));
+  await history(page, key, slide);
   // pytajnik przy ocenie tłumaczy miarę i mówi o tym zdjęciu, a skróty klawiszowe pod oknem nie działają
   await page.evaluate(() => { S.use.comp = true; S.pattern = 'thirds'; render(); });
   await page.locator('[data-tell=comp]').first().click();
@@ -1011,7 +1120,7 @@ async function versions(browser) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.setDefaultTimeout(4000);
+  page.setDefaultTimeout(WAIT);
   await page.route('http://photo.localhost/**', route => { const n = +/(\d+)$/.exec(route.request().url())[1] * 47 % 360; route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="900" height="600" fill="hsl(${n} 25% 45%)"/></svg>` }); });
   await page.addInitScript(() => {
     // A0: para i dwie kopie, A1: sama para, A2: para z kopią w długiej serii, A3 bez oryginału
@@ -1030,7 +1139,7 @@ async function versions(browser) {
       if (method === 'version') return '0.1.0';
     } } };
   });
-  const open = async () => { await page.goto(pathToFileURL(path.resolve(__dirname, '../ui/index.html')).href, { timeout: 20000 }); await page.waitForSelector('#stage .photo'); };
+  const open = async () => { await visit(page, pathToFileURL(path.resolve(__dirname, '../ui/index.html')).href); await page.waitForSelector('#stage .photo'); };
   const at = f => page.evaluate(f), shot = async n => { if (process.env.PHOTOSELECTOR_SCREENSHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: `target/wersje-${n}.png` }); } };
   const strip = () => page.locator('#strip .card').evaluateAll(c => c.map(x => S.shots[x.dataset.id].name));
   await open();
@@ -1155,11 +1264,20 @@ async function versions(browser) {
   await page.close();
 }
 
+// skrypty okna mają wspólne nazwy, a druga funkcja o tej samej nazwie po cichu zastąpiłaby pierwszą
+{
+  const ui = path.join(__dirname, '../ui'), seen = new Map(), ids = [...fs.readFileSync(path.join(ui, 'index.html'), 'utf8').matchAll(/ id="(\w+)"/g)].map(m => m[1]);
+  assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), []);
+  for (const f of fs.readdirSync(ui).filter(f => f.endsWith('.js'))) for (const [, name] of fs.readFileSync(path.join(ui, f), 'utf8').matchAll(/^(?:async )?function (\w+)/gm)) {
+    assert.ok(!seen.has(name), `${name}: ${seen.get(name)} i ${f}`); seen.set(name, f);
+  }
+}
 (async () => {
   const browser = await chromium.launch({channel: 'chrome', headless: true});
   try {
-    await Promise.all([check(browser), late(browser), extras(browser), versions(browser)]);
-    console.log('OK: selekcja, oceny, porównanie, filtry, zapis, Kosz, dograne RAW-y, edycja i dziennik (atrapa)');
+    const bad = await runParts(Object.entries({ check, late, extras, versions }).map(([n, f]) => [n, () => f(browser)]));
+    for (const b of bad) console.error(b.stack.split('\n').filter(l => !/^\s+[[-]|waiting|retrying/.test(l)).slice(0, 14).join('\n') + '\n');
+    if (bad.length) process.exitCode = 1; else console.log('OK: selekcja, oceny, porównanie, filtry, zapis, Kosz, dograne RAW-y, edycja i dziennik (atrapa)');
   }
   finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

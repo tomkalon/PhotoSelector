@@ -49,7 +49,8 @@ fn jpeg_noise_and_ranking_survive_cache() {
     assert_eq!(white.noise, None);
     assert_eq!(white.blown, 1.0);
     assert!(white.expo < clean.expo);
-    std::fs::remove_dir_all(&root).unwrap();
+    // antywirus potrafi przez chwilę trzymać świeży plik, a to tylko sprzątanie
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -84,7 +85,11 @@ fn screen_view_is_small_upright_and_limited() {
         assert_eq!(v.dimensions(), (1920, 2560));
         assert!(v.get_pixel(1800, 100)[0] > 200 && v.get_pixel(100, 100)[0] < 120);
         assert_eq!(store.trim_views(u64::MAX), 0);
-        assert_eq!(store.trim_views(0), 1);
+        // plik trzymany przez antywirusa zostaje do następnego razu, więc próbujemy przez chwilę
+        assert!((0..50).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            store.trim_views(0) == 1
+        }));
     }
     // uszkodzony JPG oddajemy przeglądarce bez zmian
     std::fs::write(root.join("zly.jpg"), b"\xFF\xD8zepsuty").unwrap();
@@ -108,5 +113,6 @@ fn screen_view_is_small_upright_and_limited() {
         all.into_iter().map(|t| t.join().unwrap()).collect()
     });
     assert!(views.iter().all(|v| *v == views[0]));
-    std::fs::remove_dir_all(&root).unwrap();
+    // antywirus potrafi przez chwilę trzymać świeży plik, a to tylko sprzątanie
+    let _ = std::fs::remove_dir_all(&root);
 }

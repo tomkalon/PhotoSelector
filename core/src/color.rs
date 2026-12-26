@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// Style wbudowane, w kolejności na pasku. Pusty napis to zdjęcie bez stylu.
-pub const STYLES: [&str; 8] = ["warm", "retro", "film", "portrait", "faded", "bold", "cool", "mono"];
+pub const STYLES: [&str; 8] = ["warm", "retro", "film", "portrait", "bold", "cool", "faded", "mono"];
 /// Początek nazwy stylu z pliku wczytanego przez użytkownika.
 pub const OWN: &str = "lut:";
 
@@ -632,7 +632,7 @@ mod tests {
         assert!(luts.undo("klisza (2)").is_err());
         assert_eq!(luts.undo("Klisza").unwrap(), "Klisza");
         assert!(luts.undo("Klisza").is_err() && std::fs::read(&path).unwrap() == before && luts.get("Klisza").unwrap().n == 2);
-        let mine: Vec<_> = trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path() == path).collect();
+        let mine: Vec<_> = trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path() == crate::trashing::long(&path)).collect();
         assert_eq!(mine.len(), 1);
         trash::os_limited::purge_all(mine).unwrap();
         assert!(crate::shelf::is_name("Kodak 2383 (D65)") && ["", "..", "a/b", "a\\b", "C:x", "x ", "a\n"].iter().all(|n| !crate::shelf::is_name(n)));

@@ -270,10 +270,15 @@ zostawia w spokoju.
 
 Pod zdjęciem jest pasek kafelków, każdy pokazany na tym właśnie zdjęciu. Przyciski obok paska wybierają, co na nim jest:
 **LUT-y** (style kolorów), **Efekty** albo **Presety**. Plus (**Wczytaj**) dodaje pliki wszystkich trzech rodzajów.
-Podobne barwy są obok siebie, a kafelki można ułożyć po swojemu przeciąganiem. **Przywróć domyślne** w ustawieniach wraca do
-początkowej kolejności.
+Podobne barwy są obok siebie, a kafelki można ułożyć po swojemu przeciąganiem.
 
-Gotowe style to Ciepły, Retro, Klisza, Portret, Wyblakły, Wyrazisty, Chłodny i Czarno-biały. **Wczytaj** dodaje własne style z plików `.cube`, takich jak w DaVinci Resolve, Photoshopie
+Kafelki leżą w **folderach**: belka z nazwą jest nad tym, co do folderu należy. Kliknięcie belki zwija folder do jednego
+kafelka, a przeciągnięcie przestawia go. Kafelek przeciągnięty do innego folderu zmienia miejsce. Ołówek przy nazwie
+i przycisk **Nowy folder** otwierają okno, w którym zaznacza się zawartość. Usunięcie folderu zostawia kafelki w pasku.
+Przyciski z prawej włączają i wyłączają widok folderów oraz zmieniają wysokość paska. Program pamięta cały ten układ
+i ostatnio otwartą półkę, a **Przywróć domyślne** nie rusza folderów.
+
+Gotowe style to Ciepły, Retro, Klisza, Portret, Wyrazisty, Chłodny, Wyblakły i Czarno-biały. **Wczytaj** dodaje własne style z plików `.cube`, takich jak w DaVinci Resolve, Photoshopie
 czy LightCraft. Program kopiuje je do swoich danych, więc plik źródłowy nie musi zostać na miejscu, a kopia danych
 z ustawień też je obejmuje. Krzyżyk na kafelku usuwa wczytany styl do Kosza, a **Cofnij**
 u góry zdjęcia (Ctrl+Z) przez kilka sekund pozwala go przywrócić. Wybieraj LUT-y do zwykłych zdjęć
@@ -284,6 +289,17 @@ u góry zdjęcia (Ctrl+Z) przez kilka sekund pozwala go przywrócić. Wybieraj L
 - **Kontrast** nie obcina czerni ani bieli, a **Nasycenie** słabiej zmienia kolory, które już są mocne.
 - Pod **Więcej** są jeszcze **Klarowność** (wyraźniejsze albo miększe szczegóły) i **Winieta** (ciemniejsze albo
   jaśniejsze rogi). Winieta układa się do gotowego kadru.
+
+### Powiększenie i historia
+
+Kliknięcie w zdjęcie (albo **P**) powiększa je w tym miejscu do 100%, a kółko myszy lub przyciski w rogu do 200% i 400%.
+Przeciąganie przesuwa, a drugie kliknięcie albo Esc wraca do całego zdjęcia. To prawdziwe punkty pliku razem z korektą
+i efektami, a nie rozciągnięty podgląd. Przytrzymanie spacji pokazuje oryginał w tym samym miejscu.
+
+**Historia** u góry panelu zapisuje każdą zmianę z miniaturą, nazwą i wartością. Kliknięty krok od razu widać na zdjęciu.
+**Ctrl+Z** cofa, a **Ctrl+Y** ponawia. **Zapisz ustawienia** i **Zapisz kopię** zapamiętują historię przy zdjęciu (do 60 kroków,
+dla 1000 ostatnich zdjęć). **Nadpisz JPG** ją kasuje, bo to już nowe zdjęcie, a zapisana kopia też zaczyna bez niej.
+Kadr i znak wodny nie są częścią tej historii, a kopia danych jej nie obejmuje.
 
 ### Efekty i presety
 
@@ -307,7 +323,7 @@ Z szuflady prababci, Znalezione na strychu i Fotoreportaż. **Siła presetu** os
 można potem zmienić osobno.
 
 **Zapisz efekt** tworzy plik `.psfx`, a **Zapisz preset** plik `.pspreset`, w którym jest też użyty LUT. Takie pliki można
-wysłać komuś innemu. Zapisane efekty i presety są na końcu paska, a krzyżyk usuwa je tak samo jak wczytany styl.
+wysłać komuś innemu. Zapisane efekty i presety są na końcu paska, w „Bez folderu”, a krzyżyk usuwa je tak samo jak wczytany styl.
 
 **Auto** cofa tylko wyraźne zabarwienie i dodaje kontrastu mglistym zdjęciom. Dobrych zdjęć nie zmienia.
 

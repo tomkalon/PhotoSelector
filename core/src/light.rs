@@ -300,6 +300,12 @@ pub fn develop(img: &mut RgbImage, l: &Light, color: &Grade) {
 
 /// To samo z gotową mapą okolicy tego zdjęcia, także zrobioną z innego rozmiaru.
 pub fn develop_with(img: &mut RgbImage, l: &Light, color: &Grade, map: Option<&Around>) {
+    let size = img.dimensions();
+    develop_part(img, l, color, map, [0, 0], size);
+}
+
+/// To samo na wycinku zdjęcia o rozmiarze `size`, który zaczyna się w `from`. Wycinek potrzebuje mapy całego zdjęcia.
+pub(crate) fn develop_part(img: &mut RgbImage, l: &Light, color: &Grade, map: Option<&Around>, from: [u32; 2], size: (u32, u32)) {
     let relit = *l != Light::default() || color.clarity != 0.0;
     if !relit && color.is_none() || img.width() == 0 || img.height() == 0 {
         return;
@@ -309,22 +315,25 @@ pub fn develop_with(img: &mut RgbImage, l: &Light, color: &Grade, map: Option<&A
     let own = (relit && map.is_none()).then(|| Around::new(img));
     let m = own.as_ref().or(map).filter(|_| relit);
     let plain = !relit && color.vignette == 0.0;
-    let (w, h) = (img.width() as usize, img.height() as usize);
+    let part = img.width() as usize;
+    let (w, h) = (size.0 as usize, size.1 as usize);
+    let (left, top) = (from[0] as usize, from[1] as usize);
     let (mw, mh) = m.map_or((1, 1), |m| (m.w, m.h));
     // położenie na mapie: dwa sąsiednie pola i waga drugiego
     let at = |i: usize, n: usize, max: usize| {
         let p = ((i as f32 + 0.5) * max as f32 / n as f32 - 0.5).clamp(0.0, (max - 1) as f32);
         (p as usize, (p as usize + 1).min(max - 1), p.fract())
     };
-    let cols: Vec<_> = (0..w).map(|x| at(x, w, mw)).collect();
+    let cols: Vec<_> = (left..left + part).map(|x| at(x, w, mw)).collect();
     // winieta: 0 w środku zdjęcia, 1 w samym rogu
     let far = |i: usize, n: usize| ((i as f32 + 0.5) / n as f32 * 2.0 - 1.0).powi(2) / 2.0;
-    let wide: Vec<f32> = (0..w).map(|x| far(x, w)).collect();
+    let wide: Vec<f32> = (left..left + part).map(|x| far(x, w)).collect();
     let edge: Vec<f32> =
         (0..=1024).map(|i| (-color.vignette * if color.vignette > 0.0 { 1.7 } else { 1.1 } * step(0.08, 1.1, i as f32 / 1024.0)).exp2()).collect();
     // zmiękczanie słabiej, bo przy całej sile zdjęcie wygląda jak zamglone
     let local = color.clarity * if color.clarity > 0.0 { 0.9 } else { 0.7 };
-    img.as_flat_samples_mut().samples.par_chunks_exact_mut(w * 3).enumerate().for_each(|(y, row)| {
+    img.as_flat_samples_mut().samples.par_chunks_exact_mut(part * 3).enumerate().for_each(|(y, row)| {
+        let y = y + top;
         let mix = |a: [f32; 2], b: [f32; 2], k: f32| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
         let line: Vec<[f32; 2]> = m.map_or_else(Vec::new, |m| {
             let (y0, y1, ky) = at(y, h, mh);

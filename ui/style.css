@@ -449,24 +449,58 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 #cropIdeas button:disabled{opacity:.45}
 /* Style zdjęcia: te same kafelki co propozycje kadrów, a obrazki są w jednym pliku, jeden pod drugim. */
 #looks{display:flex;gap:16px;padding:15px 18px 11px;border-radius:26px}
-#lookTiles{flex:1;min-width:0;display:flex;align-items:flex-start;gap:12px;margin:-4px;padding:4px;overflow-x:auto;scrollbar-width:thin}
+#lookTiles{--tall:clamp(76px,13vh,190px);--least:78px;position:relative;flex:1;min-width:0;display:flex;align-items:flex-start;gap:12px;margin:-4px;padding:4px;overflow-x:auto;scrollbar-width:thin}
 #lookKinds{flex:none;display:grid;grid-template:1fr 1fr/108px 108px;gap:8px;padding-bottom:4px}
 #lookKinds button{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border-radius:14px;background:rgba(255,255,255,.1);font-weight:700}
 #lookKinds button:hover:enabled{box-shadow:var(--hover)}#lookKinds [aria-pressed=true]{background:#fff;color:var(--ink)}
 #lookKinds button:focus-visible{outline:2px solid #fff;outline-offset:2px}#lookKinds svg{width:19px;height:19px}
 #lookKinds i{position:absolute;right:-5px;top:-5px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:var(--keep);color:#0d2a1d;font-size:11px;font-style:normal;font-weight:800;line-height:19px;text-align:center}
-#lookTiles>span{--tall:clamp(76px,13vh,190px);position:relative;flex:1 1 0;min-width:78px;max-width:calc(var(--q)*var(--tall))}
+#lookTiles .cell{position:relative;flex:1 1 0;min-width:var(--least);max-width:calc(var(--q)*var(--tall))}
 #looks :is([data-look],[data-fx],[data-preset]){display:block;width:100%;height:auto;padding:0;background:none;color:#dcdee2;font-size:13px;font-weight:600;text-align:left}
 #looks .shot{display:grid;place-items:center;aspect-ratio:var(--q);margin-bottom:8px;border-radius:12px;background:#26282e 0 0/100% auto no-repeat;box-shadow:0 0 0 1px rgba(255,255,255,.14)}
 #looks .name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-right:-10px;overflow:hidden;line-height:1.25;overflow-wrap:break-word}
 #lookTiles button:hover .shot{box-shadow:0 0 0 2px rgba(255,255,255,.5)}
-#lookTiles>span:last-child .name{margin-right:0}
-#lookTiles.drag{cursor:grabbing}#lookTiles.drag *{pointer-events:none}#lookTiles.drag>span:not(.held){transition:translate .16s}
-#lookTiles .held{z-index:2}#lookTiles .held .shot{box-shadow:0 0 0 2px #fff,0 14px 34px rgba(0,0,0,.6)}
+#lookTiles .cell:last-child .name{margin-right:0}
+#lookTiles.drag{cursor:grabbing}#lookTiles.drag *{pointer-events:none}
+#lookTiles .held{z-index:3;opacity:.92}#lookTiles .cell.held .shot,#lookTiles .fold.held{box-shadow:0 0 0 2px #fff,0 14px 34px rgba(0,0,0,.6)}
+#lookTiles .mark{position:absolute;z-index:2;top:4px;bottom:4px;width:3px;border-radius:2px;background:var(--keep)}
+/* Foldery: belka z nazwą nad kafelkami, które do niego należą. Nazwa zostaje na ekranie przy przewijaniu. */
+#lookTiles.grouped{--tall:clamp(64px,9.5vh,140px);align-items:stretch;gap:10px}
+/* Stała wysokość: zwinięcie folderu nie może ruszać zdjęcia. Gdy jest ciasno, kafelek pokazuje sam środek. */
+#lookTiles.grouped :is(.shot,.shots){height:var(--tall);aspect-ratio:auto}#lookTiles.grouped .name{-webkit-line-clamp:1}
+#lookTiles.grouped>.cell{padding-top:34px}
+.fold{position:relative;flex:var(--n) 1 calc(var(--n)*10px + 8px);min-width:calc(var(--n)*(var(--least) + 10px) + 8px);max-width:calc(var(--n)*(var(--q)*var(--tall) + 10px) + 8px);padding:0 9px 8px;border-radius:16px;background:rgba(255,255,255,.055)}
+.fold .in{display:flex;align-items:flex-start;gap:10px}
+.fold .tab{position:sticky;left:9px;display:flex;align-items:center;width:fit-content;max-width:100%;height:34px;margin-left:-5px}
+.fold .tab button{display:flex;align-items:center;gap:5px;height:26px;padding:0 9px 0 5px;border-radius:13px;color:#dcdee2;font-size:13px;font-weight:700;white-space:nowrap}
+.fold .tab button:hover{background:rgba(255,255,255,.14);color:#fff}.fold .tab span{overflow:hidden;text-overflow:ellipsis}
+.fold .tab svg{width:15px;height:15px;transition:transform .2s}.fold.shut .tab [data-fold] svg{transform:rotate(-90deg)}
+.fold .tab [data-foldedit]{flex:none;padding:0 6px;opacity:0}.fold:hover [data-foldedit],.fold [data-foldedit]:focus-visible{opacity:1}
+#lookTiles .fold button:focus-visible{outline:2px solid #fff;outline-offset:0}
+.fold.shut{min-width:calc(var(--least) + 46px)}.fold.shut:not(:hover) [data-foldedit]:not(:focus-visible){position:absolute}.fold.empty{flex:none;width:150px;min-width:0;max-width:none}
+.fold .none{display:grid;place-items:center;flex:1;height:var(--tall);padding:0 10px;border:2px dashed rgba(255,255,255,.22);border-radius:12px;color:#c9ccd2;font-size:13px;font-weight:600;text-align:center}
+.fold.into{background:rgba(134,227,184,.16);box-shadow:inset 0 0 0 2px var(--keep)}
+#lookTiles .pile{flex:1;color:#dcdee2;font-size:13px;font-weight:600;text-align:left}
+.pile .shots{display:grid;grid-template-columns:1fr 1fr;gap:3px;aspect-ratio:var(--q);margin-bottom:8px;padding:3px;border-radius:12px;background:#26282e;box-shadow:0 0 0 1px rgba(255,255,255,.14)}
+.pile .shots i{border-radius:5px}.pile .shots i:first-child{border-top-left-radius:10px}.pile.on{color:#fff}
+#lookTiles .pile:hover .shots{box-shadow:0 0 0 2px rgba(255,255,255,.5)}#lookTiles .pile.on .shots{box-shadow:0 0 0 3px #fff}
+#lookView{flex:none;display:grid;align-content:center;gap:8px;margin-left:-6px}
+#lookView button{display:grid;place-items:center;width:36px;height:36px;border-radius:12px;color:#dcdee2}#lookView button:hover{background:rgba(255,255,255,.14);color:#fff}
+#lookView [aria-pressed=true]{background:rgba(255,255,255,.2);color:#fff}
+/* Niższy pasek zostawia więcej miejsca na zdjęcie. */
+#looks.low{padding:9px 14px 6px;gap:12px}
+#looks.low #lookTiles{--tall:clamp(44px,6vh,64px);--least:62px;gap:9px}
+#looks.low .shot,#looks.low .shots{margin-bottom:3px;border-radius:9px}#looks.low .shots i{border-radius:4px}
+#looks.low .name{-webkit-line-clamp:1;font-size:12px}
+#looks.low .fold{padding-bottom:4px;border-radius:13px}#looks.low .fold .tab{height:25px}#looks.low .fold .tab button{height:22px;font-size:12px}
+#looks.low .grouped>.cell{padding-top:25px}
+#looks.low :is([data-forget],.tick){right:3px;top:3px;width:22px;height:22px}#looks.low .grouped>.cell [data-forget]{top:28px}
+#looks.low #lookKinds{gap:6px;align-content:center;grid-template:36px 36px/104px 104px}#looks.low #lookKinds button{min-height:0;border-radius:12px;font-size:13px}
+#looks.low #lookView{grid-template-columns:34px 34px;gap:6px}#looks.low #lookView button{width:34px;height:36px}
 #lookTiles [aria-pressed=true]{color:#fff;font-weight:800}#lookTiles [aria-pressed=true] .shot{box-shadow:0 0 0 3px #fff}
 #lookTiles button:focus-visible{outline:none}#lookTiles button:focus-visible .shot{outline:2px solid #fff;outline-offset:4px}
 #looks [data-forget]{position:absolute;right:6px;top:6px;display:grid;place-items:center;width:28px;height:28px;padding:0;border-radius:50%;background:rgba(12,13,16,.72);opacity:0}
-#lookTiles>span:hover [data-forget],#looks [data-forget]:focus-visible{opacity:1}#looks [data-forget]:focus-visible{outline:2px solid #fff}
+#lookTiles .cell:hover [data-forget],#looks [data-forget]:focus-visible{opacity:1}#looks [data-forget]:focus-visible{outline:2px solid #fff}
 #looks [data-forget] svg{width:15px;height:15px}
 #looks .tick{position:absolute;right:6px;top:6px;display:grid;place-items:center;width:28px;height:28px;padding:0;border-radius:50%;background:rgba(12,13,16,.72);box-shadow:0 0 0 1.5px rgba(255,255,255,.55)}
 #looks .tick svg{width:15px;height:15px;stroke-width:3;opacity:0}#looks .tick:hover svg{opacity:.5}
@@ -530,7 +564,42 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 @media(max-height:760px){#cropRoom{height:90px}#cropWhy{min-height:66px}#cropNote,#lightNote{display:none}#crop aside,#light aside{gap:9px}}
 #lightArea{position:relative;display:grid}
 #lightPhoto{width:100%;height:100%;min-height:0;object-fit:contain}
-#lightTag{position:absolute;left:40px;top:40px}
+#lightTag{position:absolute;z-index:1;left:40px;top:40px}
+/* Powiększenie: klik w zdjęcie albo przyciski w rogu. */
+#lightArea{cursor:zoom-in;touch-action:none}#lightArea.zoomed{cursor:grab}#lightArea.grab{cursor:grabbing}
+#lightArea.zoomed>img{position:absolute;max-width:none;object-fit:fill}
+#lightZoom svg{display:none}
+/* całe zdjęcie: tylko mały przycisk, żeby nie zasłaniać rogu, w którym bywa podpis */
+#lightArea:not(.zoomed) #lightZoom{right:8px;bottom:8px}#lightArea:not(.zoomed) #lightZoom button:not([data-scale="1"]){display:none}
+#lightArea:not(.zoomed) #lightZoom svg{display:block;width:18px;height:18px}#lightArea:not(.zoomed) #lightZoom span{display:none}#lightArea:not(.zoomed) #lightZoom button{width:32px;padding:0}
+#light #lightZoom{position:absolute;right:14px;bottom:14px;border-radius:19px;background:rgba(20,21,25,.78);cursor:default}
+#light #lightZoom button{flex:none;height:32px;padding:0 13px;border-radius:16px;font-size:13px}
+#lightTop{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}#lightName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#steps{flex:none;display:flex;gap:4px}#steps button{display:flex;align-items:center;justify-content:center;gap:7px;min-width:38px;height:38px;border-radius:19px;background:rgba(255,255,255,.12);font-weight:700}
+#steps button:hover:enabled{box-shadow:var(--hover)}#steps button:disabled{background:rgba(255,255,255,.05)}#steps svg{width:18px;height:18px}
+#pastOpen{padding:0 13px 0 11px}#pastCount:empty{display:none}
+/* Historia zmian zasłania tylko suwaki, więc zdjęcie widać przy każdym kroku. */
+#past{width:380px;height:calc(100vh - 40px);max-height:none;margin:20px 20px 20px auto;padding:0}
+#past[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}#past::backdrop{background:rgba(10,11,13,.12)}
+#past .pastTop{display:flex;align-items:center;gap:6px;padding:22px 22px 14px}#past .pastTop>div{flex:1}#past h2{margin:0}#pastOf{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#past .pastTop .soft{gap:6px;height:38px;padding:0 13px 0 10px}#past .pastTop svg{width:17px;height:17px}
+#pastAll{overflow-y:auto;padding:2px 12px 12px;scrollbar-width:thin}
+#pastAll button{display:flex;align-items:center;gap:13px;width:100%;padding:8px 12px 8px 8px;border-radius:16px;text-align:left}
+#pastAll button:hover{background:rgba(255,255,255,.08)}#pastAll button:active{transform:none}#pastAll [aria-current=true]{background:#fff!important;color:var(--ink)}
+#pastAll .shot{flex:none;width:min(84px,calc(var(--q)*58px));aspect-ratio:var(--q);border-radius:8px;background:#36383f}
+#pastAll .txt{flex:1;display:grid}#pastAll :is(b,small){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#pastAll b{font-size:15px}
+#pastAll small,#pastAll time{color:#c9ccd2;font-size:13px}#pastAll [aria-current=true] :is(small,time){color:#55575e}#pastAll .later{opacity:.45}
+#past .pastEnd{display:grid;gap:12px;padding:14px 22px 20px;border-top:1px solid rgba(255,255,255,.1)}#past .pastEnd p{font-size:13px}
+/* Okno folderu */
+#folderBox{width:820px;max-width:calc(100vw - 40px);max-height:calc(100vh - 40px)}#folderBox[open]{display:flex;flex-direction:column}
+#folderBox .line{display:flex;align-items:center;justify-content:space-between;min-height:44px;margin:14px 0 8px}#folderBox .line .soft{height:36px;padding:0 16px}
+#folderAll{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:14px 12px;overflow-y:auto;padding:4px;margin:0 -4px;scrollbar-width:thin}
+#folderAll button{display:grid;align-content:start;text-align:left}#folderAll .shot{position:relative;aspect-ratio:var(--q);margin-bottom:7px;border-radius:12px;background:#36383f;box-shadow:0 0 0 1px rgba(255,255,255,.14)}
+#folderAll b{overflow:hidden;font-size:13px;line-height:1.25;overflow-wrap:break-word}#folderAll small{color:#c9ccd2;font-size:12px}
+#folderAll i{position:absolute;right:6px;top:6px;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:rgba(12,13,16,.72);box-shadow:0 0 0 1.5px rgba(255,255,255,.55)}
+#folderAll svg{width:14px;height:14px;stroke-width:3;opacity:0}#folderAll button:hover .shot{box-shadow:0 0 0 2px rgba(255,255,255,.5)}
+#folderAll [aria-checked=true] .shot{box-shadow:0 0 0 3px #fff}#folderAll [aria-checked=true] i{background:var(--keep);color:#0d2a1d;box-shadow:none}#folderAll [aria-checked=true] svg{opacity:1}
+#folderDrop{margin-right:auto}
 #light .lead label{font-size:17px}
 #light .tone{display:grid;gap:8px}
 #light .tone h3{font-size:inherit;font-weight:700}
@@ -609,6 +678,7 @@ dialog p+p{margin-top:6px}
   .chips svg{width:16px;height:16px}
   #crop,#light{grid-template-columns:minmax(0,1fr) 310px;gap:12px;padding:12px}
   #crop aside,#light aside{padding:16px}
+  #pastOpen span{display:none}#past{width:310px;margin:12px 12px 12px auto;height:calc(100vh - 24px)}#past .pastTop .soft{font-size:0;gap:0;padding:0 11px}
   header{padding:0 14px;gap:10px}
   #work{grid-template-columns:184px minmax(0,1fr);gap:12px;padding:0 14px 14px}
   #series{padding-inline:6px}

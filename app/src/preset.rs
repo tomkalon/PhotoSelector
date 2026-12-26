@@ -40,6 +40,9 @@ pub struct Tile {
     effects: Effects,
     /// Preset użytkownika. Styl może mieć tylko w swoim pliku, więc bierzemy go stamtąd.
     preset: Option<String>,
+    /// Własne światło kafelka, na przykład kroku historii. Bez niego obowiązuje wspólne.
+    #[serde(default)]
+    light: Option<Light>,
     /// Ile razy powiększyć środek zdjęcia, żeby było widać drobne ziarno.
     zoom: f32,
 }
@@ -50,14 +53,14 @@ pub fn look_sheet(turn: u64, id: usize, light: Light, tiles: Vec<Tile>, app: Sha
     let l = lit(&app, turn, id)?;
     let (w, h) = tile(l.img.width(), l.img.height());
     let (w, h) = (w.min(l.img.width()), h.min(l.img.height()));
-    let bad = |t: &Tile| !t.color.valid() || !t.effects.valid() || !(1.0..=8.0).contains(&t.zoom);
+    let bad = |t: &Tile| t.light.is_some_and(|l| !l.valid()) || !t.color.valid() || !t.effects.valid() || !(1.0..=8.0).contains(&t.zoom);
     if !light.valid() || tiles.is_empty() || tiles.len() * h as usize > 65_000 || tiles.iter().any(bad) {
         return Err("Nieprawidłowe ustawienia korekty".into());
     }
     let app: &App = &app;
     let one = |t: &Tile| -> Result<RgbImage, String> {
         let mut img = if t.zoom > 1.0 { analyze::shrink_rgb(&middle(&l.img, t.zoom), w, h) } else { analyze::shrink_rgb(&l.img, w, h) };
-        light::apply(&mut img, &light);
+        light::apply(&mut img, t.light.as_ref().unwrap_or(&light));
         let own = t.preset.as_ref().map(|n| app.presets.get(Kind::Preset, n)).transpose()?;
         let lut = own.as_ref().map_or_else(|| app.luts.of(&t.color), |p| p.cube(&app.luts))?;
         let e = Edit { color: t.color.clone(), effects: t.effects, ..Edit::default() };

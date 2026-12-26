@@ -8,7 +8,13 @@ const mb = n => n >= 1e9 ? decimal(n / 1e9) + ' GB' : n >= 1e6 ? decimal(n / 1e6
 const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c);
 
 /** Zapamiętywane między uruchomieniami. Pojedyncza wartość spoza listy nie psuje pozostałych. */
-const DEFAULTS = { order: { lut: [], fx: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+/** Foldery na start, w kolejności kafelków. Użytkownik może je zmienić albo usunąć. */
+const FOLDERS = {
+  lut: { list: [{ name: 'Ciepłe', ids: ['warm', 'retro'] }, { name: 'Naturalne', ids: ['film', 'portrait', 'bold'] }, { name: 'Stonowane', ids: ['cool', 'faded', 'mono'] }], rest: false },
+  fx: { list: [{ name: 'Klisza', ids: ['fx:grain', 'fx:leak', 'fx:glow', 'fx:dust'] }, { name: 'Papier i brzegi', ids: ['fx:paper', 'fx:chips', 'fx:frame'] }], rest: false },
+  preset: { list: [{ name: 'Kolorowe', ids: ['preset:album', 'preset:instant', 'preset:slide', 'preset:portrait'] }, { name: 'Czarno-białe', ids: ['preset:drawer', 'preset:attic', 'preset:report'] }], rest: false },
+};
+const DEFAULTS = { folders: FOLDERS, grouped: true, low: false, shelf: 'lut', order: { lut: [], fx: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
 /** @type {SelectionState} */
 const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
@@ -168,8 +174,8 @@ const cropShape = id => { const c = S.edits[id]?.crop; return c ? c.w / c.h : 1;
 const fullAspect = id => S.info[id] ? S.info[id].width / S.info[id].height : S.ratio[id] ? unframe(id, S.ratio[id]) / cropShape(id) : 1.5;
 const photoAspect = id => fullAspect(id) * cropShape(id);
 /** Szerokość ramki w poziomie i w pionie, w krótszych bokach zdjęcia o proporcjach `r`. Tak samo liczy ją silnik (`Effects::edges`). */
-function frameEdges(id, r) {
-  const f = S.edits[id]?.effects?.frame, w = f?.width;
+function frameEdges(id, r, f = S.edits[id]?.effects?.frame) {
+  const w = f?.width;
   if (!f) return [0, 0];
   if (f.kind === 'print' || f.kind === 'deckle') { const m = 2 * (f.kind === 'print' ? .015 + .085 * w : .035 + .075 * w); return [m, m]; }
   if (f.kind === 'instant') { const m = .035 + .05 * w; return [2 * m, 4.6 * m]; }
@@ -177,7 +183,7 @@ function frameEdges(id, r) {
   return r < 1 ? [m, 0] : [0, m];
 }
 /** Ile razy ramka poszerza i podwyższa zdjęcie o proporcjach `r`. */
-function frameGrow(id, r) { const [a, b] = frameEdges(id, r), s = Math.min(r, 1); return [1 + a * s / r, 1 + b * s]; }
+function frameGrow(id, r, f) { const [a, b] = frameEdges(id, r, f), s = Math.min(r, 1); return [1 + a * s / r, 1 + b * s]; }
 /** Proporcje zdjęcia zmierzone razem z ramką. */
 function unframe(id, q) {
   const [a, b] = frameEdges(id, 2), r = q * (1 + b) - a;
@@ -790,10 +796,15 @@ function recall() {
   let old;
   try { old = JSON.parse(localStorage.getItem('settings')); } catch { /* zostają domyślne */ }
   if (!old) return;
-  const allowed = { show: ['jpg', 'raw', 'all'], pattern: Object.keys(PATTERNS), sort: Object.keys(labels), level: [0, 1, 2], over: ['', 'map', 'grid'] };
-  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && k !== 'win' && k !== 'order' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
+  const allowed = { show: ['jpg', 'raw', 'all'], pattern: Object.keys(PATTERNS), sort: Object.keys(labels), level: [0, 1, 2], over: ['', 'map', 'grid'], shelf: Object.keys(FOLDERS) };
+  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && k !== 'win' && k !== 'order' && k !== 'folders' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
   for (const k in USES) if (typeof old.use?.[k] === 'boolean') S.use[k] = old.use[k];
   for (const k in DEFAULTS.order) if (Array.isArray(old.order?.[k])) S.order = { ...S.order, [k]: old.order[k].filter(id => typeof id === 'string') };
+  for (const k in FOLDERS) if (Array.isArray(old.folders?.[k]?.list)) {
+    // kafelek należy tylko do jednego folderu
+    const seen = new Set(), ids = f => (Array.isArray(f.ids) ? f.ids : []).filter(id => typeof id === 'string' && !seen.has(id) && seen.add(id));
+    S.folders = { ...S.folders, [k]: { rest: old.folders[k].rest === true, list: old.folders[k].list.filter(f => typeof f?.name === 'string').map(f => ({ name: f.name.slice(0, 40), ids: ids(f), shut: f.shut === true })) } };
+  }
   // okno panelu: zepsute liczby wracają do domyślnych
   const w = old.win, size = (v, min) => Number.isFinite(v) && v >= min && v < 1e4;
   if (w) S.win = { open: w.open === true, x: Number.isFinite(w.x) ? w.x : null, y: Number.isFinite(w.y) ? w.y : null, w: size(w.w, 300) ? w.w : DEFAULTS.win.w, h: size(w.h, 260) ? w.h : DEFAULTS.win.h };
@@ -811,7 +822,8 @@ async function fullscreen(on) {
 }
 function reset() {
   if (S.full) fullscreen(false);
-  Object.assign(S, structuredClone(DEFAULTS), { full: S.full, dirty: true, zoom: null });
+  // foldery to praca użytkownika, a nie ustawienie
+  Object.assign(S, structuredClone(DEFAULTS), { full: S.full, folders: S.folders, dirty: true, zoom: null });
   showOnly(S.show);
   refresh().catch(showError);
 }

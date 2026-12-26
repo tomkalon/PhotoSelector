@@ -9,6 +9,7 @@ use photoselector_core::{
     lock,
     pattern::{self, Look, Measure, Parts},
     scan::{self, FileRef, Shot},
+    steps::{MOST, Step},
     store::SavedMark,
     trashing,
 };
@@ -42,6 +43,24 @@ pub fn set_edits(turn: u64, changes: Vec<(usize, Option<Edit>)>, app: Shared) ->
         return Err("Nieprawidłowe ustawienia korekty".into());
     }
     keep(&app, turn, changes)
+}
+
+/// Historia korekty zdjęcia, od najstarszego kroku.
+#[tauri::command(async)]
+pub fn steps(turn: u64, id: usize, app: Shared) -> Result<Vec<Step>, String> {
+    let (root, file) = jpg(&app, turn, id)?;
+    Ok(app.store.steps(&root, &file))
+}
+
+/// Zapamiętuje historię razem z ustawieniami zdjęcia.
+#[tauri::command(async)]
+pub fn keep_steps(turn: u64, id: usize, steps: Vec<Step>, app: Shared) -> Result<(), String> {
+    if steps.len() > MOST || steps.iter().any(|s| !s.valid()) {
+        return Err("Nieprawidłowa historia zmian".into());
+    }
+    let _operation = lock(&app.operation);
+    let (root, file) = jpg(&app, turn, id)?;
+    app.store.keep_steps(&root, &file, steps)
 }
 
 fn keep(app: &App, turn: u64, changes: Vec<(usize, Option<Edit>)>) -> Result<(), String> {
@@ -213,6 +232,10 @@ fn overwrite(app: &App, root: &Path, file: &FileRef, id: usize, edit: &Edit, kit
     // ocena w tle nie może później wpisać wyniku starego pliku
     let before = lock(&app.project).as_ref().and_then(|p| p.info.get(id)?.clone()).ok_or("To zdjęcie nie ma jeszcze oceny. Spróbuj za chwilę.")?;
     edit.overwrite(root, file, kit)?;
+    // nowy plik to nowe zdjęcie: jego historia zaczyna się od zera
+    if let Err(e) = app.store.keep_steps(root, file, Vec::new()) {
+        log::write("BŁĄD", &e);
+    }
     log::write("KOREKTA", &format!("nadpisano {}, poprzednia wersja jest w Koszu", path.display()));
     let (size, mtime) = scan::stat(&path).map_err(|e| format!("Zdjęcie jest zapisane, ale nie udało się go wczytać: {e}"))?;
     let new = FileRef { size, mtime, ..file.clone() };
@@ -362,7 +385,7 @@ mod tests {
         assert_eq!(lock(&app.project).as_ref().unwrap().marks["4.jpg"].for_shot(&new), Some(Mark::Keep));
         assert_eq!(analyze::upright(&std::fs::read(place.join("4.jpg")).unwrap()).unwrap().0.dimensions(), (150, 100));
         let path = place.join("4.jpg");
-        let mine: Vec<_> = trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path() == path).collect();
+        let mine: Vec<_> = trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path() == photoselector_core::trashing::long(&path)).collect();
         assert_eq!(mine.len(), 1);
         trash::os_limited::purge_all(mine).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();

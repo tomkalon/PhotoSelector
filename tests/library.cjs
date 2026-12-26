@@ -1,5 +1,6 @@
 // Test biblioteki na zmyślonych danych, bez dostępu do zdjęć. Wymaga Node.js, Playwright i Chrome.
 const { chromium } = require('playwright');
+const { runParts, WAIT } = require('./parts.cjs');
 const assert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
@@ -113,7 +114,7 @@ function fake({ kind }) {
 async function start(browser, kind, size = { width: 1440, height: 900 }) {
   const page = await browser.newPage({ viewport: size }), errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(WAIT);
   // przy tysiącach zdjęć prawdziwe JPG, jak w programie: SVG przeglądarka rysuje w głównym wątku i strona staje
   const jpgs = kind !== 'many' ? null : (await page.evaluate(() => Array.from({ length: 12 }, (_, i) => {
     const c = document.createElement('canvas'), g = c.getContext('2d'); [c.width, c.height] = i % 4 === 2 ? [600, 900] : [900, 600];
@@ -1044,9 +1045,8 @@ async function settings(browser) {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const all = { browse, photos, drops, states, moved, small, camera, phone, versions, settings, many }, wanted = process.argv.slice(2);
   try {
-    const done = await Promise.allSettled(Object.entries(all).filter(([n]) => !wanted.length || wanted.includes(n)).map(async ([n, f]) => { try { await f(browser); } catch (e) { e.message = n + ': ' + e.message; throw e; } }));
-    const bad = done.filter(d => d.status === 'rejected');
-    for (const b of bad) console.error(b.reason.stack.split('\n').filter(l => !/^\s+[[-]|waiting|retrying/.test(l)).slice(0, 14).join('\n') + '\n');
+    const bad = await runParts(Object.entries(all).filter(([n]) => !wanted.length || wanted.includes(n)).map(([n, f]) => [n, () => f(browser)]));
+    for (const b of bad) console.error(b.stack.split('\n').filter(l => !/^\s+[[-]|waiting|retrying/.test(l)).slice(0, 14).join('\n') + '\n');
     if (bad.length) process.exitCode = 1; else console.log('OK: biblioteka (atrapa)');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

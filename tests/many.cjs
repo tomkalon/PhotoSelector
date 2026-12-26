@@ -1,5 +1,6 @@
 // Poprawki do zatwierdzenia, dopasowanie do wzoru, kadrowanie wielu zdjęć i znak wodny. Atrapa zamiast programu.
 const { chromium } = require('playwright');
+const { runParts, visit, WAIT } = require('./parts.cjs');
 const assert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
@@ -9,7 +10,7 @@ async function start(browser) {
   const page = await browser.newPage({ viewport: { width: 1500, height: 940 } });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(WAIT);
   // zdjęcie 3 jest jasne, reszta ciemna; obraz oryginału ma inny kolor niż z poprawką
   const body = u => { const [, kind, , id] = u.pathname.split('/'), tall = id === '4'; return `<svg xmlns="http://www.w3.org/2000/svg" width="${tall ? 400 : 600}" height="${tall ? 600 : 400}"><rect width="600" height="600" fill="${kind.startsWith('o') ? '#6b4540' : id === '3' ? '#dfe6ea' : '#3b4c56'}"/><circle cx="300" cy="200" r="90" fill="#8fa3ae"/></svg>`; };
   await page.route('http://photo.localhost/**', r => r.fulfill({ contentType: 'image/svg+xml', body: body(new URL(r.request().url())) }));
@@ -19,7 +20,7 @@ async function start(browser) {
     // zdjęcie A6 ma już zapisaną korektę
     shots.push({ ...shots[6], id: 7, name: 'A6_korekta', jpg: { rel: 'A6_korekta.JPG', size: 5e6 } });
     const info = shots.map((_, id) => ({ sharp: 80 - id, expo: 90, total: 80 - id, faces: 1, closed: 0, noise: 1, clarity: 80, width: id === 4 ? 4000 : 6000, height: id === 4 ? 6000 : 4000, blown: 0, crushed: 0, frame: 90, tilt: 0, cut: 0, spot: [.5, .5] }));
-    window.calls = []; window.fail = {}; window.pngs = {}; window.kept = JSON.parse(sessionStorage.getItem('kept') ?? '{}');
+    window.calls = []; window.fail = {}; window.pngs = {}; Object.defineProperty(window, 'kept', { get: () => JSON.parse(sessionStorage.getItem('kept') ?? '{}') });
     const wait = ms => new Promise(r => setTimeout(r, ms));
     window.__TAURI__ = { core: { invoke: async (m, a) => {
       window.calls.push({ m, a: a && JSON.parse(JSON.stringify(a)) });
@@ -28,7 +29,7 @@ async function start(browser) {
       if (m === 'open') return { root: a.path, shots: shots.map(s => ({ ...s })), turn: 1, errors: [], marks: { 'A1.JPG': 'keep', 'A3.JPG': 'keep' }, edits: window.kept, legacy: [], gone: [] };
       if (m === 'snapshot') return { turn: 1, info: [...info], failed: {}, series: [[0, 1, 2], [3], [4], [5], [6, 7], ...shots.slice(8).map(s => [s.id])] };
       if (m === 'charts') return null;
-      if (m === 'set_edits') { for (const [id, e] of a.changes) if (e) window.kept[id] = e; else delete window.kept[id]; sessionStorage.setItem('kept', JSON.stringify(window.kept)); return null; }
+      if (m === 'set_edits') { const kept = window.kept; for (const [id, e] of a.changes) if (e) kept[id] = e; else delete kept[id]; sessionStorage.setItem('kept', JSON.stringify(kept)); return null; }
       if (m === 'match_plan') { await wait(5); return a.ids.map(id => id === 5 ? { light: { exposure: 0, highlights: 0, shadows: 0 }, color: { style: '', power: 1, warm: 0, tint: 0, contrast: 0, saturation: 0, clarity: 0, vignette: 0 } } : { light: { exposure: a.parts.light ? -.1 * id * a.power : 0, highlights: 0, shadows: 0 }, color: { ...a.look.color, warm: a.parts.warm ? -.2 : 0 } }); }
       if (m === 'edit_view') return Uint8Array.from(atob('/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=='), c => c.charCodeAt(0)).buffer;
       if (m === 'crop_ideas') { await wait(5); return { best: a.id === 5 ? 'keep' : 'thirds', faces: 1, list: [{ kind: 'thirds', crop: { angle: a.id, x: .05, y: 0, w: .8, h: .8 }, spot: [.3, .3] }, ...(a.id === 3 ? [] : [{ kind: 'wide', crop: { angle: 0, x: 0, y: 0, w: 1, h: .8 }, spot: [.3, .3] }]), { kind: 'keep', crop: { angle: 0, x: 0, y: 0, w: 1, h: 1 }, spot: [.3, .3] }] }; }
@@ -62,7 +63,7 @@ async function start(browser) {
       return null;
     } } };
   });
-  const open = async () => { await page.goto(pathToFileURL(path.resolve(__dirname, '../ui/index.html')).href); await page.waitForSelector('#strip .card'); };
+  const open = async () => { await visit(page, pathToFileURL(path.resolve(__dirname, '../ui/index.html')).href); await page.waitForSelector('#strip .card'); };
   await open();
   const text = s => page.locator(s).textContent(), at = (f, x) => page.evaluate(f, x);
   const calls = m => at(m => window.calls.filter(c => c.m === m).map(c => c.a), m);
@@ -357,7 +358,8 @@ async function signs(browser) {
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true }), only = process.argv.slice(2), all = { pending, match, crops, signs };
   try {
-    await Promise.all(Object.entries(all).filter(([k]) => !only.length || only.includes(k)).map(([k, f]) => f(browser).catch(e => { e.message = k + ': ' + e.message; throw e; })));
-    console.log('OK: poprawki do zatwierdzenia, wzór, kadrowanie wielu, znak wodny (atrapa)');
+    const bad = await runParts(Object.entries(all).filter(([k]) => !only.length || only.includes(k)).map(([k, f]) => [k, () => f(browser)]));
+    for (const b of bad) console.error(b.stack.split('\n').filter(l => !/^\s+[[-]|waiting|retrying/.test(l)).slice(0, 14).join('\n') + '\n');
+    if (bad.length) process.exitCode = 1; else console.log('OK: poprawki do zatwierdzenia, wzór, kadrowanie wielu, znak wodny (atrapa)');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

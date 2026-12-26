@@ -18,7 +18,7 @@ use photoselector_core::{
     color::{Color, Luts},
     crop::{self, Crop},
     edit::Edit,
-    effect::Effects,
+    effect::{self, Effects},
     light::{self, Light, Scene, Tones},
     lock,
     preset::Presets,
@@ -71,6 +71,8 @@ struct App {
     crashed: AtomicBool,
     /// Zdjęcie otwarte w poprawianiu światła, już zdekodowane.
     lit: Mutex<Option<Arc<Lit>>>,
+    /// To samo zdjęcie w pełnej rozdzielczości, tylko na czas powiększenia.
+    big: Mutex<Option<Arc<Big>>>,
     luts: Luts,
     presets: Presets,
     signs: Signs,
@@ -112,6 +114,7 @@ impl App {
             crashed: AtomicBool::new(crashed),
             release: Mutex::new(None),
             lit: Mutex::new(None),
+            big: Mutex::new(None),
             backup: Mutex::new(None),
         })
     }
@@ -130,6 +133,16 @@ struct Lit {
     small: photoselector_core::RgbImage,
     icc: Option<Vec<u8>>,
     scene: Scene,
+    around: light::Around,
+}
+
+struct Big {
+    file: FileRef,
+    crop: Option<Crop>,
+    root: PathBuf,
+    img: photoselector_core::RgbImage,
+    small: photoselector_core::RgbImage,
+    icc: Option<Vec<u8>>,
     around: light::Around,
 }
 
@@ -615,6 +628,72 @@ fn light_view(turn: u64, id: usize, light: Light, color: Color, effects: Option<
     Ok(tauri::ipc::Response::new(analyze::encode_live(&img, l.icc.as_deref())?))
 }
 
+/// Pełne zdjęcie do powiększenia, dekodowane raz.
+fn big(app: &App, turn: u64, id: usize) -> Result<Arc<Big>, String> {
+    let (root, file) = jpg(app, turn, id)?;
+    let crop = edits::of(app, turn, id).and_then(|e| e.crop);
+    let mut last = lock(&app.big);
+    if let Some(b) = last.as_ref().filter(|b| b.root == root && b.file == file && b.crop == crop) {
+        return Ok(b.clone());
+    }
+    // najpierw zwalniamy pamięć po poprzednim
+    *last = None;
+    let (img, icc) = analyze::upright(&std::fs::read(root.join(&file.rel)).map_err(|e| e.to_string())?)?;
+    let img = if let Some(c) = &crop { crop::cut(&img, c)? } else { img };
+    let b = Arc::new(Big { small: effect::faint(&img), around: light::Around::new(&img), file, crop, root, img, icc });
+    *last = Some(b.clone());
+    Ok(b)
+}
+
+/// Największy wycinek, w punktach. Tyle mieści ekran 8K.
+const PART: u32 = 8192;
+
+/// Wycinek poprawionego zdjęcia w pełnej rozdzielczości, ze środkiem w `at` (0..1) i o rozmiarze `size` w punktach.
+/// `bare`: zdjęcie bez korekty w tym samym miejscu, `quick`: za ruchem suwaka, w trochę słabszej jakości. Przed obrazem jest sześć liczb: położenie i rozmiar wycinka oraz rozmiar całości.
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)] // to pola wysyłane z okna
+fn light_part(
+    turn: u64,
+    id: usize,
+    light: Light,
+    color: Color,
+    effects: Option<Effects>,
+    at: [f32; 2],
+    size: [u32; 2],
+    bare: bool,
+    quick: bool,
+    app: Shared,
+) -> Result<tauri::ipc::Response, String> {
+    let e = Edit { light, color, effects: effects.unwrap_or_default(), ..Edit::default() };
+    if !e.valid() || !at.iter().all(|v| v.is_finite()) || size.iter().any(|v| !(1..=PART).contains(v)) {
+        return Err("Nieprawidłowe ustawienia korekty".into());
+    }
+    let lut = if bare { None } else { app.luts.of(&e.color)? };
+    let b = big(&app, turn, id)?;
+    let (w, h) = b.img.dimensions();
+    let [left, top, right, low] = e.effects.margins(w, h);
+    let all = [w + left + right, h + top + low];
+    let long: [u32; 2] = std::array::from_fn(|i| size[i].min(all[i]));
+    let from: [u32; 2] =
+        std::array::from_fn(|i| ((at[i].clamp(0.0, 1.0) * all[i] as f32 - long[i] as f32 / 2.0).round().max(0.0) as u32).min(all[i] - long[i]));
+    let img = if bare {
+        let mut out = photoselector_core::RgbImage::from_pixel(long[0], long[1], photoselector_core::Rgb([23, 24, 28]));
+        photoselector_core::imageops::replace(&mut out, &b.img, i64::from(left) - i64::from(from[0]), i64::from(top) - i64::from(from[1]));
+        out
+    } else {
+        e.look_part(&effect::Whole { img: &b.img, small: &b.small, around: &b.around }, lut.as_deref(), [from[0], from[1], long[0], long[1]])
+    };
+    let mut out: Vec<u8> = [from[0], from[1], long[0], long[1], all[0], all[1]].iter().flat_map(|v| v.to_le_bytes()).collect();
+    out.extend(if quick { analyze::encode_live(&img, b.icc.as_deref()) } else { analyze::encode_copy(&img, b.icc.as_deref(), None) }?);
+    Ok(tauri::ipc::Response::new(out))
+}
+
+/// Pełne zdjęcie zajmuje dużo pamięci, więc po zamknięciu korekty znika.
+#[tauri::command(async)]
+fn light_end(app: Shared) {
+    *lock(&app.big) = None;
+}
+
 #[tauri::command(async)]
 fn version() -> &'static str {
     update::VERSION
@@ -847,6 +926,10 @@ fn main() {
             crop_ideas,
             light_plan,
             light_view,
+            light_part,
+            light_end,
+            edits::steps,
+            edits::keep_steps,
             edits::set_edits,
             edits::edit_view,
             edits::match_plan,

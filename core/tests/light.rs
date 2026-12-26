@@ -76,7 +76,7 @@ fn copy_and_overwrite_are_safe() {
     assert!(meta::read(&path).unwrap().time.is_some());
 
     // poprzednia wersja czeka w Koszu; po sprawdzeniu usuwamy z niego tylko plik tego testu
-    let mine: Vec<_> = trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path() == path).collect();
+    let mine: Vec<_> = trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path() == photoselector_core::trashing::long(&path)).collect();
     assert_eq!(mine.len(), 1);
     std::fs::remove_file(&path).unwrap();
     trash::os_limited::restore_all(mine).unwrap();

@@ -156,6 +156,8 @@ pub struct Store {
     views: AtomicU64,
     /// Niezatwierdzone poprawki, przeczytane przy pierwszym użyciu.
     pub(crate) edits: Mutex<Option<Arc<crate::edit::Kepts>>>,
+    /// Plik historii korekt czyta i zapisuje tylko jeden wątek naraz.
+    pub(crate) steps: Mutex<()>,
 }
 
 struct Claim<'a> {
@@ -212,7 +214,7 @@ impl Store {
         std::fs::create_dir_all(dir.join("signs"))?;
         std::fs::create_dir_all(dir.join("effects"))?;
         std::fs::create_dir_all(dir.join("presets"))?;
-        Ok(Self { dir, busy: Mutex::default(), done: Condvar::new(), views: AtomicU64::new(0), edits: Mutex::default() })
+        Ok(Self { dir, busy: Mutex::default(), done: Condvar::new(), views: AtomicU64::new(0), edits: Mutex::default(), steps: Mutex::default() })
     }
     fn cache(&self) -> PathBuf {
         self.dir.join("cache").join(VERSION.to_string())
@@ -355,6 +357,9 @@ impl Store {
     /// Miniatura, ocena i poprawka idą za plikiem przeniesionym lub skopiowanym w inne miejsce.
     pub fn carry(&self, from: (&Path, u64), to: (&Path, u64), size: u64, copy: bool) {
         self.carry_edit(from, to, size, copy);
+        if !copy {
+            self.carry_steps(from, to, size);
+        }
         let key = |(p, mtime): (&Path, u64)| self.key(Path::new(""), &FileRef { rel: p.to_string_lossy().into_owned(), size, mtime });
         let (old, new) = (key(from), key(to));
         // miniatura przed oceną, bo ocena bez miniatury i tak byłaby liczona od nowa

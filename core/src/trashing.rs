@@ -2,7 +2,7 @@
 //! operacja jest odmawiana, zanim ruszymy jakiekolwiek zdjęcie.
 use crate::scan::{FileRef, stat};
 use std::collections::{HashMap, HashSet};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 pub type Items = Vec<trash::TrashItem>;
 
@@ -90,6 +90,22 @@ fn fits(size: u64, (used, max, off): (u64, Option<u64>, bool)) -> Result<bool, S
     }
 }
 
+/// Pełna postać ścieżki. Kosz podaje długie nazwy, więc bez tego nie rozpoznamy plików z folderu podanego skrótem (`ZDJCIA~1`).
+#[cfg(windows)]
+pub fn long(path: &Path) -> PathBuf {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
+    let w: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut out = vec![0u16; 32768];
+    // SAFETY: ścieżka kończy się zerem, a długość odpowiada rozmiarowi `out`.
+    let n = unsafe { GetLongPathNameW(w.as_ptr(), out.as_mut_ptr(), out.len() as u32) } as usize;
+    if n == 0 || n > out.len() { path.into() } else { std::ffi::OsString::from_wide(&out[..n]).into() }
+}
+#[cfg(not(windows))]
+pub fn long(path: &Path) -> PathBuf {
+    path.into()
+}
+
 fn path_key(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
 }
@@ -120,7 +136,9 @@ fn send(groups: &[(&Path, &[Vec<FileRef>])], label: impl Fn(&Path, &str) -> Stri
     let mut paths = Vec::new();
     let mut seen = HashSet::new();
     for (root, shots) in groups {
-        let root = std::path::absolute(root).map_err(|e| e.to_string())?;
+        // w raporcie zostaje folder zapisany tak, jak go podano
+        let given = std::path::absolute(root).map_err(|e| e.to_string())?;
+        let root = long(&given);
         for files in *shots {
             for f in files {
                 if f.rel.is_empty() || !Path::new(&f.rel).components().all(|c| matches!(c, Component::Normal(_))) || !seen.insert(path_key(&root.join(&f.rel)))
@@ -130,8 +148,8 @@ fn send(groups: &[(&Path, &[Vec<FileRef>])], label: impl Fn(&Path, &str) -> Stri
             }
             let changed = files.iter().find(|f| stat(&root.join(&f.rel)).ok() != Some((f.size, f.mtime)));
             match changed {
-                Some(f) => rep.failed.push(format!("{}: plik zmienił się lub zniknął od czasu wczytania, pominięto ujęcie", label(&root, &f.rel))),
-                None => paths.extend(files.iter().map(|f| (label(&root, &f.rel), root.join(&f.rel)))),
+                Some(f) => rep.failed.push(format!("{}: plik zmienił się lub zniknął od czasu wczytania, pominięto ujęcie", label(&given, &f.rel))),
+                None => paths.extend(files.iter().map(|f| (label(&given, &f.rel), root.join(&f.rel)))),
             }
         }
     }
@@ -200,6 +218,23 @@ pub fn restore(items: &[trash::TrashItem]) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn short_paths_are_made_long() {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        let dir = std::env::temp_dir().join(format!("photoselector długa nazwa {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let w: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+        let mut out = [0u16; 1024];
+        // SAFETY: ścieżka kończy się zerem, a długość odpowiada rozmiarowi `out`.
+        let n = unsafe { windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(w.as_ptr(), out.as_mut_ptr(), out.len() as u32) } as usize;
+        // na dysku bez krótkich nazw obie postacie są takie same
+        assert_eq!(long(Path::new(&std::ffi::OsString::from_wide(&out[..n]))), long(&dir));
+        assert!(long(&dir).ends_with(dir.file_name().unwrap()));
+        assert_eq!(long(Path::new("C:\\nie ma takiego")), Path::new("C:\\nie ma takiego"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_bin_must_have_room() {

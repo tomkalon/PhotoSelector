@@ -3,7 +3,7 @@
 //! Wszystko liczy się z ustawień i z numeru układu, bez żadnych obrazków. Wymiary są względne, więc podgląd i pełny
 //! plik wyglądają tak samo, a ten sam numer zawsze daje ten sam układ.
 use crate::analyze::shrink_rgb_fast;
-use crate::light::{blur, luma, step};
+use crate::light::{Around, blur, luma, step};
 use image::RgbImage;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -640,6 +640,39 @@ impl Crumbs {
     }
 }
 
+/// Całe zdjęcie w rozmiarze, z którego liczy się poświata. Rozmiar jest stały, żeby podgląd i pełne zdjęcie dały to samo.
+pub fn faint(img: &RgbImage) -> RgbImage {
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    let k = (360.0 / w.max(h)).min(1.0);
+    shrink_rgb_fast(img, ((w * k).round() as u32).max(1), ((h * k).round() as u32).max(1))
+}
+
+/// Pełne zdjęcie, z którego powiększenie pokazuje tylko wycinek.
+pub struct Whole<'a> {
+    pub img: &'a RgbImage,
+    /// To samo zdjęcie z `faint`.
+    pub small: &'a RgbImage,
+    pub around: &'a Around,
+}
+impl Effects {
+    /// Punkty `area` gotowego obrazu, dokładnie takie jak w całym pliku. `develop` nakłada światło i kolor na wycinek
+    /// zdjęcia zaczynający się w podanym miejscu.
+    pub(crate) fn part(&self, img: &RgbImage, small: &RgbImage, area: [u32; 4], develop: impl FnOnce(&mut RgbImage, [u32; 2])) -> RgbImage {
+        let size = img.dimensions();
+        let [left, top, ..] = self.margins(size.0, size.1);
+        // część zdjęcia pod wycinkiem; w samej ramce wystarczy jeden punkt
+        let span = |at: u32, long: u32, edge: u32, max: u32| {
+            let from = at.saturating_sub(edge).min(max - 1);
+            (from, (at + long).saturating_sub(edge).clamp(from + 1, max) - from)
+        };
+        let ((x, w), (y, h)) = (span(area[0], area[2], left, size.0), span(area[1], area[3], top, size.1));
+        let mut cut = image::imageops::crop_imm(img, x, y, w, h).to_image();
+        self.glow_part(&mut cut, small, [x, y], size);
+        develop(&mut cut, [x, y]);
+        if self.is_flat() { cut } else { self.finish_part(&cut, [x, y], size, area, 1.0) }
+    }
+}
+
 /// Numer układu jednego efektu.
 fn mixed(seed: u32, layout: u32, salt: u32) -> u32 {
     hash(seed as i32, layout as i32, salt)
@@ -709,15 +742,17 @@ impl Effects {
 
     /// Poświata wokół jasnych miejsc. Nakłada się przed kolorem, tak jak powstaje w aparacie.
     pub fn glow(&self, img: &mut RgbImage) {
-        let Some(g) = self.glow.filter(|g| g.amount > 0.0) else { return };
-        let (w, h) = (img.width() as usize, img.height() as usize);
-        if w == 0 || h == 0 {
-            return;
+        let size = img.dimensions();
+        if self.glow.is_some_and(|g| g.amount > 0.0) && size.0 > 0 && size.1 > 0 {
+            self.glow_part(img, &faint(img), [0, 0], size);
         }
-        // stały rozmiar mapy, żeby podgląd i pełne zdjęcie dały to samo
-        let k = (360.0 / w.max(h) as f32).min(1.0);
-        let (sw, sh) = (((w as f32 * k).round() as usize).max(1), ((h as f32 * k).round() as usize).max(1));
-        let small = shrink_rgb_fast(img, sw as u32, sh as u32);
+    }
+    /// To samo na wycinku, który zaczyna się w `from`. `small` to całe zdjęcie z `faint`, a `size` jego prawdziwy rozmiar.
+    fn glow_part(&self, img: &mut RgbImage, small: &RgbImage, from: [u32; 2], size: (u32, u32)) {
+        let Some(g) = self.glow.filter(|g| g.amount > 0.0) else { return };
+        let (w, h) = (size.0 as usize, size.1 as usize);
+        let (sw, sh) = (small.width() as usize, small.height() as usize);
+        let (x0, y0, wide_part) = (from[0] as usize, from[1] as usize, img.width() as usize);
         let soft = |r: usize| -> [Vec<f32>; 3] {
             std::array::from_fn(|i| {
                 let v: Vec<f32> = small.pixels().map(|p| f32::from(p.0[i]) / 255.0 * step(0.62, 0.96, luma(&p.0))).collect();
@@ -732,11 +767,11 @@ impl Effects {
             let p = ((i as f32 + 0.5) * max as f32 / n as f32 - 0.5).clamp(0.0, (max - 1) as f32);
             (p as usize, (p as usize + 1).min(max - 1), p.fract())
         };
-        let cols: Vec<_> = (0..w).map(|x| at(x, w, sw)).collect();
+        let cols: Vec<_> = (x0..x0 + wide_part).map(|x| at(x, w, sw)).collect();
         // mgiełka trochę rozjaśnia cienie w całym kadrze
         let (keep, lift) = if film { (1.0, 0.0) } else { (1.0 - 0.07 * 0.6 * g.amount, 0.05 * 0.6 * g.amount) };
-        img.as_flat_samples_mut().samples.par_chunks_exact_mut(w * 3).enumerate().for_each(|(y, row)| {
-            let (y0, y1, ky) = at(y, h, sh);
+        img.as_flat_samples_mut().samples.par_chunks_exact_mut(wide_part * 3).enumerate().for_each(|(y, row)| {
+            let (y0, y1, ky) = at(y0 + y, h, sh);
             let line: Vec<[f32; 3]> = (0..sw).map(|x| blend(haze[y0 * sw + x], haze[y1 * sw + x], ky)).collect();
             for (px, (x0, x1, kx)) in row.as_chunks_mut::<3>().0.iter_mut().zip(&cols) {
                 let b = blend(line[*x0], line[*x1], *kx);
@@ -751,9 +786,20 @@ impl Effects {
     /// Cała reszta, po kolorze. Z ramką obraz jest większy. `zoom` większy niż 1 rysuje ziarno i kurz jak na wycinku zdjęcia.
     pub fn finish(&self, img: RgbImage, zoom: f32) -> RgbImage {
         let (w, h) = img.dimensions();
-        if (Self { seed: 0, glow: None, ..*self }) == Self::default() || w == 0 || h == 0 {
+        if self.is_flat() || w == 0 || h == 0 {
             return img;
         }
+        let [left, top, right, low] = self.margins(w, h);
+        self.finish_part(&img, [0, 0], (w, h), [0, 0, w + left + right, h + top + low], zoom)
+    }
+    /// Czy po kolorze nie ma już nic do nałożenia.
+    fn is_flat(&self) -> bool {
+        Self { seed: 0, glow: None, ..*self } == Self::default()
+    }
+    /// Wycinek `area` gotowego obrazu: od lewej, od góry, szerokość i wysokość, już z ramką. `img` to potrzebna
+    /// do niego część zdjęcia o rozmiarze `size`, zaczynająca się w `from`.
+    fn finish_part(&self, img: &RgbImage, from: [u32; 2], size: (u32, u32), area: [u32; 4], zoom: f32) -> RgbImage {
+        let (w, h) = size;
         let [left, top, right, low] = self.margins(w, h);
         let (fw, fh) = (w + left + right, h + top + low);
         let s = Size { w: w as f32, h: h as f32, short: w.min(h) as f32, long: w.max(h) as f32 };
@@ -763,23 +809,21 @@ impl Effects {
         let dirt = self.dust.filter(|d| d.amount > 0.0).map(|d| Dirt::new(&d, near, mixed(self.seed, d.layout, 4)));
         let sheet = Sheet::new(self, fw as f32, fh as f32);
         let frame = self.frame.map(|f| Border::new(&f, [left, top, right, low], s, (fw as f32, fh as f32), mixed(self.seed, 0, 6)));
-        let mut out = RgbImage::new(fw, fh);
-        let src = img.as_raw().as_slice();
-        out.as_flat_samples_mut().samples.par_chunks_exact_mut(fw as usize * 3).enumerate().for_each(|(row, line)| {
+        let mut out = RgbImage::new(area[2], area[3]);
+        out.as_flat_samples_mut().samples.par_chunks_exact_mut(area[2] as usize * 3).enumerate().for_each(|(row, line)| {
+            let row = row as u32 + area[1];
             let y = row as f32 + 0.5;
             let py = y - top as f32;
             let specks = dirt.as_ref().map(|d| d.row(py)).unwrap_or_default();
             // pod zaokrąglonym rogiem ramki zdjęcie też musi być
-            let inside = row >= top as usize && row < (top + h) as usize;
-            let from = (row.saturating_sub(top as usize)).min(h as usize - 1) * w as usize * 3;
-            let photo = &src[from..from + w as usize * 3];
+            let inside = (top..top + h).contains(&row);
             for (col, px) in line.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                let col = col as u32 + area[0];
                 let x = col as f32 + 0.5;
                 let at = x - left as f32;
                 let mut c = [0.0; 3];
-                if inside && col >= left as usize && col < (left + w) as usize {
-                    let n = (col - left as usize) * 3;
-                    c = [photo[n], photo[n + 1], photo[n + 2]].map(|v| f32::from(v) / 255.0);
+                if inside && (left..left + w).contains(&col) {
+                    c = img.get_pixel(col - left - from[0], row - top - from[1]).0.map(|v| f32::from(v) / 255.0);
                     if let Some(l) = &leak {
                         l.put(&mut c, at, py, [at / s.w, py / s.h]);
                     }
