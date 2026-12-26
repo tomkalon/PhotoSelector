@@ -772,7 +772,12 @@ impl Effects {
         let mut cut = image::imageops::crop_imm(img, x, y, w, h).to_image();
         self.glow_part(&mut cut, small, [x, y], size);
         develop(&mut cut, [x, y]);
-        let haze = over.filter(|o| o.glow.is_some()).map(|_| faint(&self.first().finish(tone(small.clone()), 1.0, None)));
+        let haze = over.filter(|o| o.glow.is_some()).map(|o| {
+            let (first, small) = (self.first(), tone(small.clone()));
+            // tak samo jak w całym pliku: dziury są zamalowane tylko wtedy, gdy nic nie leży pod odbitką
+            let clear = o.frame.is_some() && first.torn();
+            faint(&if clear { first.lay(&first.sheet(&small, 1.0), None) } else { first.finish(small, 1.0, None) })
+        });
         match table {
             None if over.is_none() && self.is_flat() => cut,
             None => RgbImage::from_raw(want[2], want[3], self.levels::<3>(&cut, [x, y], size, want, 1.0, haze.as_ref())).unwrap_or_default(),
@@ -978,17 +983,17 @@ impl Effects {
     /// Oba poziomy na części zdjęcia `size`, która zaczyna się w `from`. `area` to wycinek gotowej odbitki, a `haze` to
     /// pierwszy poziom całego zdjęcia z `faint`, potrzebny, gdy `img` nie jest całością.
     fn levels<const N: usize>(&self, img: &RgbImage, from: [u32; 2], size: (u32, u32), area: [u32; 4], zoom: f32, haze: Option<&RgbImage>) -> Vec<u8> {
-        let Some(top) = self.top() else { return self.paint::<N>(img, from, size, area, zoom, false) };
+        let Some(top) = self.top() else { return self.paint::<N>(img, from, size, area, zoom, Under::Photo) };
         let mid = self.first_size(size);
         let inner @ [x, y, w, h] = below(area, top.own_margins(mid.0, mid.1), mid);
-        // bez ramki na wierzchu dziury z pierwszego poziomu zostają dziurami
-        let holes = N == 4 && top.frame.is_none();
-        let (mut low, left) = if holes {
-            let all = self.paint::<4>(img, from, size, inner, zoom, false);
+        // ramka na wierzchu to kartka, na której leży wyszarpana odbitka, a bez ramki dziury zostają dziurami
+        let on_card = top.frame.is_some() && self.torn();
+        let (mut low, left) = if on_card || N == 4 && top.frame.is_none() {
+            let all = self.paint::<4>(img, from, size, inner, zoom, Under::Photo);
             let px = all.as_chunks::<4>().0;
             (px.iter().flat_map(|p| [p[0], p[1], p[2]]).collect(), px.iter().map(|p| p[3]).collect::<Vec<u8>>())
         } else {
-            (self.paint::<3>(img, from, size, inner, zoom, false), Vec::new())
+            (self.paint::<3>(img, from, size, inner, zoom, Under::Photo), Vec::new())
         };
         low.truncate(w as usize * h as usize * 3);
         let mut low = RgbImage::from_raw(w, h, low).unwrap_or_default();
@@ -998,9 +1003,18 @@ impl Effects {
                 top.glow_part(&mut low, small, [x, y], mid);
             }
         }
-        let mut out = top.paint::<N>(&low, [x, y], mid, area, zoom, self.frame.is_some());
-        for (px, a) in out.as_chunks_mut::<N>().0.iter_mut().zip(&left) {
-            px[3] = (u16::from(px[3]) * u16::from(*a) / 255) as u8;
+        let under = if on_card {
+            Under::Torn(&left)
+        } else if self.frame.is_some() {
+            Under::Framed
+        } else {
+            Under::Photo
+        };
+        let mut out = top.paint::<N>(&low, [x, y], mid, area, zoom, under);
+        if !on_card {
+            for (px, a) in out.as_chunks_mut::<N>().0.iter_mut().zip(&left) {
+                px[3] = (u16::from(px[3]) * u16::from(*a) / 255) as u8;
+            }
         }
         out
     }
@@ -1017,7 +1031,7 @@ impl Effects {
             return 0.0;
         }
         let from = [(w - pw) / 2, (h - ph) / 2];
-        let img = only.paint::<3>(&RgbImage::from_pixel(pw, ph, image::Rgb([GREY; 3])), from, (w, h), [from[0], from[1], pw, ph], 1.0, false);
+        let img = only.paint::<3>(&RgbImage::from_pixel(pw, ph, image::Rgb([GREY; 3])), from, (w, h), [from[0], from[1], pw, ph], 1.0, Under::Photo);
         let v: Vec<f32> = img.as_chunks::<3>().0.iter().map(|p| luma(p) * 255.0).collect();
         let mean = v.iter().sum::<f32>() / v.len() as f32;
         (v.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / v.len() as f32).sqrt()
@@ -1033,12 +1047,15 @@ impl Effects {
     }
     /// Czy po tych efektach część obrazu będzie przezroczysta.
     pub fn has_holes(&self) -> bool {
-        let one = |e: &Self| e.chips.is_some_and(|c| c.amount > 0.0) || e.frame.is_some_and(|f| matches!(f.kind, FrameKind::Deckle | FrameKind::Instant));
-        self.back.is_none() && self.top().map_or_else(|| one(self), |t| one(&t) || t.frame.is_none() && one(self))
+        self.back.is_none() && self.top().map_or_else(|| self.torn(), |t| t.torn() || t.frame.is_none() && self.torn())
+    }
+    /// Czy odbitka po tym jednym poziomie nie jest pełnym prostokątem.
+    fn torn(&self) -> bool {
+        self.chips.is_some_and(|c| c.amount > 0.0) || self.frame.is_some_and(|f| matches!(f.kind, FrameKind::Deckle | FrameKind::Instant))
     }
     /// Jeden poziom na części `img` zdjęcia `size`, zaczynającej się w `from`. `area` to wycinek wyniku, już z ramką, a
-    /// `framed` znaczy, że zdjęcie ma już ramkę z poprzedniego poziomu. `N` to 3 dla zwykłego obrazu albo 4 z przezroczystością.
-    fn paint<const N: usize>(&self, img: &RgbImage, from: [u32; 2], size: (u32, u32), area: [u32; 4], zoom: f32, framed: bool) -> Vec<u8> {
+    /// `under` mówi, co zostawił poprzedni poziom. `N` to 3 dla zwykłego obrazu albo 4 z przezroczystością.
+    fn paint<const N: usize>(&self, img: &RgbImage, from: [u32; 2], size: (u32, u32), area: [u32; 4], zoom: f32, under: Under) -> Vec<u8> {
         let clear = N == 4;
         let (w, h) = size;
         let [left, top, right, low] = self.own_margins(w, h);
@@ -1048,8 +1065,9 @@ impl Effects {
         let grain = self.grain.filter(|g| g.amount > 0.0).map(|g| Grains::new(&g, near.long, mixed(self.seed, 0, 1)));
         let leak = self.leak.filter(|l| l.amount > 0.0).map(|l| Leaks::new(&l, s, mixed(self.seed, l.layout, 2)));
         let dirt = self.dust.filter(|d| d.amount > 0.0).map(|d| Dirt::new(&d, near, mixed(self.seed, d.layout, 4)));
+        let (framed, torn) = (!matches!(under, Under::Photo), if let Under::Torn(left) = under { Some(left) } else { None });
         let sheet = Sheet::new(self, fw as f32, fh as f32, framed);
-        let frame = self.frame.map(|f| Border::new(&f, [left, top, right, low], s, (fw as f32, fh as f32), mixed(self.seed, 0, 6), framed));
+        let frame = self.frame.map(|f| Border::new(&f, [left, top, right, low], s, (fw as f32, fh as f32), mixed(self.seed, 0, 6), framed, torn.is_some()));
         let mut out = vec![0u8; area[2] as usize * area[3] as usize * N];
         out.par_chunks_exact_mut((area[2] as usize * N).max(1)).enumerate().for_each(|(row, line)| {
             let row = row as u32 + area[1];
@@ -1075,6 +1093,10 @@ impl Effects {
                     if let Some(g) = &grain {
                         g.put(&mut c, at, py);
                     }
+                    if let (Some(left_of), Some(f)) = (torn, &frame) {
+                        let n = (row - top - from[1]) as usize * img.width() as usize + (col - left - from[0]) as usize;
+                        c = blend(f.board.map(|v| v * (1.0 - f.shade)), c, f32::from(left_of[n]) / 255.0);
+                    }
                 }
                 if let Some(f) = &frame {
                     f.put(&mut c, x, y, at, py);
@@ -1099,8 +1121,20 @@ pub(crate) fn solid(img: &RgbImage) -> RgbaImage {
     RgbaImage::from_fn(img.width(), img.height(), |x, y| image::Pixel::to_rgba(img.get_pixel(x, y)))
 }
 
+/// Co leży pod drugim poziomem.
+#[derive(Clone, Copy)]
+enum Under<'a> {
+    Photo,
+    /// Zdjęcie z ramką, pełny prostokąt.
+    Framed,
+    /// Wyszarpana odbitka: ile jej zostało w każdym punkcie, od 0 do 255.
+    Torn(&'a [u8]),
+}
+
 struct Border {
     kind: FrameKind,
+    /// Odbitka pod spodem ma własny kształt, więc maska z prostą linią jest niepotrzebna.
+    torn: bool,
     board: [f32; 3],
     /// Cień przy krawędzi zdjęcia, żeby odbitka nie wyglądała na wyciętą.
     shade: f32,
@@ -1147,12 +1181,13 @@ impl Line {
     }
 }
 impl Border {
-    fn new(f: &Frame, m: [u32; 4], size: Size, full: (f32, f32), seed: u32, framed: bool) -> Self {
+    fn new(f: &Frame, m: [u32; 4], size: Size, full: (f32, f32), seed: u32, framed: bool, torn: bool) -> Self {
         let film = f.kind == FrameKind::Film;
         let band = m[0].max(m[1]).max(1) as f32;
         let along = full.0.max(full.1);
         Self {
             kind: f.kind,
+            torn,
             board: match f.color {
                 _ if film => [0.035, 0.032, 0.034],
                 FrameColor::White => [0.972, 0.97, 0.962],
@@ -1188,8 +1223,15 @@ impl Border {
         }
         // klisza nie ma brzegu u góry i na dole, więc zdjęcie musi tam dochodzić do końca
         let film = self.kind == FrameKind::Film;
-        let d = if film { px.min(s.w - px).min(py).min(s.h - py) } else { self.line.inside(px, py, s.w, s.h, self.round) };
-        let k = if film { f32::from(d > 0.0) } else { step(-self.line.soft, self.line.soft, d) };
+        let straight = film || self.torn;
+        let d = if straight {
+            // za rogiem odległość liczymy po łuku, bo inaczej cień ma tam skosy
+            let (ex, ey) = (px.min(s.w - px), py.min(s.h - py));
+            if ex < 0.0 && ey < 0.0 { -ex.hypot(ey) } else { ex.min(ey) }
+        } else {
+            self.line.inside(px, py, s.w, s.h, self.round)
+        };
+        let k = if straight { f32::from(d > 0.0) } else { step(-self.line.soft, self.line.soft, d) };
         let mut board = self.board;
         if self.kind == FrameKind::Film {
             let (along, across, wide) = if self.full.1 > self.full.0 { (y, x, self.full.0) } else { (x, y, self.full.1) };
@@ -1437,13 +1479,14 @@ mod tests {
 
     #[test]
     fn the_second_level_is_the_same_as_effects_on_a_finished_picture() {
-        let first = Effects { seed: 3, chips: Some(Chips::default()), dust: Some(Dust::default()), ..Effects::default() };
+        // wykruszone brzegi pod ramką mają osobny test, bo wychodzi spod nich kartka
+        let first = Effects { seed: 3, paper: Some(Paper::default()), dust: Some(Dust::default()), ..Effects::default() };
         let last = Over { grain: Some(Grain::default()), frame: Some(Frame::default()), glow: Some(Glow::default()), ..Over::default() };
         let both = Effects { over: Some(last), ..first };
         assert_eq!(done(&both, photo(600, 400)), done(&both.top().unwrap(), done(&first, photo(600, 400))));
         // odwrotna kolejność to inny obraz, a każdy poziom ma własny układ
         let turned =
-            Effects { seed: 3, chips: None, dust: None, grain: last.grain, frame: last.frame, glow: last.glow, over: Some(first.into()), ..Effects::default() };
+            Effects { seed: 3, paper: None, dust: None, grain: last.grain, frame: last.frame, glow: last.glow, over: Some(first.into()), ..Effects::default() };
         let (a, b) = (done(&both, photo(600, 400)), done(&turned, photo(600, 400)));
         assert!(a.dimensions() == b.dimensions() && a != b);
         let twice = Effects { over: Some(first.into()), ..first };
@@ -1460,6 +1503,25 @@ mod tests {
         // biała ramka na białej: na granicy leży cień
         let dark = (outer - 8..outer + 2).map(|x| out.get_pixel(x, 300).0[0]).min().unwrap();
         assert!(dark < 225 && out.get_pixel(4, 300).0[0] > 235, "{dark}");
+    }
+
+    #[test]
+    fn a_torn_print_shows_the_card_under_it() {
+        // odbitka i kartka mają różne kolory, więc widać, co wychodzi spod wykruszonego brzegu
+        let print = Frame { kind: FrameKind::Instant, ..Frame::default() };
+        let card = Frame { color: FrameColor::Black, width: 0.8, ..Frame::default() };
+        for seed in 0..4 {
+            let first = Effects { seed, chips: Some(Chips::default()), frame: Some(print), ..Effects::default() };
+            let e = Effects { over: Some(Over { frame: Some(card), ..Over::default() }), ..first };
+            let (out, (w, h)) = (done(&e, photo(900, 600)), first.first_size((900, 600)));
+            let [x0, y0, ..] = e.top().unwrap().own_margins(w, h);
+            let dark = |x: u32, y: u32| out.get_pixel(x0 + x, y0 + y).0.iter().all(|v| *v < 60);
+            // zaokrąglone rogi i większość samego brzegu to już kartka, a kawałek dalej jest papier odbitki
+            assert!([(1, 1), (w - 2, 1), (1, h - 2), (w - 2, h - 2)].into_iter().all(|(x, y)| dark(x, y)), "{seed}: rogi");
+            assert!((0..w).filter(|x| dark(*x, 0)).count() as u32 > w * 9 / 10, "{seed}: brzeg");
+            assert!((0..w).filter(|x| !dark(*x, 14)).count() as u32 > w * 8 / 10, "{seed}: papier");
+            assert!(!e.has_holes() && first.has_holes());
+        }
     }
 
     #[test]
