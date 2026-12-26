@@ -193,7 +193,8 @@ fn read_tiff<R: Read + Seek>(r: &mut R, base: u64) -> io::Result<Meta> {
                 0x829D => m.settings.aperture = t.ratio(e),
                 0x920A => m.settings.focal = t.ratio(e),
                 0x8827 => m.settings.iso = Some(t.num(e)).filter(|v| *v > 0),
-                0xA434 => m.lens = t.text(e).unwrap_or_default(),
+                // Canon wpisuje „1-65535mm”, gdy nie zna obiektywu
+                0xA434 => m.lens = t.text(e).ok().filter(|s| !s.contains("65535")).unwrap_or_default(),
                 0xA002 => wide = t.num(e),
                 0xA003 => high = t.num(e),
                 0x0201 => jo = t.num(e),
@@ -274,8 +275,13 @@ pub fn exif_for_copy(jpg: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
 /// Komentarz w pliku ze znakiem wodnym. Idzie za plikiem także po zmianie nazwy, folderu albo komputera.
 const SIGNED: &[u8] = b"PhotoSelector: znak wodny";
 
-/// Zapisuje w gotowym JPG, że ma znak wodny. Komentarz jest za danymi EXIF, bo te powinny być na początku pliku.
+/// Zapisuje w gotowym JPG, że ma znak wodny. Musi być ostatnim z komentarzy, bo czyta się tylko pierwszy za EXIF.
 pub fn note_sign(jpg: &mut Vec<u8>) {
+    comment(jpg, SIGNED);
+}
+
+/// Dodaje komentarz za danymi EXIF, bo te powinny być na początku pliku.
+pub fn comment(jpg: &mut Vec<u8>, text: &[u8]) {
     let (mut pos, mut to) = (2, 2);
     while let Some(&[0xFF, kind @ 0xE0..=0xEF, a, b]) = jpg.get(pos..pos + 4) {
         let end = pos + 2 + usize::from(u16::from_be_bytes([a, b]));
@@ -291,8 +297,8 @@ pub fn note_sign(jpg: &mut Vec<u8>) {
         }
         pos = end;
     }
-    let size = (SIGNED.len() as u16 + 2).to_be_bytes();
-    jpg.splice(to..to, [&[0xFF, 0xFE][..], &size, SIGNED].concat());
+    let size = (text.len() as u16 + 2).to_be_bytes();
+    jpg.splice(to..to, [&[0xFF, 0xFE][..], &size, text].concat());
 }
 
 /// Czy na pozycji `pos` jest komentarz o znaku wodnym.

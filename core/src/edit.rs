@@ -8,6 +8,7 @@ use crate::meta;
 use crate::scan::FileRef;
 use crate::sign::Sign;
 use crate::store::{Store, write};
+use crate::under::{Under, least, most};
 use crate::{lock, trashing};
 use image::{RgbImage, RgbaImage};
 use serde::{Deserialize, Serialize};
@@ -64,12 +65,18 @@ impl Edit {
     }
     /// Zdjęcie po poprawce, w dowolnym rozmiarze.
     pub fn apply(&self, img: RgbImage, kit: &Kit) -> Result<RgbImage, String> {
+        self.apply_with(img, kit, |_| ())
+    }
+    /// Jak `apply`, a `see` dostaje gotowe zdjęcie tuż przed efektami.
+    fn apply_with(&self, img: RgbImage, kit: &Kit, see: impl FnOnce(&RgbImage)) -> Result<RgbImage, String> {
         let mut img = match &self.crop {
             Some(c) => crop::cut(&img, c)?,
             None => img,
         };
         let size = img.dimensions();
-        img = self.look(img, kit.lut.as_deref(), None, 1.0);
+        img = self.tone(img, kit.lut.as_deref(), None);
+        see(&img);
+        img = self.effects.finish(img, 1.0);
         let (Some(s), Some(m)) = (&self.sign, &kit.sign) else { return Ok(img) };
         let [left, top, ..] = self.effects.margins(size.0, size.1);
         if img.dimensions() == size {
@@ -83,13 +90,17 @@ impl Edit {
     }
     /// Światło, kolor i efekty na gotowym kadrze. `map` to mapa okolicy tego kadru, jeśli już jest,
     /// a `zoom` większy niż 1 oznacza, że obraz jest wycinkiem zdjęcia.
-    pub fn look(&self, mut img: RgbImage, lut: Option<&Cube>, map: Option<&Around>, zoom: f32) -> RgbImage {
+    pub fn look(&self, img: RgbImage, lut: Option<&Cube>, map: Option<&Around>, zoom: f32) -> RgbImage {
+        self.effects.finish(self.tone(img, lut, map), zoom)
+    }
+    /// Poświata, światło i kolor, czyli wszystko przed resztą efektów.
+    fn tone(&self, mut img: RgbImage, lut: Option<&Cube>, map: Option<&Around>) -> RgbImage {
         let grade = self.color.grade(lut);
         // poświata zmienia jasne miejsca, a światło ma być takie samo z nią i bez niej
         let own = (self.effects.glow.is_some() && map.is_none() && (self.light != Light::default() || self.color.clarity != 0.0)).then(|| Around::new(&img));
         self.effects.glow(&mut img);
         light::develop_with(&mut img, &self.light, &grade, map.or(own.as_ref()));
-        self.effects.finish(img, zoom)
+        img
     }
     /// Wycinek `area` tego, co dałoby `look` na całym zdjęciu, punkt w punkt.
     pub fn look_part(&self, all: &Whole, lut: Option<&Cube>, area: [u32; 4]) -> RgbImage {
@@ -106,14 +117,40 @@ impl Edit {
         }
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         let (img, icc) = analyze::upright(&bytes)?;
-        let img = self.apply(img, kit)?;
+        let old = Under::read(&bytes, img.dimensions());
+        let mut under = Under::default();
+        let img = self.apply_with(img, kit, |photo| under = self.under(photo, old))?;
         let exif = meta::exif_for_copy(&bytes, img.width(), img.height());
         let mut out = analyze::encode_copy(&img, icc.as_deref(), exif.as_deref())?;
+        under.write(&mut out);
         // znak z poprawianego pliku zostaje na zdjęciu, więc i wiadomość o nim
         if self.sign.is_some() || meta::read(path).is_ok_and(|m| m.signed) {
             meta::note_sign(&mut out);
         }
         Ok(out)
+    }
+    /// Notatka dla oceny: co jest zdjęciem, a co efektem. `old` to notatka z pliku, który poprawiamy.
+    fn under(&self, photo: &RgbImage, old: Option<Under>) -> Under {
+        let effects = Effects { glow: None, ..self.effects };
+        if effects.is_none() && old.is_none() {
+            // też notatka: nic nie dodano, więc nie trzeba porównywać z oryginałem
+            let (w, h) = photo.dimensions();
+            return Under { size: [w, h], photo: [0, 0, w, h], ..Under::default() };
+        }
+        let ((w, h), [left, top, right, low]) = (photo.dimensions(), self.effects.margins(photo.width(), photo.height()));
+        // po kadrowaniu nie wiadomo, gdzie jest dawna ramka, więc całe zdjęcie jest zdjęciem
+        let [x, y, pw, ph] = old.filter(|u| u.size == [w, h] && self.crop.is_none_or(|c| c == Crop::FULL)).map_or([0, 0, w, h], |u| u.photo);
+        let (sharp, face, noise) =
+            if [pw, ph] == [w, h] { analyze::rate(photo) } else { analyze::rate(&image::imageops::crop_imm(photo, x, y, pw, ph).to_image()) };
+        let grain = effects.grain_noise(w, h);
+        let clean = most(noise, old.and_then(|u| u.noise));
+        Under {
+            size: [w + left + right, h + top + low],
+            photo: [x + left, y + top, pw, ph],
+            sharp: least(Some(sharp), old.and_then(|u| u.sharp)),
+            face: least(face, old.and_then(|u| u.face)),
+            noise: clean.map(|v| v.hypot(grain)).or((grain > 0.0).then_some(grain)),
+        }
     }
     /// Zapisuje poprawioną kopię obok oryginału i zwraca jej ścieżkę. Oryginału nie zmienia.
     pub fn save(&self, path: &Path, kit: &Kit) -> Result<PathBuf, String> {
@@ -307,6 +344,52 @@ mod tests {
                 assert!(e.look_part(&all, None, area) == image::imageops::crop_imm(&whole, x, y, aw, ah).to_image(), "{area:?} {e:?}");
             }
         }
+    }
+
+    #[test]
+    fn effects_do_not_make_a_photo_sharper_or_cleaner() {
+        let dir = std::env::temp_dir().join(format!("photoselector-pod-efektami-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.jpg");
+        // miękkie zdjęcie z delikatnym szumem, na którym rysy i ramka byłyby najostrzejsze
+        let img = RgbImage::from_fn(1200, 800, |x, y| {
+            let v = 120.0 + 45.0 * (x as f32 / 60.0).sin() * (y as f32 / 170.0).cos() + ((x * 7919 + y * 104_729) % 5) as f32;
+            image::Rgb([v as u8; 3])
+        });
+        std::fs::write(&path, analyze::encode_copy(&img, None, None).unwrap()).unwrap();
+        let rated = |p: &Path| analyze::analyze(p, false).unwrap().info;
+        let before = rated(&path);
+        let save = |from: &Path, e: Effects| Edit { effects: e, ..Edit::default() }.save(from, &Kit::default()).unwrap();
+        let frame = Some(Frame { kind: FrameKind::Instant, ..Frame::default() });
+        let framed = rated(&save(&path, Effects { frame, dust: Some(Default::default()), chips: Some(Default::default()), ..Effects::default() }));
+        assert!(framed.sharp <= before.sharp && (framed.noise.unwrap() - before.noise.unwrap()).abs() < 0.5, "{framed:?}");
+        assert!(framed.photo.is_some_and(|p| p[2..] == [1200, 800]) && framed.width > 1200 && before.photo.is_none());
+        // ziarno to szum, także pod ramką i po następnej poprawce tej samej kopii
+        let grain = save(&path, Effects { grain: Some(Grain { amount: 1.0, ..Grain::default() }), frame, ..Effects::default() });
+        let again = save(&grain, Effects { frame, ..Effects::default() });
+        for a in [rated(&grain), rated(&again)] {
+            assert!(a.sharp <= before.sharp && a.noise.unwrap() > before.noise.unwrap() + 3.0 && a.photo.is_some_and(|p| p[2..] == [1200, 800]), "{a:?}");
+        }
+        // kopia z dawnej wersji nie ma notatki, więc zapamiętana ocena liczy się raz jeszcze, z oryginałem dla porównania
+        let mut old = std::fs::read(&grain).unwrap();
+        let at = old.windows(7).position(|w| w == b"efekty ").unwrap();
+        old[at] = b'X';
+        std::fs::write(&grain, old).unwrap();
+        let store = Store::new(dir.join("dane")).unwrap();
+        let shot = |p: &Path| FileRef { rel: p.file_name().unwrap().to_string_lossy().into_owned(), size: 1, mtime: 1 };
+        let stale = |p: &Path| {
+            store.analysis(&dir, &shot(p)).unwrap();
+            let file = dir.join("dane/cache").join(crate::store::VERSION.to_string()).join(store.stamp(&dir, &shot(p))).with_extension("json");
+            let text = std::fs::read_to_string(&file).unwrap().replace("\"apart\":true", "\"apart\":false").replace("\"sharp\":", "\"sharp\":99.0,\"_\":");
+            std::fs::write(&file, text).unwrap();
+            store.analysis(&dir, &shot(p)).unwrap()
+        };
+        let a = stale(&grain);
+        assert!(a.sharp <= before.sharp && a.noise.unwrap() > before.noise.unwrap() + 3.0 && a.photo == rated(&grain).photo && a.photo.is_some(), "{a:?}");
+        // zwykłe zdjęcia nie są liczone od nowa
+        assert_eq!(stale(&path).sharp, 99.0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

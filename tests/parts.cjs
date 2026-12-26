@@ -1,6 +1,6 @@
 // Wspólne dla testów okna: części idą równolegle, ale nie więcej niż pół liczby rdzeni.
 // Na słabszym komputerze (GitHub ma 4 rdzenie) kilkanaście okien naraz przekraczało czas oczekiwania.
-const os = require('os');
+const os = require('node:os');
 
 /** Ile czekać na element. Udany test nigdy tyle nie czeka, więc długi czas niczego nie spowalnia. */
 exports.WAIT = 20000;

@@ -66,6 +66,8 @@ function overall(a) {
 /**
  * Temat zdjęcia bez ludzi to miejsce, wokół którego skupiają się szczegóły, a korekta koloru zmienia ich siłę.
  * Wersja o tych samych wymiarach ma ten sam kadr, więc bierze temat z oryginału i tyle samo punktów.
+ * Większa od oryginału jest tylko kopia z ramką. Kopie zapisane do 0.10.1 nie mówią, gdzie leży w nich zdjęcie,
+ * więc papier ramki uchodził za brak szumu, a rysy za ostrość. Ich wynik nie może być lepszy niż oryginału.
  */
 function steady(id) {
   const a = S.info[id], x = S.shots[id];
@@ -73,7 +75,13 @@ function steady(id) {
   let base = x.name;
   while ((base = COPY.exec(base)?.[1])) {
     const o = S.shots.find(y => y.name.toLowerCase() === base.toLowerCase()), b = o && S.info[o.id];
-    if (b?.spot && b.width === a.width && b.height === a.height) a.spot = b.spot;
+    if (!b?.spot) continue;
+    const [w, h] = a.photo ? a.photo.slice(2) : [a.width, a.height], [bw, bh] = b.photo ? b.photo.slice(2) : [b.width, b.height], old = !a.photo && !b.photo && w >= bw && h >= bh && w + h > bw + bh;
+    if (old || w === bw && h === bh) a.spot = b.spot;
+    if (old) {
+      for (const by of ['sharp', 'face', 'clarity']) if (a[by] != null && b[by] != null) a[by] = Math.min(a[by], b[by]);
+      if (a.noise != null && b.noise != null) a.noise = Math.max(a.noise, b.noise);
+    }
   }
   a.steady = S.info.every(Boolean);
   return a;
@@ -290,7 +298,9 @@ const settings = ({ focal, aperture, exposure, iso } = {}) => [focal && Math.rou
 
 /** Linie wybranego wzorca i punkt, który program uznał za temat zdjęcia. */
 function guides(id) {
-  const at = GUIDES[S.pattern] ?? GUIDES.thirds, cols = [...at, 1].map((v, i) => v - (at[i - 1] ?? 0) + 'fr').join(' '), spot = !reshaped(id) && S.info[id]?.spot;
+  const at = GUIDES[S.pattern] ?? GUIDES.thirds, cols = [...at, 1].map((v, i) => v - (at[i - 1] ?? 0) + 'fr').join(' '), a = S.info[id], [l, t, w, h] = a?.photo ?? [0, 0, a?.width, a?.height],
+    // temat jest podany względem samego zdjęcia, a obraz może mieć ramkę
+    spot = !reshaped(id) && a?.spot && [(l + a.spot[0] * w) / a.width, (t + a.spot[1] * h) / a.height];
   return `<div class="thirds" style="grid-template:${cols}/${cols}">${'<i></i>'.repeat((at.length + 1) ** 2)}</div>${spot ? `<div class="spot" style="left:${spot[0] * 100}%;top:${spot[1] * 100}%"></div>` : ''}`;
 }
 

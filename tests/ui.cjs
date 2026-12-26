@@ -1073,6 +1073,16 @@ async function extras(browser) {
     const r = S.shots.map(x => Math.round(score(x.id, 'comp')));
     [S.shots, S.info] = old; return [r[1] - r[0], r[2] - r[0], r[3] === r[0]];
   }), [0, 0, false]);
+  // ramka i rysy nie robią zdjęcia ostrzejszym ani czystszym: dawna kopia nie wygrywa z oryginałem, a nowa mówi, gdzie leży zdjęcie
+  assert.deepEqual(await page.evaluate(() => {
+    const old = [S.shots, S.info], a = { ...S.info[0], width: 600, height: 400, sharp: 54, face: null, clarity: 72, noise: 2.3, spot: [.46, .39], steady: false };
+    const framed = { ...a, width: 700, height: 500, sharp: 58, clarity: 98, noise: .1, spot: [.4, .33] };
+    S.shots = ['X', 'X_korekta', 'X_korekta2'].map((name, id) => ({ ...old[0][0], id, name, raw: null }));
+    S.info = [a, framed, { ...framed, sharp: 53, clarity: 50, noise: 6, photo: [50, 20, 600, 400] }];
+    const all = [1, 2].map(i => ['sharp', 'clarity', 'noise'].map(by => score(i, by)).concat(score(i, 'comp') === score(0, 'comp')));
+    const at = document.createElement('div'); at.innerHTML = guides(2); const spot = at.querySelector('.spot').style.left;
+    [S.shots, S.info] = old; return [...all, Math.round(parseFloat(spot))];
+  }), [[54, 72, 2.3, true], [53, 50, 6, true], 47]);
   await page.evaluate(() => { S.use.comp = false; render(); });
   // wybór stylu, zanim program dobierze światło, niczego nie gubi, a zapis czeka na światło
   await page.evaluate(() => { window.slow = true; window.fail = true; });

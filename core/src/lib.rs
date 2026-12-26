@@ -22,6 +22,7 @@ pub mod steps;
 pub mod store;
 pub mod transfer;
 pub mod trashing;
+pub mod under;
 
 /// Obraz w pamięci, używany też przez okno programu.
 pub use image::{Rgb, RgbImage, imageops};

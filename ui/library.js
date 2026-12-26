@@ -52,7 +52,7 @@ function span(a, b) {
 
 function digest(d) {
   const old = new Map(B.sessions.map(s => [s.id, s]));
-  Object.assign(B, { places: d.places, main: d.main ?? null, cams: d.cams, lenses: d.lenses, errors: d.errors, all: d });
+  Object.assign(B, { places: d.places, main: d.main ?? null, cams: d.cams, lenses: d.lenses.map(x => x.includes('65535') ? '' : x), errors: d.errors, all: d });
   B.sessions = d.sessions.map(s => {
     const place = d.places[s.place], up = s.root === place.path ? [] : chain(place.path, s.root).slice(0, -1);
     return { ...s, name: nameOf(s.root), offline: place.offline, gone: place.gone, up, dir: up.at(-1) ?? '', photos: [], out: [], raws: [], spared: 0, lone: 0, keep: 0, edit: 0, drop: 0, kinds: 0, camSet: new Set(), first: Infinity, end: -Infinity };

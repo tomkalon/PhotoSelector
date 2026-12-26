@@ -2,6 +2,7 @@
 //!
 //! Podpis (`signature`) opiera się na `crates/pipeline/src/cull.rs` z projektu LightCraft
 //! (MIT OR Apache-2.0, © 2026 ArtCraft Team and the LightCraft contributors), zmieniony tutaj.
+use crate::under::{self, Under, most};
 use crate::{crop, faces, light, meta};
 use fast_image_resize as fir;
 use image::{DynamicImage, ImageDecoder, RgbImage, codecs::jpeg::JpegDecoder, metadata::Orientation};
@@ -47,6 +48,12 @@ pub struct Analysis {
     pub cut: u32,
     #[serde(default)]
     pub spot: [f32; 2],
+    /// Gdzie w pliku z ramką leży samo zdjęcie: od lewej, od góry, szerokość i wysokość.
+    #[serde(default)]
+    pub photo: Option<[u32; 4]>,
+    /// Czy efekty kopii są już odróżnione od zdjęcia. Oceny kopii sprzed 0.10.2 liczymy przez to raz jeszcze.
+    #[serde(default)]
+    pub apart: bool,
     #[serde(default)]
     pub sig: Vec<f32>,
     /// Mały kolorowy obrazek do łączenia w serie, patrz `alike`.
@@ -632,8 +639,31 @@ pub struct Analyzed {
     pub view: Option<Vec<u8>>,
 }
 
+/// Obraz w rozmiarze, na którym mierzymy ostrość.
+fn measured(rgb: &RgbImage) -> Gray {
+    let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+    let k = (EDGE as f64 / w.max(h) as f64).min(1.0);
+    shrink_gray(rgb, ((w as f64 * k) as usize).max(1), ((h as f64 * k) as usize).max(1))
+}
+
+/// Ostrość, ostrość twarzy i szum ustawionego prosto zdjęcia, liczone tak samo jak w [`analyze`].
+pub fn rate(rgb: &RgbImage) -> (f32, Option<f32>, Option<f32>) {
+    let g = measured(rgb);
+    let (sharp, floor) = sharpness_and_floor(&g);
+    let (w, h) = faces::input_size(rgb.width(), rgb.height());
+    let small = match screen(rgb) {
+        Ok(Some(v)) => shrink_rgb(&v, w, h),
+        _ => shrink_rgb(rgb, w, h),
+    };
+    (sharp, faces::look(&small, &g, 1, floor).unwrap_or_default().sharp, noise_rgb(rgb))
+}
+
 pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
-    let Loaded { rgb, o, icc } = load(path, &meta::jpg_bytes(path).map_err(|e| e.to_string())?)?;
+    let bytes = meta::jpg_bytes(path).map_err(|e| e.to_string())?;
+    let Loaded { mut rgb, o, icc } = load(path, &bytes)?;
+    // program zapisuje kopie już ustawione prosto
+    let under = if o == 1 { Under::read(&bytes, rgb.dimensions()).or_else(|| under::guess(path, &rgb)) } else { None };
+    drop(bytes);
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     let view = screen(&rgb)?;
     // rozmiar dla ustawionego prosto, a zmniejszamy jeszcze przed obrotem
@@ -643,19 +673,33 @@ pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
     } else {
         faces::input_size(w as u32, h as u32)
     };
-    let small = turn(shrink_rgb(view.as_ref().unwrap_or(&rgb), iw, ih).into(), o);
+    let mut small = turn(shrink_rgb(view.as_ref().unwrap_or(&rgb), iw, ih).into(), o);
     let view = view.filter(|_| with_view).map(|v| encode_view(v, icc.as_deref(), o)).transpose()?;
     let thumb = encode(&small.thumbnail(THUMB, THUMB).into_rgb8(), icc.as_deref(), None, 82, jpeg_encoder::SamplingFactor::F_2_2)?;
-    let noise = noise_rgb(&rgb);
-    let k = (EDGE as f64 / w.max(h) as f64).min(1.0);
-    let g = shrink_gray(&rgb, ((w as f64 * k) as usize).max(1), ((h as f64 * k) as usize).max(1));
-    drop(rgb);
+    let mut g = measured(&rgb);
     let (cols, rows) = if h > w { (8, 12) } else { (12, 8) };
-    let (sharp, floor, map) = sharpness_map(&g, cols, rows);
+    // mapa leży na całym obrazie, a oceniamy samo zdjęcie, bez ramki
+    let (mut sharp, mut floor, map) = sharpness_map(&g, cols, rows);
+    let hist = histogram(&g);
+    let framed = under.filter(Under::framed).map(|u| u.photo);
+    if let Some([x, y, w, h]) = framed {
+        rgb = image::imageops::crop_imm(&rgb, x, y, w, h).to_image();
+        g = measured(&rgb);
+        (sharp, floor) = sharpness_and_floor(&g);
+        let (sw, sh) = faces::input_size(w, h);
+        small = shrink_rgb(&rgb, sw, sh).into();
+    }
+    let mut noise = noise_rgb(&rgb);
+    drop(rgb);
     let map = image::GrayImage::from_raw(cols as u32, rows as u32, map).map(|m| turn(m.into(), o).into_luma8()).unwrap_or_default();
     // bez modelu ocena nadal ma sens, a jego awarię zgłasza `faces::check` przy starcie
     let small = small.into_rgb8();
-    let look = faces::look(&small, &g, o, floor).unwrap_or_default();
+    let mut look = faces::look(&small, &g, o, floor).unwrap_or_default();
+    if let Some(u) = under {
+        sharp = sharp.min(u.sharp.unwrap_or(100.0));
+        look.sharp = look.sharp.map(|v| v.min(u.face.unwrap_or(100.0)));
+        noise = most(noise, u.noise);
+    }
     let framing = crop::framing(&small, &look.found);
     let need = light::Scene::with(&small, &look.found, noise).need();
     let (expo, blown, crushed) = exposure(&g, need);
@@ -673,6 +717,8 @@ pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
         tilt: framing.tilt,
         cut: framing.cut,
         spot: framing.spot,
+        photo: framed,
+        apart: true,
         noise,
         blown,
         crushed,
@@ -680,7 +726,7 @@ pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
         height: h as u32,
         sig,
         look: crate::alike::look(&thumb),
-        hist: histogram(&g),
+        hist,
         map_cols: map.width(),
         map: map.into_raw(),
     };

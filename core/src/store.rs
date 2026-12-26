@@ -306,8 +306,12 @@ impl Store {
     /// Ocena z pamięci podręcznej albo policzona teraz.
     pub fn analysis(&self, root: &Path, f: &FileRef) -> Result<Analysis, String> {
         let (js, th) = (self.key(root, f).with_extension("json"), self.thumb(root, f));
+        let copy = Path::new(&f.rel).file_stem().is_some_and(|s| crate::crop::original(&s.to_string_lossy()).is_some());
         let saved = || {
             let mut a: Analysis = starts_as_jpg(&th).then(|| std::fs::read(&js).ok().and_then(|b| serde_json::from_slice(&b).ok())).flatten()?;
+            if copy && !a.apart {
+                return None;
+            }
             // oceny sprzed 0.5.2 nie mają obrazka do serii, a miniatura wystarczy, żeby go dorobić
             if a.look.is_empty() {
                 a.look = alike::look(&std::fs::read(&th).unwrap_or_default());

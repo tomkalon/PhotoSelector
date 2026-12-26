@@ -792,6 +792,21 @@ impl Effects {
         let [left, top, right, low] = self.margins(w, h);
         self.finish_part(&img, [0, 0], (w, h), [0, 0, w + left + right, h + top + low], zoom)
     }
+    /// Ile szumu dodaje ziarno na zdjęciu `w` × `h`, w skali 0–255. Mierzone na szarym polu, bo ziarno jest
+    /// grubsze od punktu i zwykły pomiar szumu prawie go nie widzi.
+    pub fn grain_noise(&self, w: u32, h: u32) -> f32 {
+        const GREY: u8 = 118;
+        let only = Self { seed: self.seed, grain: self.grain, ..Self::default() };
+        let (pw, ph) = (w.min(384), h.min(384));
+        if only.is_flat() || pw == 0 || ph == 0 {
+            return 0.0;
+        }
+        let from = [(w - pw) / 2, (h - ph) / 2];
+        let img = only.finish_part(&RgbImage::from_pixel(pw, ph, image::Rgb([GREY; 3])), from, (w, h), [from[0], from[1], pw, ph], 1.0);
+        let v: Vec<f32> = img.as_raw().as_chunks::<3>().0.iter().map(|p| luma(p) * 255.0).collect();
+        let mean = v.iter().sum::<f32>() / v.len() as f32;
+        (v.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / v.len() as f32).sqrt()
+    }
     /// Czy po kolorze nie ma już nic do nałożenia.
     fn is_flat(&self) -> bool {
         Self { seed: 0, glow: None, ..*self } == Self::default()

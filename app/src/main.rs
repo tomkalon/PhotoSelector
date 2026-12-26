@@ -194,6 +194,8 @@ struct Score {
     tilt: f32,
     cut: u32,
     spot: [f32; 2],
+    /// Samo zdjęcie w pliku z ramką.
+    photo: Option<[u32; 4]>,
 }
 
 /// Dane do wykresów, pobierane tylko dla zdjęć na ekranie.
@@ -379,6 +381,7 @@ fn snapshot(level: u8, app: Shared) -> Option<Snapshot> {
                     tilt: a.tilt,
                     cut: a.cut,
                     spot: a.spot,
+                    photo: a.photo,
                     noise: a.noise,
                     clarity: a.clarity(),
                     width: a.width,
