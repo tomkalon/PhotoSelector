@@ -233,7 +233,7 @@ figure{margin:0;flex:1;position:relative;container-type:size}
 .sig .tag svg{display:inline-block;vertical-align:-3px;margin-right:6px}
 /* bez napisów zostaje tylko kółko z decyzją */
 .nocaps #board :is(.cap,.foot,.tag:not(.drop,.edit,.keep)){display:none}
-.nocaps #board .badges .tag{width:32px;padding:0;justify-content:center;font-size:0}
+.nocaps #board .badges .tag{gap:0;width:32px;padding:0;justify-content:center;font-size:0}
 .nocaps #board .tag svg{margin:0}
 .tag.letter{padding:0;width:32px;justify-content:center}.tag.letter svg{margin:0}
 .tools{position:absolute;right:14px;top:14px;max-width:calc(100% - 28px);backdrop-filter:blur(20px) saturate(1.4);cursor:default}
@@ -450,14 +450,15 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 /* Style zdjęcia: te same kafelki co propozycje kadrów, a obrazki są w jednym pliku, jeden pod drugim. */
 #looks{display:flex;gap:16px;padding:15px 18px 11px;border-radius:26px}
 #lookTiles{--tall:clamp(76px,13vh,190px);--least:78px;position:relative;flex:1;min-width:0;display:flex;align-items:flex-start;gap:12px;margin:-4px;padding:4px;overflow-x:auto;scrollbar-width:thin}
-#lookKinds{flex:none;display:grid;grid-template:1fr 1fr/108px 108px;gap:8px;padding-bottom:4px}
-#lookKinds button{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border-radius:14px;background:rgba(255,255,255,.1);font-weight:700}
+#lookKinds{flex:none;display:grid;grid-template:1fr 1fr/repeat(3,95px);gap:7px;padding-bottom:4px}
+#lookKinds button{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;border-radius:14px;background:rgba(255,255,255,.1);font-weight:700}
 #lookKinds button:hover:enabled{box-shadow:var(--hover)}#lookKinds [aria-pressed=true]{background:#fff;color:var(--ink)}
 #lookKinds button:focus-visible{outline:2px solid #fff;outline-offset:2px}#lookKinds svg{width:19px;height:19px}
 #lookKinds i{position:absolute;right:-5px;top:-5px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:var(--keep);color:#0d2a1d;font-size:11px;font-style:normal;font-weight:800;line-height:19px;text-align:center}
 #lookTiles .cell{position:relative;flex:1 1 0;min-width:var(--least);max-width:calc(var(--q)*var(--tall))}
-#looks :is([data-look],[data-fx],[data-preset]){display:block;width:100%;height:auto;padding:0;background:none;color:#dcdee2;font-size:13px;font-weight:600;text-align:left}
+#looks :is([data-look],[data-fx],[data-preset],[data-back]){display:block;width:100%;height:auto;padding:0;background:none;color:#dcdee2;font-size:13px;font-weight:600;text-align:left}
 #looks .shot{display:grid;place-items:center;aspect-ratio:var(--q);margin-bottom:8px;border-radius:12px;background:#26282e 0 0/100% auto no-repeat;box-shadow:0 0 0 1px rgba(255,255,255,.14)}
+#looks .add button{display:block;width:100%;height:auto;padding:0;background:none;color:#dcdee2;font-size:13px;font-weight:600;text-align:left}#looks .add .shot{background:rgba(255,255,255,.06)}#looks .add button:hover .shot{background:rgba(255,255,255,.14)}#looks .add svg{width:22px;height:22px}#looks .add button:focus-visible{outline:none}#looks .add button:focus-visible .shot{outline:2px solid #fff;outline-offset:3px}
 #looks .name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-right:-10px;overflow:hidden;line-height:1.25;overflow-wrap:break-word}
 #lookTiles button:hover .shot{box-shadow:0 0 0 2px rgba(255,255,255,.5)}
 #lookTiles .cell:last-child .name{margin-right:0}
@@ -495,7 +496,7 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 #looks.low .fold{padding-bottom:4px;border-radius:13px}#looks.low .fold .tab{height:25px}#looks.low .fold .tab button{height:22px;font-size:12px}
 #looks.low .grouped>.cell{padding-top:25px}
 #looks.low :is([data-forget],.tick){right:3px;top:3px;width:22px;height:22px}#looks.low .grouped>.cell [data-forget]{top:28px}
-#looks.low #lookKinds{gap:6px;align-content:center;grid-template:36px 36px/104px 104px}#looks.low #lookKinds button{min-height:0;border-radius:12px;font-size:13px}
+#looks.low #lookKinds{gap:6px;align-content:center;grid-template:36px 36px/repeat(3,93px)}#looks.low #lookKinds button{min-height:0;border-radius:12px;font-size:13px}
 #looks.low #lookView{grid-template-columns:34px 34px;gap:6px}#looks.low #lookView button{width:34px;height:36px}
 #lookTiles [aria-pressed=true]{color:#fff;font-weight:800}#lookTiles [aria-pressed=true] .shot{box-shadow:0 0 0 3px #fff}
 #lookTiles button:focus-visible{outline:none}#lookTiles button:focus-visible .shot{outline:2px solid #fff;outline-offset:4px}
@@ -509,7 +510,7 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 /* Ustawienia efektu i presetu. */
 #lookPanel,#fxAll{display:grid;gap:12px}#fxAll[inert]{opacity:.4}
 #light .fxOn{align-items:center;height:40px;padding:0 14px;border-radius:14px;background:rgba(255,255,255,.08);cursor:pointer}#light .twin:has(>#lightAuto[hidden]){grid-template-columns:1fr}
-#light .modes.fit{grid-template-columns:repeat(auto-fit,minmax(98px,1fr))}#light .modes.fit .h{overflow:hidden;font-size:13px}#light .modes.fit [data-fxkind=emulsion]{grid-column:span 2}
+#light .modes.fit{grid-template-columns:repeat(auto-fit,minmax(98px,1fr))}#light .modes.fit .h{overflow:hidden;font-size:13px}#light .modes.fit [data-fxkind=emulsion]{grid-column:span 2}#light .modes.fit:has([data-fxkind=instant]){grid-template-columns:1fr 1fr}
 #light .only{display:grid}#light .only .soft{height:40px}
 .zero::-webkit-slider-runnable-track{background:#44464e!important}
 .partsOf{display:flex;flex-wrap:wrap;gap:6px}.partsOf button{height:34px;padding:0 13px;border-radius:17px;background:rgba(255,255,255,.1);font-weight:600}
@@ -552,12 +553,15 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 #light #colorWhy{gap:2px;min-height:65px;align-content:start}#colorPick{font-size:18px;letter-spacing:-.015em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #colorSlides,#colorRest{display:grid;gap:3px}
 /* Dwa LUT-y naraz: sposób łączenia, a pod nim oba wybrane. Podświetlony jest ten, który zmienia klik w pasku. */
-#lutPair{display:grid;gap:8px;margin-bottom:12px}#light #lutJoin button{height:34px;font-size:14px}#lutJoin button:disabled{opacity:.45;pointer-events:none}
-#lutTwo{display:grid;grid-template-columns:minmax(0,1fr) 34px minmax(0,1fr);gap:6px}#lutTwo[hidden],#lutTwo.mix #lutSwap{display:none}#lutTwo.mix{grid-template-columns:repeat(2,minmax(0,1fr))}
-#lutTwo button{display:flex;align-items:center;gap:8px;height:38px;padding:0 12px 0 8px;border-radius:19px;background:rgba(255,255,255,.1);font-weight:600}
-#lutTwo button:hover{box-shadow:var(--hover)}#lutTwo span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#lutTwo b,#lookTiles .cell:not([data-nth=""])[data-nth]::before{flex:none;min-width:22px;height:22px;border-radius:11px;background:var(--keep);color:#0d2a1d;font-size:12px;font-weight:800;line-height:22px;text-align:center}
-#lutTwo [aria-pressed=true]{background:#fff;color:var(--ink)}#lutTwo #lutSwap{justify-content:center;padding:0}#lutSwap svg{width:18px;height:18px}
+/* Wiersze z numerami: LUT-y i poziomy efektów. */
+#light #lutJoin{grid-template-columns:3fr 2fr;margin-bottom:12px}#light .next{background:var(--keep);color:#0d2a1d}#light .next svg{width:18px;height:18px}#light .next[aria-pressed=true]{background:rgba(134,227,184,.22);color:var(--keep)}
+#light :is(.next,#lutJoin .soft):disabled{background:rgba(255,255,255,.12);color:inherit;opacity:.45}#lookPanel hr{width:100%;height:1px;margin:2px 0;border:0;background:rgba(255,255,255,.12)}
+#layers{display:grid;gap:6px;margin-bottom:8px}#layers[hidden]{display:none}#layers p{margin:4px 0}
+.layer{display:flex;align-items:center;border-radius:18px;background:rgba(255,255,255,.1)}.layer.on{background:#fff;color:var(--ink)}.layer.held{position:relative;z-index:1;box-shadow:0 12px 32px rgba(0,0,0,.5);cursor:grabbing}
+.layer:not(.on):hover{background:rgba(255,255,255,.16)}.layer [data-slot]{flex:1;display:flex;align-items:center;gap:10px;min-width:0;padding:8px 0 8px 12px;background:none;color:inherit;text-align:left;touch-action:none}
+.layer .shot{flex:none;width:52px;height:38px;border-radius:9px;background:#26282e;box-shadow:0 0 0 1px rgba(255,255,255,.14)}.layer .txt{display:grid;min-width:0;line-height:1.3}.layer :is(strong,small){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.layer small{font-size:13px;opacity:.72}
+.layer [data-unslot]{flex:none;display:grid;place-items:center;width:44px;height:44px;background:none;color:inherit;opacity:.75}.layer [data-unslot]:hover{opacity:1}.layer [data-unslot] svg{width:16px;height:16px}.layer button:focus-visible{outline:2px solid var(--edit);outline-offset:-2px;border-radius:16px}
+.layer b,#lookTiles .cell:not([data-nth=""])[data-nth]::before{flex:none;min-width:22px;height:22px;border-radius:11px;background:var(--keep);color:#0d2a1d;font-size:12px;font-weight:800;line-height:22px;text-align:center}
 #lookTiles .cell:not([data-nth=""])[data-nth]::before{content:attr(data-nth);box-sizing:border-box;position:absolute;z-index:1;left:6px;top:6px;padding:0 5px;pointer-events:none}#lookTiles.grouped>.cell:not([data-nth=""])[data-nth]::before{top:40px}
 /* Przycisk z listą: lewa część działa od razu, a prawa, za cienką kreską, otwiera resztę */
 .split{display:flex;min-width:0;height:40px;gap:1px;border-radius:20px}

@@ -107,6 +107,7 @@ const GROUPS = {
   mark: ['Oznaczenie', () => Object.entries(LABELS), (p, v) => p.mark === v],
   fav: ['Ulubione', null, p => p.fav],
   open: ['Niedokończone', null, p => p.s.left > 0],
+  kind: ['Wersje', null, (p, v) => suits(v, p, p.look)],
   date: ['Data', () => [[thisMonth(), 'Ten miesiąc'], ...[...new Set(B.photos.map(p => p.ym.slice(0, 4)))].sort().reverse().map(y => [y + '-', y])], (p, v) => p.ym.startsWith(v)],
   lens: ['Obiektyw', () => B.lenses.filter(Boolean).sort().map(x => [x, x]), (p, v) => p.lens === v],
   dir: ['Folder', () => folders().map(x => [x, nameOf(x)]), (p, v) => within(p.s.dir, v)],
@@ -171,14 +172,16 @@ function sorter() {
 }
 function filters() {
   const options = k => `<span class="opts"><b>${GROUPS[k][0]}</b>${GROUPS[k][1]().map(([v, t]) => option(`filter:${k}:${v}`, t, B.f[k] === v)).join('')}</span>`;
-  // tylko wtedy, gdy na ekranie jest co zwijać
-  const versions = () => B.kin.size ? `<span class="chip"><button class="h" data-a="menu:versions" aria-expanded="${B.menu === 'versions'}">${icon('pile')}Wersje</button>${B.menu === 'versions' ? `<span class="pop"><span class="opts"><b>Oryginały i kopie</b>${option('foldall:1', 'Zwiń wszystko', V.all && !V.except.size)}${option('foldall:', 'Rozwiń wszystko', !V.all && !V.except.size)}</span></span>` : ''}</span>` : '';
+  const versions = () => {
+    const on = B.f.kind ?? '', open = B.menu === 'versions', list = (B.view === 'drops' ? B.drops : B.photos).filter(p => passes(p, 'kind')), n = Object.fromEntries(Object.keys(PICKS).map(k => [k, list.filter(p => suits(k, p, p.look)).length]));
+    return !on && !n.copy ? '' : `<span class="chip${on ? ' on' : ''}"><button class="h" data-a="menu:versions" aria-expanded="${open}">${icon('pile')}${on ? PICKS[on] : 'Wersje'}</button>${on ? `<button class="x" ${act('unfilter:kind', 'Pokaż wszystkie zdjęcia')}>${icon('drop')}</button>` : ''}${open ? versionMenu(on, n, B.kin.size > 0, k => `data-a="${k ? 'only:' + k : 'unfilter:kind'}"`, v => `data-a="foldall:${v}"`) : ''}</span>`;
+  };
   const chip = k => {
     const on = k in B.f, [title, list] = GROUPS[k], open = B.menu === k;
     return `<span class="chip${on ? ' on' : ''}"><button class="h" data-a="${list && k !== 'dir' ? 'menu:' + k : k === 'dir' ? 'dirs' : 'filter:' + k + ':1'}" aria-pressed="${on}">${icon(k)}${esc(on && list ? list().find(x => x[0] === B.f[k])?.[1] ?? B.f[k] : title)}</button>${on ? `<button class="x" ${act('unfilter:' + k, 'Wyłącz filtr ' + title)}>${icon('drop')}</button>` : ''}${open ? `<span class="pop">${options(k)}</span>` : ''}</span>`;
   };
   const extra = ['date', 'lens', 'score'], kinds = `<span class="opts"><b>Pokazuj</b>${[['jpg', 'Tylko JPG'], ['raw', 'Tylko z RAW'], ['all', 'Wszystkie']].map(([k, t]) => option('show:' + k, t, S.show === k)).join('')}</span>`;
-  return `<div class="bar filters" role="group" aria-label="Filtry">${['cam', 'mark', 'fav', 'open'].filter(k => k !== 'fav' || B.view !== 'favs').filter(k => k !== 'mark' || B.view !== 'drops').map(chip).join('')}${[...extra, 'dir'].filter(k => k in B.f).map(chip).join('')}${S.show === 'raw' ? `<span class="chip on"><button class="h" data-a="menu:more">Tylko z RAW</button><button class="x" ${act('show:jpg', 'Pokaż też zdjęcia bez RAW')}>${icon('drop')}</button></span>` : ''}${versions()}<span class="chip"><button class="h" data-a="menu:more" aria-expanded="${B.menu === 'more'}">${icon('set')}Więcej</button>${B.menu === 'more' ? `<span class="pop wide">${kinds}${extra.filter(k => GROUPS[k][1]().length).map(options).join('')}</span>` : ''}</span>${Object.keys(B.f).length ? '<button class="h wipe" data-a="wipe">Wyczyść</button>' : ''}</div>`;
+  return `<div class="bar filters" role="group" aria-label="Filtry">${['cam', 'mark', 'fav', 'open'].filter(k => k !== 'fav' || B.view !== 'favs').filter(k => k !== 'mark' || B.view !== 'drops').map(chip).join('')}${[...extra, 'dir'].filter(k => k in B.f).map(chip).join('')}${S.show === 'raw' ? `<span class="chip on"><button class="h" data-a="menu:more">Tylko z RAW</button><button class="x" ${act('show:jpg', 'Pokaż też zdjęcia bez RAW')}>${icon('drop')}</button></span>` : ''}${versions()}<span class="chip"><button class="h" data-a="menu:more" aria-expanded="${B.menu === 'more'}">${icon('set')}Więcej</button>${B.menu === 'more' ? `<span class="pop wide">${kinds}${extra.filter(k => GROUPS[k][1]().length).map(options).join('')}</span>` : ''}</span>${Object.keys(B.f).length ? '<button class="h unfilter" data-a="wipe">Wyczyść</button>' : ''}</div>`;
 }
 /** Rozmiar tego, co trafi do Kosza. RAW zostaje, gdy wyłączono usuwanie par. */
 const binSize = list => list.reduce((n, p) => n + p.size - (S.pairs ? 0 : p.raw), 0);
@@ -388,7 +391,7 @@ function dressCell(el) {
   ck.classList.toggle('soft', !on && B.picked.size > 0);
   if (!kin) return;
   const name = versionName(kin.u, p), html = kin.folded ? pileButton(kin.u.length, `data-a="knot:${p.id}"`) + versionSwitch(kin, p)
-    : `<span class="lab">${name}${p.score == null ? '' : ` <b>${p.score}</b>`}${p === kin.u[0] ? '' : gain(p.score, kin.u[0].score)}</span>`;
+    : `<span class="lab">${name}${p.score == null ? '' : ` <b>${p.score}</b>`}${p === kin.u[0] || isCopy(kin.u[0]) ? '' : gain(p.score, kin.u[0].score)}</span>`;
   // przyciski wersji leżą bezpośrednio na zdjęciu, za stałymi pięcioma elementami
   if (el._kin === html) return;
   el._kin = html;
@@ -770,6 +773,7 @@ const ACTS = {
   way: v => { B.down = !!v; keepLook(); },
   filter: v => { const i = v.indexOf(':'), k = v.slice(0, i), x = v.slice(i + 1); if (B.f[k] === x) delete B.f[k]; else B.f[k] = x; },
   unfilter: k => { delete B.f[k]; },
+  only: k => { B.f.kind = k; },
   wipe: () => { B.f = {}; },
   show: v => { showOnly(v); },
   fold: d => { if (B.shut[d]) delete B.shut[d]; else B.shut[d] = true; keepLook(); },

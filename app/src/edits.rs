@@ -2,9 +2,9 @@
 use crate::{App, Shared, append, jpg, log, recipe::Source};
 use photoselector_core::{
     analyze,
-    color::{Color, Pair},
+    color::{Color, Cubes},
     edit::{Edit, Kit},
-    effect::Effects,
+    effect::{Effects, Over},
     export::Format,
     light::Light,
     lock,
@@ -89,9 +89,13 @@ pub fn of(app: &App, turn: u64, id: usize) -> Option<Edit> {
     lock(&app.project).as_ref().filter(|_| app.turn.load(Ordering::SeqCst) == turn)?.edits.get(&id).cloned()
 }
 
-/// Styl i znak wodny z poprawki.
+/// Style, znak wodny i własne tło z poprawki.
 pub fn kit(app: &App, e: &Edit) -> Result<Kit, String> {
-    Ok(Kit { luts: app.luts.of(&e.color)?, sign: e.sign.as_ref().map(|s| app.signs.get(&s.name, s.back)).transpose()? })
+    Ok(Kit {
+        luts: app.luts.of(&e.color)?,
+        sign: e.sign.as_ref().map(|s| app.signs.get(&s.name, s.back)).transpose()?,
+        card: e.effects.card().map(|id| app.cards.get(id)).transpose()?,
+    })
 }
 
 /// Gotowy obraz z poprawką. `full`: w jakości zapisu, do oglądania w skali 100%.
@@ -103,7 +107,11 @@ pub fn show(app: &App, bytes: &[u8], mut e: Edit, full: bool) -> Result<Vec<u8>,
             None
         })
     };
-    let kit = Kit { luts: Pair(some(&mut e.color.style), some(&mut e.color.second)), sign: e.sign.as_ref().and_then(|s| app.signs.get(&s.name, s.back).ok()) };
+    let kit = Kit {
+        luts: Cubes(e.color.styles_mut().map(some).collect()),
+        sign: e.sign.as_ref().and_then(|s| app.signs.get(&s.name, s.back).ok()),
+        card: e.effects.card().and_then(|id| app.cards.get(id).ok()),
+    };
     let (img, icc) = analyze::upright(bytes)?;
     let img = e.apply(img, &kit)?;
     if full { analyze::encode_copy(&img, icc.as_deref(), None) } else { analyze::encode_live(&img, icc.as_deref()) }
@@ -389,9 +397,10 @@ pub fn approve_check(turn: u64, ids: Vec<usize>, app: Shared) -> Result<bool, St
     trashing::crowded(root, files.iter().map(|f| f.1.size).sum())
 }
 
-/// Samo zdjęcie, na którym stawia się znak: ramka i znak są poza nim.
+/// Samo zdjęcie, na którym stawia się znak: ramki, tło i znak są poza nim.
 pub fn unframed(e: Edit) -> Edit {
-    Edit { effects: Effects { frame: None, ..e.effects }, sign: None, ..e }
+    let over = e.effects.over.map(|o| Over { frame: None, ..o });
+    Edit { effects: Effects { frame: None, over, back: None, ..e.effects }, sign: None, ..e }
 }
 
 /// Które części poprawki pokazać przy danym rodzaju obrazu: „o” żadnej, „c” sam kadr, „t” same tony i kolor, „m” wszystko oprócz znaku i ramki.

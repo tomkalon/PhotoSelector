@@ -213,6 +213,7 @@ impl Store {
         std::fs::create_dir_all(dir.join("marks"))?;
         std::fs::create_dir_all(dir.join("luts"))?;
         std::fs::create_dir_all(dir.join("signs"))?;
+        std::fs::create_dir_all(dir.join("cards"))?;
         std::fs::create_dir_all(dir.join("effects"))?;
         std::fs::create_dir_all(dir.join("presets"))?;
         Ok(Self {
@@ -412,8 +413,13 @@ impl Store {
     pub fn backup_all(&self, version: &str) -> Result<PathBuf, String> {
         let to = self.backup(version)?;
         let copy = || -> std::io::Result<()> {
-            for (dir, ext) in [("luts", crate::color::EXT), ("signs", crate::sign::EXT), ("effects", crate::preset::EFFECT), ("presets", crate::preset::PRESET)]
-            {
+            for (dir, ext) in [
+                ("luts", crate::color::EXT),
+                ("signs", crate::sign::EXT),
+                ("cards", crate::card::EXT),
+                ("effects", crate::preset::EFFECT),
+                ("presets", crate::preset::PRESET),
+            ] {
                 std::fs::create_dir_all(to.join(dir))?;
                 for path in crate::shelf::files(&self.dir.join(dir), ext).into_values() {
                     std::fs::copy(&path, to.join(dir).join(path.file_name().unwrap_or_default()))?;
@@ -431,6 +437,9 @@ impl Store {
     }
     pub(crate) fn signs_dir(&self) -> PathBuf {
         self.dir.join("signs")
+    }
+    pub(crate) fn cards_dir(&self) -> PathBuf {
+        self.dir.join("cards")
     }
     pub(crate) fn effects_dir(&self) -> PathBuf {
         self.dir.join("effects")

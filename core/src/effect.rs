@@ -9,6 +9,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
+pub mod back;
 mod stain;
 use stain::Stains;
 
@@ -27,6 +28,8 @@ kinds! {
     LeakKind { Orange, Red, Gold }
     GlowKind { Film, Soft }
     DustKind { Both, Dust, Scratch }
+    BackKind { Cream, White, Notebook, Cardboard, Album, Own }
+    BackShape { Photo, Square, Portrait }
 }
 /// Odciski i smugi były tylko w próbnej wersji. Zapisane z nimi ustawienia nadal się wczytują.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,37 +60,64 @@ effects! {
     Glow { kind: GlowKind = GlowKind::Film, amount: f32 = 0.55, size: f32 = 0.4 }
     Dust { kind: DustKind = DustKind::Both, amount: f32 = 0.45, size: f32 = 0.5, layout: u32 = 0 }
     Stain { kind: StainKind = StainKind::Mixed, amount: f32 = 0.5, size: f32 = 0.5, power: f32 = 0.6, layout: u32 = 0 }
+    Back { kind: BackKind = BackKind::Cream, shape: BackShape = BackShape::Photo, size: f32 = 0.75, turn: f32 = 0.0, shade: f32 = 0.55, old: Option<Paper> = None, own: u32 = 0 }
 }
 
 /// Rośnie, gdy zmienia się kształt wykruszonych brzegów albo ramki. Kopie zapisane wcześniej mają w sobie stary kształt.
-pub const LOOK: u32 = 1;
+pub const LOOK: u32 = 2;
 
-/// Włączone efekty. Kolejność nakładania jest stała: poświata, kolor, zacieki, kurz, ziarno, ramka, kartka, plamy, brzegi.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Effects {
-    /// Numer zdjęcia. Dzięki niemu każde dostaje własny układ zagięć, zacieków i kurzu.
-    pub seed: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub grain: Option<Grain>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub paper: Option<Paper>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub chips: Option<Chips>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub frame: Option<Frame>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub leak: Option<Leak>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub glow: Option<Glow>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dust: Option<Dust>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stain: Option<Stain>,
+/// Poziom efektów: każdy najwyżej raz.
+macro_rules! levels {
+    ($($(#[$about:meta])* $name:ident { $($(#[$note:meta])* $more:ident : $kind:ty),* })*) => {$(
+        $(#[$about])*
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+        #[serde(default)]
+        pub struct $name {
+            $($(#[$note])* pub $more: $kind,)*
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub grain: Option<Grain>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub paper: Option<Paper>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub chips: Option<Chips>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub frame: Option<Frame>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub leak: Option<Leak>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub glow: Option<Glow>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub dust: Option<Dust>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub stain: Option<Stain>,
+        }
+    )*};
+}
+levels! {
+    /// Włączone efekty. Kolejność nakładania jest stała: poświata, kolor, zacieki, kurz, ziarno, ramka, kartka, plamy, brzegi.
+    /// Drugi poziom nakłada się na gotowy pierwszy, a wszystko razem może leżeć na tle.
+    Effects {
+        /// Numer zdjęcia. Dzięki niemu każde dostaje własny układ zagięć, zacieków i kurzu.
+        seed: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        over: Option<Over>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        back: Option<Back>
+    }
+    /// Drugi poziom efektów.
+    Over {}
+}
+impl From<Effects> for Over {
+    fn from(e: Effects) -> Self {
+        let Effects { grain, paper, chips, frame, leak, glow, dust, stain, .. } = e;
+        Self { grain, paper, chips, frame, leak, glow, dust, stain }
+    }
 }
 
 /// Nazwy efektów w plikach.
 pub const NAMES: [&str; 8] = ["grain", "paper", "chips", "frame", "leak", "glow", "dust", "stain"];
+/// To, co w plikach stoi obok efektów: drugi poziom i tło.
+pub const EXTRA: [&str; 2] = ["over", "back"];
 
 fn hash(x: i32, y: i32, seed: u32) -> u32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ seed.wrapping_mul(0xC2B2_AE3D);
@@ -496,6 +526,10 @@ struct Crumbs {
     burn: Field,
     corner: f32,
     short: f32,
+    /// Odbitka ma ramkę, więc kruszy się jej papier, a nie emulsja zdjęcia.
+    card: bool,
+    /// O tyle głębiej zaczyna się papier, gdy brzeg jest ząbkowany.
+    inset: f32,
 }
 
 /// Kierunek prostopadły do odcinka, o długości 1.
@@ -506,7 +540,9 @@ fn across(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
 }
 
 impl Sheet {
-    fn new(e: &Effects, w: f32, h: f32) -> Self {
+    /// `framed`: pod spodem leży już coś z ramką.
+    fn new(e: &Effects, w: f32, h: f32, framed: bool) -> Self {
+        let card = framed || e.frame.is_some();
         let short = w.min(h);
         let paper = e.paper.filter(|p| p.yellow + p.texture + p.wear > 0.0).map(|p| {
             let seed = mixed(e.seed, p.layout, 3);
@@ -551,8 +587,11 @@ impl Sheet {
                 grit: Wave::new(210.0 / short, 0.5, n(13), 1.0),
                 heaps: Field::wave(w, h, 17.0 / short, Wave::new(17.0 / short, 1.2, n(14), 0.8)),
                 burn: Field::cloud(w, h, 5.0 / short, n(20)),
-                corner: (0.02 + 0.05 * p.amount) * short,
+                // ramka ma sięgać do końca pliku, bo szeroki brzeg wokół niej wyglądałby jak druga ramka
+                corner: if card { 0.006 * short } else { (0.02 + 0.05 * p.amount) * short },
                 short,
+                card,
+                inset: if e.frame.is_some_and(|f| f.kind == FrameKind::Deckle) { 0.014 * short } else { 0.0 },
             }
         });
         let stains = e.stain.filter(|s| s.amount > 0.0 && s.power > 0.0).map(|s| Stains::new(&s, w, h, mixed(e.seed, s.layout, 7)));
@@ -632,17 +671,24 @@ impl Crumbs {
     fn put(&self, c: &mut [f32; 3], x: f32, y: f32, ex: f32, ey: f32, clear: bool) -> f32 {
         // rogi kruszą się pierwsze, więc odległość liczymy od zaokrąglonego kształtu
         let r = self.corner;
-        let near = if ex < r && ey < r { r - (r - ex).hypot(r - ey) } else { ex.min(ey) };
+        let near = if ex < r && ey < r { r - (r - ex).hypot(r - ey) } else { ex.min(ey) } - self.inset;
         let mut left = 1.0;
         if near > self.deep * 5.0 {
             return left;
         }
         let d = near / self.deep;
         if self.p.dark > 0.0 {
-            let k = self.p.dark * 0.78 * (-(d * 0.62).max(0.0) * (1.0 + 0.5 * self.burn.at(x, y))).exp();
-            let k = k.clamp(0.0, 0.9);
-            // brzeg ciemnieje w stronę brązu
-            *c = [c[0] * (1.0 - 0.91 * k), c[1] * (1.0 - k), c[2] * (1.0 - 1.07 * k)];
+            // pod koniec wygasa do zera, bo ucięte nagle zostawiało na gładkim niebie ślad prostokąta
+            let k = self.p.dark * 0.78 * (-(d * 0.62).max(0.0) * (1.0 + 0.5 * self.burn.at(x, y))).exp() * (1.0 - step(2.5, 5.0, d));
+            if self.card {
+                // papier ramki żółknie i brudzi się od brzegu, a nie szarzeje
+                let k = k * k * 0.9;
+                *c = [c[0] * (1.0 - 0.3 * k), c[1] * (1.0 - 0.5 * k), c[2] * (1.0 - 0.82 * k)];
+            } else {
+                // brzeg ciemnieje w stronę brązu
+                let k = k.clamp(0.0, 0.9);
+                *c = [c[0] * (1.0 - 0.91 * k), c[1] * (1.0 - k), c[2] * (1.0 - 1.07 * k)];
+            }
         }
         if self.p.amount == 0.0 {
             return left;
@@ -671,13 +717,18 @@ impl Crumbs {
         *c = c.map(|v| v * (1.0 - rim * (1.0 - m)));
         // tam, gdzie nic nie odpadło, brzeg też jest postrzępiony, a nie ucięty od linijki
         let [a, b, e] = self.bits.each_ref().map(|w| w.at(x, y));
-        let line = (3.4 + 1.6 * self.p.amount + 2.2 * a + 1.3 * b + 0.8 * e).max(1.6);
+        // w przezroczystym pliku nic nie leży za odbitką, więc tam cały brzeg może być nierówny także na ramce
+        let line = if self.card && !clear {
+            2.0 * self.p.amount - 0.6 + 2.6 * a + 1.5 * b + 0.8 * e
+        } else {
+            (3.4 + 1.6 * self.p.amount + 2.2 * a + 1.3 * b + 0.8 * e).max(1.6)
+        };
         let over = near / self.short * 1000.0 - line;
         let gone = m.max(1.0 - step(-0.7, 0.7, over));
         // miejscami krawędź jest przetarta do szarego środka papieru
         let worn = step(-0.45, 0.5, self.heaps.at(x, y) + 0.4 * b);
         let core = (1.0 - step(0.4, 3.6 + 1.5 * a, over)).max(step(hold - 0.3, hold + 0.05, v) * 0.8);
-        *c = blend(*c, CORE.map(|v| v * (1.0 + 0.08 * e)), core * worn * 0.62);
+        *c = blend(*c, CORE.map(|v| v * (1.0 + 0.08 * e)), core * worn * if self.card { 0.4 } else { 0.62 });
         if gone > 0.0 && !clear {
             *c = blend(*c, BARE.map(|v| v * (0.97 + 0.03 * bits)), gone * 0.95);
         }
@@ -702,20 +753,45 @@ pub struct Whole<'a> {
 impl Effects {
     /// Punkty `area` gotowego obrazu, dokładnie takie jak w całym pliku. `develop` nakłada światło i kolor na wycinek
     /// zdjęcia zaczynający się w podanym miejscu.
-    pub(crate) fn part(&self, img: &RgbImage, small: &RgbImage, area: [u32; 4], develop: impl FnOnce(&mut RgbImage, [u32; 2])) -> RgbImage {
+    /// `tone` robi to samo z całym małym zdjęciem, bo z niego liczy się poświata drugiego poziomu.
+    pub(crate) fn part(
+        &self,
+        img: &RgbImage,
+        small: &RgbImage,
+        area: [u32; 4],
+        develop: impl FnOnce(&mut RgbImage, [u32; 2]),
+        tone: impl FnOnce(RgbImage) -> RgbImage,
+        card: Option<&RgbImage>,
+    ) -> RgbImage {
         let size = img.dimensions();
-        let [left, top, ..] = self.margins(size.0, size.1);
-        // część zdjęcia pod wycinkiem; w samej ramce wystarczy jeden punkt
-        let span = |at: u32, long: u32, edge: u32, max: u32| {
-            let from = at.saturating_sub(edge).min(max - 1);
-            (from, (at + long).saturating_sub(edge).clamp(from + 1, max) - from)
-        };
-        let ((x, w), (y, h)) = (span(area[0], area[2], left, size.0), span(area[1], area[3], top, size.1));
+        let (all, mid, over) = (self.sheet_size(size), self.first_size(size), self.top());
+        let table = self.back.map(|b| (b, b.table(all)));
+        let want = table.map_or(area, |(_, t)| t.under(area));
+        let inner = over.map_or(want, |o| below(want, o.own_margins(mid.0, mid.1), mid));
+        let [x, y, w, h] = below(inner, self.own_margins(size.0, size.1), size);
         let mut cut = image::imageops::crop_imm(img, x, y, w, h).to_image();
         self.glow_part(&mut cut, small, [x, y], size);
         develop(&mut cut, [x, y]);
-        if self.is_flat() { cut } else { self.finish_part(&cut, [x, y], size, area, 1.0) }
+        let haze = over.filter(|o| o.glow.is_some()).map(|_| faint(&self.first().finish(tone(small.clone()), 1.0, None)));
+        match table {
+            None if over.is_none() && self.is_flat() => cut,
+            None => RgbImage::from_raw(want[2], want[3], self.levels::<3>(&cut, [x, y], size, want, 1.0, haze.as_ref())).unwrap_or_default(),
+            Some((b, t)) => {
+                let sheet = RgbaImage::from_raw(want[2], want[3], self.levels::<4>(&cut, [x, y], size, want, 1.0, haze.as_ref())).unwrap_or_default();
+                back::lay(&b, self.seed, t, &sheet, [want[0], want[1]], area, card)
+            }
+        }
     }
+}
+
+/// Część obrazu `size` leżąca pod wycinkiem `area` tego samego obrazu z ramką. W samej ramce wystarczy jeden punkt.
+fn below(area: [u32; 4], [left, top, ..]: [u32; 4], size: (u32, u32)) -> [u32; 4] {
+    let span = |at: u32, long: u32, edge: u32, max: u32| {
+        let from = at.saturating_sub(edge).min(max - 1);
+        (from, (at + long).saturating_sub(edge).clamp(from + 1, max) - from)
+    };
+    let ((x, w), (y, h)) = (span(area[0], area[2], left, size.0), span(area[1], area[3], top, size.1));
+    [x, y, w, h]
 }
 
 /// Numer układu jednego efektu.
@@ -724,11 +800,23 @@ fn mixed(seed: u32, layout: u32, salt: u32) -> u32 {
 }
 
 impl Effects {
-    /// Włączone efekty, bez numeru zdjęcia.
+    /// Czy nie ma żadnego efektu ani tła. Sam numer zdjęcia nic nie znaczy.
     pub fn is_none(&self) -> bool {
-        Self { seed: 0, ..*self } == Self::default()
+        Self { seed: 0, over: None, ..*self } == Self::default() && self.over.is_none_or(|o| o == Over::default())
+    }
+    /// Sam pierwszy poziom.
+    fn first(&self) -> Self {
+        Self { over: None, back: None, ..*self }
+    }
+    /// Drugi poziom z własnym układem, o ile coś w nim jest.
+    fn top(&self) -> Option<Self> {
+        let Over { grain, paper, chips, frame, leak, glow, dust, stain } = self.over.filter(|o| *o != Over::default())?;
+        Some(Self { seed: mixed(self.seed, 1, 9), over: None, back: None, grain, paper, chips, frame, leak, glow, dust, stain })
     }
     pub fn valid(&self) -> bool {
+        self.fair() && self.top().is_none_or(|t| t.fair()) && self.back.is_none_or(|b| b.valid())
+    }
+    fn fair(&self) -> bool {
         let g = self.grain.map(|e| [e.amount, e.size, 0.0]);
         let p = self.paper.map(|e| [e.yellow, e.texture, e.wear]);
         let c = self.chips.map(|e| [e.amount, e.size, e.dark]);
@@ -739,13 +827,14 @@ impl Effects {
         let s = self.stain.map(|e| [e.amount, e.size, e.power]);
         [g, p, c, f, l, w, d, s].into_iter().flatten().flatten().all(|v| (0.0..=1.0).contains(&v))
     }
-    /// Te same efekty słabiej. Ramka zostaje, a przy sile zero nie zostaje nic.
+    /// Te same efekty słabiej. Ramka i tło zostają, a przy sile zero nie zostaje nic.
     #[must_use]
     pub fn scaled(&self, k: f32) -> Self {
         if k <= 0.0 {
             return Self::default();
         }
         let mut e = *self;
+        e.over = self.top().map(|t| t.scaled(k).into());
         e.grain.iter_mut().for_each(|e| e.amount *= k);
         e.leak.iter_mut().for_each(|e| e.amount *= k);
         e.glow.iter_mut().for_each(|e| e.amount *= k);
@@ -778,14 +867,40 @@ impl Effects {
         }
     }
     /// To samo w punktach obrazu.
-    pub fn margins(&self, w: u32, h: u32) -> [u32; 4] {
+    fn own_margins(&self, w: u32, h: u32) -> [u32; 4] {
         self.edges(w, h).map(|m| (m * w.min(h) as f32).round() as u32)
     }
-    /// Proporcje zdjęcia o proporcjach `ratio` po dodaniu ramki.
+    /// Rozmiar po pierwszym poziomie.
+    fn first_size(&self, (w, h): (u32, u32)) -> (u32, u32) {
+        let [l, t, r, b] = self.own_margins(w, h);
+        (w + l + r, h + t + b)
+    }
+    /// Ramki obu poziomów razem, w punktach, bez tła.
+    pub fn margins(&self, w: u32, h: u32) -> [u32; 4] {
+        let (own, mid) = (self.own_margins(w, h), self.first_size((w, h)));
+        let more = self.top().map_or([0; 4], |t| t.own_margins(mid.0, mid.1));
+        std::array::from_fn(|i| own[i] + more[i])
+    }
+    /// Rozmiar odbitki po obu poziomach, bez tła.
+    fn sheet_size(&self, (w, h): (u32, u32)) -> (u32, u32) {
+        let [l, t, r, b] = self.margins(w, h);
+        (w + l + r, h + t + b)
+    }
+    /// Rozmiar gotowego obrazu ze zdjęcia `w` × `h`.
+    pub fn size(&self, w: u32, h: u32) -> (u32, u32) {
+        let all = self.sheet_size((w, h));
+        self.back.map_or(all, |b| b.table(all).size)
+    }
+    /// Proporcje gotowego obrazu ze zdjęcia o proporcjach `ratio`.
     pub fn shape(&self, ratio: f32) -> f32 {
-        let (w, h) = ((ratio * 10_000.0) as u32, 10_000);
-        let ([l, t, r, b], s) = (self.edges(w, h), ratio.min(1.0));
-        (ratio + (l + r) * s) / (1.0 + (t + b) * s)
+        let (w, h) = self.size((ratio * 10_000.0) as u32, 10_000);
+        w as f32 / h as f32
+    }
+    /// Gdzie w gotowym obrazie leży część `area` zdjęcia `w` × `h`. Przy obrocie to prostokąt w jej środku.
+    pub fn place(&self, w: u32, h: u32, area: [u32; 4]) -> [u32; 4] {
+        let [left, top, ..] = self.margins(w, h);
+        let on = [area[0] + left, area[1] + top, area[2], area[3]];
+        self.back.map_or(on, |b| b.table(self.sheet_size((w, h))).inside(on))
     }
 
     /// Poświata wokół jasnych miejsc. Nakłada się przed kolorem, tak jak powstaje w aparacie.
@@ -832,62 +947,109 @@ impl Effects {
     }
 
     /// Cała reszta, po kolorze. Z ramką obraz jest większy. `zoom` większy niż 1 rysuje ziarno i kurz jak na wycinku zdjęcia.
-    pub fn finish(&self, img: RgbImage, zoom: f32) -> RgbImage {
-        let (w, h) = img.dimensions();
-        if self.is_flat() || w == 0 || h == 0 {
+    /// `card` to obrazek użytkownika, jeśli jest tłem.
+    pub fn finish(&self, img: RgbImage, zoom: f32, card: Option<&RgbImage>) -> RgbImage {
+        let size = img.dimensions();
+        if size.0 == 0 || size.1 == 0 || self.back.is_none() && self.is_flat() && self.top().is_none() {
             return img;
         }
-        let [left, top, right, low] = self.margins(w, h);
-        self.finish_part(&img, [0, 0], (w, h), [0, 0, w + left + right, h + top + low], zoom)
+        if self.back.is_some() {
+            return self.lay(&self.sheet(&img, zoom), card);
+        }
+        let (w, h) = self.sheet_size(size);
+        RgbImage::from_raw(w, h, self.levels::<3>(&img, [0, 0], size, [0, 0, w, h], zoom, None)).unwrap_or_default()
+    }
+    /// Odbitka po obu poziomach, bez tła, przezroczysta tam, gdzie jej nie ma.
+    pub(crate) fn sheet(&self, img: &RgbImage, zoom: f32) -> RgbaImage {
+        let (w, h) = self.sheet_size(img.dimensions());
+        RgbaImage::from_raw(w, h, self.levels::<4>(img, [0, 0], img.dimensions(), [0, 0, w, h], zoom, None)).unwrap_or_default()
+    }
+    /// Kładzie gotową odbitkę na tle, jeśli jest włączone.
+    pub(crate) fn lay(&self, sheet: &RgbaImage, card: Option<&RgbImage>) -> RgbImage {
+        let (w, h) = sheet.dimensions();
+        let Some(b) = self.back.filter(|_| w > 0 && h > 0) else { return RgbImage::from_fn(w, h, |x, y| image::Pixel::to_rgb(sheet.get_pixel(x, y))) };
+        let t = b.table((w, h));
+        back::lay(&b, self.seed, t, sheet, [0, 0], [0, 0, t.size.0, t.size.1], card)
+    }
+    /// Numer obrazka użytkownika, jeśli jest tłem.
+    pub fn card(&self) -> Option<u32> {
+        self.back.filter(|b| b.kind == BackKind::Own).map(|b| b.own)
+    }
+    /// Oba poziomy na części zdjęcia `size`, która zaczyna się w `from`. `area` to wycinek gotowej odbitki, a `haze` to
+    /// pierwszy poziom całego zdjęcia z `faint`, potrzebny, gdy `img` nie jest całością.
+    fn levels<const N: usize>(&self, img: &RgbImage, from: [u32; 2], size: (u32, u32), area: [u32; 4], zoom: f32, haze: Option<&RgbImage>) -> Vec<u8> {
+        let Some(top) = self.top() else { return self.paint::<N>(img, from, size, area, zoom, false) };
+        let mid = self.first_size(size);
+        let inner @ [x, y, w, h] = below(area, top.own_margins(mid.0, mid.1), mid);
+        // bez ramki na wierzchu dziury z pierwszego poziomu zostają dziurami
+        let holes = N == 4 && top.frame.is_none();
+        let (mut low, left) = if holes {
+            let all = self.paint::<4>(img, from, size, inner, zoom, false);
+            let px = all.as_chunks::<4>().0;
+            (px.iter().flat_map(|p| [p[0], p[1], p[2]]).collect(), px.iter().map(|p| p[3]).collect::<Vec<u8>>())
+        } else {
+            (self.paint::<3>(img, from, size, inner, zoom, false), Vec::new())
+        };
+        low.truncate(w as usize * h as usize * 3);
+        let mut low = RgbImage::from_raw(w, h, low).unwrap_or_default();
+        if top.glow.is_some() {
+            let own = haze.is_none().then(|| faint(&low));
+            if let Some(small) = haze.or(own.as_ref()) {
+                top.glow_part(&mut low, small, [x, y], mid);
+            }
+        }
+        let mut out = top.paint::<N>(&low, [x, y], mid, area, zoom, self.frame.is_some());
+        for (px, a) in out.as_chunks_mut::<N>().0.iter_mut().zip(&left) {
+            px[3] = (u16::from(px[3]) * u16::from(*a) / 255) as u8;
+        }
+        out
     }
     /// Ile szumu dodaje ziarno na zdjęciu `w` × `h`, w skali 0–255. Mierzone na szarym polu, bo ziarno jest
     /// grubsze od punktu i zwykły pomiar szumu prawie go nie widzi.
     pub fn grain_noise(&self, w: u32, h: u32) -> f32 {
         const GREY: u8 = 118;
+        if let Some(t) = self.top() {
+            return self.first().grain_noise(w, h).hypot(t.grain_noise(w, h));
+        }
         let only = Self { seed: self.seed, grain: self.grain, ..Self::default() };
         let (pw, ph) = (w.min(384), h.min(384));
         if only.is_flat() || pw == 0 || ph == 0 {
             return 0.0;
         }
         let from = [(w - pw) / 2, (h - ph) / 2];
-        let img = only.finish_part(&RgbImage::from_pixel(pw, ph, image::Rgb([GREY; 3])), from, (w, h), [from[0], from[1], pw, ph], 1.0);
-        let v: Vec<f32> = img.as_raw().as_chunks::<3>().0.iter().map(|p| luma(p) * 255.0).collect();
+        let img = only.paint::<3>(&RgbImage::from_pixel(pw, ph, image::Rgb([GREY; 3])), from, (w, h), [from[0], from[1], pw, ph], 1.0, false);
+        let v: Vec<f32> = img.as_chunks::<3>().0.iter().map(|p| luma(p) * 255.0).collect();
         let mean = v.iter().sum::<f32>() / v.len() as f32;
         (v.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / v.len() as f32).sqrt()
     }
-    /// Czy po kolorze nie ma już nic do nałożenia.
+    /// Czy na pierwszym poziomie po kolorze nie ma już nic do nałożenia.
     fn is_flat(&self) -> bool {
-        Self { seed: 0, glow: None, ..*self } == Self::default()
+        Self { seed: 0, glow: None, over: None, back: None, ..*self } == Self::default()
     }
-    /// Wycinek `area` gotowego obrazu: od lewej, od góry, szerokość i wysokość, już z ramką. `img` to potrzebna
-    /// do niego część zdjęcia o rozmiarze `size`, zaczynająca się w `from`.
-    fn finish_part(&self, img: &RgbImage, from: [u32; 2], size: (u32, u32), area: [u32; 4], zoom: f32) -> RgbImage {
-        RgbImage::from_raw(area[2], area[3], self.paint::<3>(img, from, size, area, zoom)).unwrap_or_default()
-    }
-    /// Jak `finish`, ale tam, gdzie odbitki już nie ma, obraz jest przezroczysty.
+    /// Jak `finish`, ale tam, gdzie odbitki już nie ma, obraz jest przezroczysty. Tło nie ma dziur.
     pub fn finish_clear(&self, img: &RgbImage) -> RgbaImage {
-        let (w, h) = img.dimensions();
-        let [left, top, right, low] = self.margins(w, h);
-        let (fw, fh) = (w + left + right, h + top + low);
-        RgbaImage::from_raw(fw, fh, self.paint::<4>(img, [0, 0], (w, h), [0, 0, fw, fh], 1.0)).unwrap_or_default()
+        let sheet = self.sheet(img, 1.0);
+        if self.back.is_none() { sheet } else { solid(&self.lay(&sheet, None)) }
     }
     /// Czy po tych efektach część obrazu będzie przezroczysta.
     pub fn has_holes(&self) -> bool {
-        self.chips.is_some_and(|c| c.amount > 0.0) || self.frame.is_some_and(|f| matches!(f.kind, FrameKind::Deckle | FrameKind::Instant))
+        let one = |e: &Self| e.chips.is_some_and(|c| c.amount > 0.0) || e.frame.is_some_and(|f| matches!(f.kind, FrameKind::Deckle | FrameKind::Instant));
+        self.back.is_none() && self.top().map_or_else(|| one(self), |t| one(&t) || t.frame.is_none() && one(self))
     }
-    /// `N` to 3 dla zwykłego obrazu albo 4 z przezroczystością.
-    fn paint<const N: usize>(&self, img: &RgbImage, from: [u32; 2], size: (u32, u32), area: [u32; 4], zoom: f32) -> Vec<u8> {
+    /// Jeden poziom na części `img` zdjęcia `size`, zaczynającej się w `from`. `area` to wycinek wyniku, już z ramką, a
+    /// `framed` znaczy, że zdjęcie ma już ramkę z poprzedniego poziomu. `N` to 3 dla zwykłego obrazu albo 4 z przezroczystością.
+    fn paint<const N: usize>(&self, img: &RgbImage, from: [u32; 2], size: (u32, u32), area: [u32; 4], zoom: f32, framed: bool) -> Vec<u8> {
         let clear = N == 4;
         let (w, h) = size;
-        let [left, top, right, low] = self.margins(w, h);
+        let [left, top, right, low] = self.own_margins(w, h);
         let (fw, fh) = (w + left + right, h + top + low);
         let s = Size { w: w as f32, h: h as f32, short: w.min(h) as f32, long: w.max(h) as f32 };
         let near = Size { long: s.long * zoom, short: s.short * zoom, ..s };
         let grain = self.grain.filter(|g| g.amount > 0.0).map(|g| Grains::new(&g, near.long, mixed(self.seed, 0, 1)));
         let leak = self.leak.filter(|l| l.amount > 0.0).map(|l| Leaks::new(&l, s, mixed(self.seed, l.layout, 2)));
         let dirt = self.dust.filter(|d| d.amount > 0.0).map(|d| Dirt::new(&d, near, mixed(self.seed, d.layout, 4)));
-        let sheet = Sheet::new(self, fw as f32, fh as f32);
-        let frame = self.frame.map(|f| Border::new(&f, [left, top, right, low], s, (fw as f32, fh as f32), mixed(self.seed, 0, 6)));
+        let sheet = Sheet::new(self, fw as f32, fh as f32, framed);
+        let frame = self.frame.map(|f| Border::new(&f, [left, top, right, low], s, (fw as f32, fh as f32), mixed(self.seed, 0, 6), framed));
         let mut out = vec![0u8; area[2] as usize * area[3] as usize * N];
         out.par_chunks_exact_mut((area[2] as usize * N).max(1)).enumerate().for_each(|(row, line)| {
             let row = row as u32 + area[1];
@@ -932,11 +1094,18 @@ impl Effects {
     }
 }
 
+/// Zwykły obraz jako całkiem nieprzezroczysty.
+pub(crate) fn solid(img: &RgbImage) -> RgbaImage {
+    RgbaImage::from_fn(img.width(), img.height(), |x, y| image::Pixel::to_rgba(img.get_pixel(x, y)))
+}
+
 struct Border {
     kind: FrameKind,
     board: [f32; 3],
     /// Cień przy krawędzi zdjęcia, żeby odbitka nie wyglądała na wyciętą.
     shade: f32,
+    /// Jak daleko sięga cień.
+    reach: f32,
     round: f32,
     /// Szerokość paska z perforacją i odstęp otworów.
     band: f32,
@@ -978,7 +1147,7 @@ impl Line {
     }
 }
 impl Border {
-    fn new(f: &Frame, m: [u32; 4], size: Size, full: (f32, f32), seed: u32) -> Self {
+    fn new(f: &Frame, m: [u32; 4], size: Size, full: (f32, f32), seed: u32, framed: bool) -> Self {
         let film = f.kind == FrameKind::Film;
         let band = m[0].max(m[1]).max(1) as f32;
         let along = full.0.max(full.1);
@@ -990,7 +1159,15 @@ impl Border {
                 FrameColor::Cream => [0.945, 0.915, 0.84],
                 FrameColor::Black => [0.045, 0.043, 0.045],
             },
-            shade: if film || f.color == FrameColor::Black { 0.0 } else { 0.07 },
+            // biała odbitka na białej kartce zlałaby się w jedno, więc kładzie mocniejszy cień
+            shade: if film || f.color == FrameColor::Black {
+                0.0
+            } else if framed {
+                0.26
+            } else {
+                0.07
+            },
+            reach: size.short * if framed { 0.009 } else { 0.004 },
             round: size.short * if f.kind == FrameKind::Instant { 0.012 } else { 0.005 },
             band,
             // otwory mają być całe na obu końcach
@@ -1021,7 +1198,7 @@ impl Border {
             let hole = rounded(u, v, self.band * 0.2, self.band * 0.27, self.band * 0.07);
             board = blend([0.93, 0.92, 0.88], board, step(-1.0, 1.0, hole));
         } else {
-            let shade = 1.0 - self.shade * (d.min(0.0) / (s.short * 0.004)).exp();
+            let shade = 1.0 - self.shade * (d.min(0.0) / self.reach).exp();
             board = board.map(|v| v * shade);
         }
         *c = blend(board, *c, k);
@@ -1085,7 +1262,7 @@ mod tests {
     }
     fn done(e: &Effects, mut img: RgbImage) -> RgbImage {
         e.glow(&mut img);
-        e.finish(img, 1.0)
+        e.finish(img, 1.0, None)
     }
 
     #[test]
@@ -1118,7 +1295,7 @@ mod tests {
     fn the_photo_meets_the_white_border_softly() {
         let (w, h) = (900, 600);
         let img = RgbImage::from_pixel(w, h, image::Rgb([20; 3]));
-        let made = |kind, seed| Effects { seed, frame: Some(Frame { kind, ..Frame::default() }), ..Effects::default() }.finish(img.clone(), 1.0);
+        let made = |kind, seed| Effects { seed, frame: Some(Frame { kind, ..Frame::default() }), ..Effects::default() }.finish(img.clone(), 1.0, None);
         for kind in [FrameKind::Print, FrameKind::Instant, FrameKind::Deckle] {
             let [left, top, ..] = Effects { frame: Some(Frame { kind, ..Frame::default() }), ..Effects::default() }.margins(w, h);
             // gdzie w każdym wierszu zaczyna się zdjęcie, z ułamkiem punktu
@@ -1151,6 +1328,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn crumbling_starts_at_the_very_edge_of_the_frame() {
+        // bez ramki jasny papier wychodzi spod całego brzegu, a biała ramka ma sięgać do końca pliku i zostać jasna
+        let grey = RgbImage::from_pixel(900, 600, image::Rgb([128; 3]));
+        for seed in 0..4 {
+            let e = Effects { seed, chips: Some(Chips::default()), frame: Some(Frame::default()), ..Effects::default() };
+            let out = done(&e, grey.clone());
+            let (w, h) = out.dimensions();
+            let white = |x: u32, y: u32| {
+                let [r, _, b] = out.get_pixel(x, y).0;
+                r > 225 && r - b < 26
+            };
+            let (edge, middle) = ((0..w).filter(|x| white(*x, 1)).count() as u32, (0..w).filter(|x| white(*x, 16)).count() as u32);
+            assert!((w / 8..w * 9 / 10).contains(&edge), "{seed}: {edge} z {w}");
+            assert!(middle > w * 8 / 10 && white(w / 2, h - 16), "{seed}: {middle} z {w}");
+        }
+    }
+
+    #[test]
+    fn dark_edges_fade_without_a_visible_line() {
+        let e = Effects { chips: Some(Chips { amount: 0.0, size: 0.5, dark: 1.0, ..Chips::default() }), ..Effects::default() };
+        let out = done(&e, RgbImage::from_pixel(900, 600, image::Rgb([200; 3])));
+        let jump = (1..450).map(|x| out.get_pixel(x, 300).0[2].abs_diff(out.get_pixel(x - 1, 300).0[2])).max();
+        assert!(out.get_pixel(5, 300).0[2] < 90 && out.get_pixel(449, 300).0[2] >= 199 && jump <= Some(4), "{jump:?}");
     }
 
     #[test]
@@ -1190,8 +1393,19 @@ mod tests {
             glow: Some(Glow::default()),
             dust: Some(Dust { amount: 1.0, ..Dust::default() }),
             stain: Some(Stain { amount: 1.0, size: 1.0, power: 1.0, ..Stain::default() }),
+            ..Effects::default()
         };
+        // to samo na wierzchu i do tego mocno obrócone na tle
+        let all = Effects { over: Some(all.into()), back: Some(Back { size: 0.4, turn: -15.0, shade: 1.0, old: all.paper, ..Back::default() }), ..all };
         assert!(all.valid());
+        for bad in [
+            Back { turn: 16.0, ..Back::default() },
+            Back { size: 0.1, ..Back::default() },
+            Back { old: Some(Paper { wear: 2.0, ..Paper::default() }), ..Back::default() },
+        ] {
+            assert!(!Effects { back: Some(bad), ..all }.valid());
+        }
+        assert!(!Effects { over: Some(Over { grain: Some(Grain { size: 7.0, ..Grain::default() }), ..Over::default() }), ..all }.valid());
         for (w, h) in [(1, 1), (1, 400), (400, 1), (3, 2), (640, 7)] {
             for kind in [FrameKind::Deckle, FrameKind::Film, FrameKind::Instant] {
                 done(&Effects { frame: Some(Frame { kind, width: 0.0, ..Frame::default() }), ..all }, photo(w, h));
@@ -1205,7 +1419,96 @@ mod tests {
         assert_eq!(e.dust, Some(Dust::default()));
         assert_eq!(serde_json::from_str::<Effects>(r#"{"stain":{"kind":"smudge"}}"#).unwrap().stain, Some(Stain::default()));
         assert_eq!(serde_json::to_string(&e).unwrap(), r#"{"seed":0,"dust":{"kind":"both","amount":0.45,"size":0.5,"layout":0}}"#);
-        assert!(serde_json::to_value(all).unwrap().as_object().unwrap().keys().filter(|k| *k != "seed").all(|k| NAMES.contains(&k.as_str())));
+        assert!(
+            serde_json::to_value(all)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .keys()
+                .filter(|k| *k != "seed")
+                .all(|k| NAMES.contains(&k.as_str()) || EXTRA.contains(&k.as_str()))
+        );
+        // sam pusty drugi poziom to nadal brak efektów
+        assert!(
+            serde_json::from_str::<Effects>(r#"{"seed":4,"over":{}}"#).unwrap().is_none()
+                && !serde_json::from_str::<Effects>(r#"{"back":{}}"#).unwrap().is_none()
+        );
+    }
+
+    #[test]
+    fn the_second_level_is_the_same_as_effects_on_a_finished_picture() {
+        let first = Effects { seed: 3, chips: Some(Chips::default()), dust: Some(Dust::default()), ..Effects::default() };
+        let last = Over { grain: Some(Grain::default()), frame: Some(Frame::default()), glow: Some(Glow::default()), ..Over::default() };
+        let both = Effects { over: Some(last), ..first };
+        assert_eq!(done(&both, photo(600, 400)), done(&both.top().unwrap(), done(&first, photo(600, 400))));
+        // odwrotna kolejność to inny obraz, a każdy poziom ma własny układ
+        let turned =
+            Effects { seed: 3, chips: None, dust: None, grain: last.grain, frame: last.frame, glow: last.glow, over: Some(first.into()), ..Effects::default() };
+        let (a, b) = (done(&both, photo(600, 400)), done(&turned, photo(600, 400)));
+        assert!(a.dimensions() == b.dimensions() && a != b);
+        let twice = Effects { over: Some(first.into()), ..first };
+        assert_ne!(twice.top().unwrap().seed, twice.seed);
+        // słabszy preset osłabia oba poziomy
+        assert!(both.scaled(0.5).over.unwrap().grain.unwrap().amount < 0.3 && both.scaled(0.0).is_none());
+    }
+
+    #[test]
+    fn a_second_frame_shows_where_the_first_one_ends() {
+        let e = Effects { frame: Some(Frame::default()), over: Some(Over { frame: Some(Frame::default()), ..Over::default() }), ..Effects::default() };
+        let out = done(&e, photo(900, 600));
+        let outer = e.top().unwrap().own_margins(964, 664)[0];
+        // biała ramka na białej: na granicy leży cień
+        let dark = (outer - 8..outer + 2).map(|x| out.get_pixel(x, 300).0[0]).min().unwrap();
+        assert!(dark < 225 && out.get_pixel(4, 300).0[0] > 235, "{dark}");
+    }
+
+    #[test]
+    fn a_print_lies_on_a_card_with_its_own_flaws() {
+        let base = Effects { seed: 5, frame: Some(Frame { kind: FrameKind::Instant, ..Frame::default() }), ..Effects::default() };
+        let on = |b: Back| Effects { back: Some(b), ..base };
+        let src = || photo(900, 600);
+        for kind in [BackKind::Cream, BackKind::White, BackKind::Notebook, BackKind::Cardboard, BackKind::Album] {
+            for (shape, ratio) in [(BackShape::Photo, 0.0), (BackShape::Square, 1.0), (BackShape::Portrait, 0.8)] {
+                let e = on(Back { kind, shape, turn: 5.0, ..Back::default() });
+                let out = done(&e, src());
+                let (w, h) = out.dimensions();
+                assert_eq!((w, h), e.size(900, 600));
+                // plik nie rośnie, a proporcje są takie, jakie wybrano
+                let plain = base.size(900, 600);
+                assert_eq!(w.max(h), plain.0.max(plain.1));
+                let want = if ratio == 0.0 { plain.0 as f32 / plain.1 as f32 } else { ratio };
+                assert!((w as f32 / h as f32 - want).abs() < 0.01 && (e.shape(1.5) - want).abs() < 0.02, "{kind:?} {shape:?}");
+                // w środku jest zdjęcie, a w rogu sama kartka
+                let [x, y, pw, ph] = e.place(900, 600, [0, 0, 900, 600]);
+                let (mid, corner) = (out.get_pixel(x + pw / 2, y + ph / 2).0, out.get_pixel(3, 3).0);
+                assert!((i32::from(mid[2]) - 90).abs() < 4 && corner != mid, "{mid:?} {corner:?}");
+            }
+        }
+        // własny obrazek wypełnia kartkę, a gdy go nie ma, zostaje biała
+        let own = on(Back { kind: BackKind::Own, own: 7, shape: BackShape::Square, ..Back::default() });
+        let wide = RgbImage::from_fn(90, 30, |x, _| image::Rgb([if (30..60).contains(&x) { 200 } else { 0 }, 20, 20]));
+        let (with, without) = (own.finish(src(), 1.0, Some(&wide)), own.finish(src(), 1.0, None));
+        assert!((190..=205).contains(&with.get_pixel(20, 20).0[0]) && with.get_pixel(20, 20).0[1] < 30 && without.get_pixel(20, 20).0[1] > 200);
+        assert_eq!((own.card(), base.card(), with.dimensions()), (Some(7), None, own.size(900, 600)));
+        assert!(own.valid() && !on(Back { kind: BackKind::Own, ..Back::default() }).valid() && !on(Back { own: 7, ..Back::default() }).valid());
+        // wady kartki nie ruszają zdjęcia, a jego efekty kartki
+        let (clean, worn) = (on(Back::default()), on(Back { old: Some(Paper { yellow: 1.0, ..Paper::default() }), ..Back::default() }));
+        let (a, b) = (done(&clean, src()), done(&worn, src()));
+        let [x, y, w, h] = clean.place(900, 600, [0, 0, 900, 600]);
+        let cut = |i: &RgbImage| image::imageops::crop_imm(i, x + 2, y + 2, w - 4, h - 4).to_image();
+        assert!(cut(&a) == cut(&b) && a.get_pixel(2, 2) != b.get_pixel(2, 2));
+        let grain = done(&Effects { grain: Some(Grain::default()), ..clean }, src());
+        assert!(grain.get_pixel(2, 2) == a.get_pixel(2, 2) && cut(&grain) != cut(&a));
+        // cień jest pod odbitką, a z zerem znika
+        let flat = done(&on(Back { shade: 0.0, ..Back::default() }), src());
+        assert!(a.pixels().map(|p| u64::from(p[0])).sum::<u64>() < flat.pixels().map(|p| u64::from(p[0])).sum::<u64>());
+        // plik na stronę ma dziury tylko bez tła
+        assert!(base.has_holes() && !clean.has_holes() && clean.finish_clear(&src()).pixels().all(|p| p.0[3] == 255));
+        // ramka na wierzchu zasłania dziury, a samo ziarno na wierzchu nie
+        let top = |o: Over| Effects { over: Some(o), ..base };
+        let (closed, open) = (top(Over { frame: Some(Frame::default()), ..Over::default() }), top(Over { grain: Some(Grain::default()), ..Over::default() }));
+        assert!(!closed.has_holes() && open.has_holes());
+        assert!(closed.finish_clear(&src()).pixels().all(|p| p.0[3] == 255) && open.finish_clear(&src()).get_pixel(0, 0).0[3] == 0);
     }
 
     #[test]

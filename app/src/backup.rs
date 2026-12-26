@@ -97,6 +97,7 @@ fn load(app: &App, b: &Backup, settings: Settings) -> Result<PathBuf, String> {
     *lock(&app.moved) = None;
     app.luts.forget();
     app.signs.forget();
+    app.cards.forget();
     app.library.build(app);
     Ok(before)
 }

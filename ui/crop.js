@@ -80,7 +80,7 @@ function draw() {
   put($('cropRatios'), RATIOS.map(([v, t]) => `<button class="h" data-ratio="${v}" aria-pressed="${C.ratio === v}">${C.tall ? t.split(':').reverse().join(':') : t}</button>`).join(''));
   $('cropSwap').disabled = C.ratio === 'free' || C.ratio === '1';
   put($('cropSwap'), icon('swap') + (C.tall ? 'Na poziomy' : 'Na pionowy'));
-  $('cropSize').textContent = `${Math.round(r.w)} × ${Math.round(r.h)} px, ${Math.round(r.w * r.h / (W * H) * 100)}% zdjęcia${C.base0?.effects?.frame ? ', bez ramki' : ''}`;
+  $('cropSize').textContent = `${Math.round(r.w)} × ${Math.round(r.h)} px, ${Math.round(r.w * r.h / (W * H) * 100)}% zdjęcia${C.base0?.effects?.back ? ', bez tła' : framed(C.base0?.effects) ? ', bez ramki' : ''}`;
   $('cropPick').textContent = C.pick ? IDEAS[C.pick][0] : C.touched ? 'Twój kadr' : C.ideas ? 'Dobrany kadr' : 'Propozycje';
   $('cropBest').hidden = !C.pick || C.pick !== C.best;
   $('cropSaid').textContent = C.said;

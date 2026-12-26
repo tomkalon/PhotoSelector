@@ -1,8 +1,8 @@
 //! Poprawka zdjęcia: kadr, światło, kolor, efekty i znak wodny razem. Dopóki użytkownik jej nie zatwierdzi, plik zdjęcia się nie zmienia.
 use crate::analyze;
-use crate::color::{Color, Pair};
+use crate::color::{Color, Cubes};
 use crate::crop::{self, Crop};
-use crate::effect::{Effects, Whole};
+use crate::effect::{self, Effects, Whole};
 use crate::light::{self, Around, Light};
 use crate::meta;
 use crate::recipe::Recipe;
@@ -40,8 +40,10 @@ pub struct Edit {
 /// Wczytane pliki, których potrzebuje poprawka.
 #[derive(Clone, Default)]
 pub struct Kit {
-    pub luts: Pair,
+    pub luts: Cubes,
     pub sign: Option<Arc<RgbaImage>>,
+    /// Obrazek użytkownika, na którym leży zdjęcie.
+    pub card: Option<Arc<RgbImage>>,
 }
 
 impl Edit {
@@ -84,7 +86,11 @@ impl Edit {
         let size = img.dimensions();
         img = self.tone(img, Some(&kit.luts), None);
         see(&img);
-        img = self.effects.finish(img, 1.0);
+        if self.effects.back.is_some() {
+            // znak jest na odbitce, więc obraca się i zmniejsza razem z nią
+            return Ok(self.effects.lay(&self.signed(self.effects.sheet(&img, 1.0), size, kit)?, kit.card.as_deref()));
+        }
+        img = self.effects.finish(img, 1.0, None);
         let (Some(s), Some(m)) = (&self.sign, &kit.sign) else { return Ok(img) };
         let [left, top, ..] = self.effects.margins(size.0, size.1);
         if img.dimensions() == size {
@@ -98,8 +104,16 @@ impl Edit {
     }
     /// Jak `apply` na gotowym kadrze, ale miejsca poza odbitką są przezroczyste.
     pub(crate) fn apply_clear(&self, img: RgbImage, kit: &Kit) -> Result<RgbaImage, String> {
-        let (w, h) = img.dimensions();
-        let mut out = self.effects.finish_clear(&self.tone(img, Some(&kit.luts), None));
+        let sheet = self.sheet(img, kit)?;
+        Ok(if self.effects.back.is_none() { sheet } else { effect::solid(&self.effects.lay(&sheet, kit.card.as_deref())) })
+    }
+    /// Gotowa odbitka bez tła.
+    pub(crate) fn sheet(&self, img: RgbImage, kit: &Kit) -> Result<RgbaImage, String> {
+        let size = img.dimensions();
+        self.signed(self.effects.sheet(&self.tone(img, Some(&kit.luts), None), 1.0), size, kit)
+    }
+    /// Znak na zdjęciu `w` × `h` w gotowej odbitce.
+    fn signed(&self, mut out: RgbaImage, (w, h): (u32, u32), kit: &Kit) -> Result<RgbaImage, String> {
         let (Some(s), Some(m)) = (&self.sign, &kit.sign) else { return Ok(out) };
         let [left, top, ..] = self.effects.margins(w, h);
         let mut photo = RgbImage::from_fn(w, h, |x, y| out.get_pixel(x + left, y + top).to_rgb());
@@ -111,11 +125,11 @@ impl Edit {
     }
     /// Światło, kolor i efekty na gotowym kadrze. `map` to mapa okolicy tego kadru, jeśli już jest,
     /// a `zoom` większy niż 1 oznacza, że obraz jest wycinkiem zdjęcia.
-    pub fn look(&self, img: RgbImage, luts: Option<&Pair>, map: Option<&Around>, zoom: f32) -> RgbImage {
-        self.effects.finish(self.tone(img, luts, map), zoom)
+    pub fn look(&self, img: RgbImage, kit: Option<&Kit>, map: Option<&Around>, zoom: f32) -> RgbImage {
+        self.effects.finish(self.tone(img, kit.map(|k| &k.luts), map), zoom, kit.and_then(|k| k.card.as_deref()))
     }
     /// Poświata, światło i kolor, czyli wszystko przed resztą efektów.
-    fn tone(&self, mut img: RgbImage, luts: Option<&Pair>, map: Option<&Around>) -> RgbImage {
+    fn tone(&self, mut img: RgbImage, luts: Option<&Cubes>, map: Option<&Around>) -> RgbImage {
         let grade = self.color.grade(luts);
         // poświata zmienia jasne miejsca, a światło ma być takie samo z nią i bez niej
         let own = (self.effects.glow.is_some() && map.is_none() && (self.light != Light::default() || self.color.clarity != 0.0)).then(|| Around::new(&img));
@@ -124,9 +138,21 @@ impl Edit {
         img
     }
     /// Wycinek `area` tego, co dałoby `look` na całym zdjęciu, punkt w punkt.
-    pub fn look_part(&self, all: &Whole, luts: Option<&Pair>, area: [u32; 4]) -> RgbImage {
-        let grade = self.color.grade(luts);
-        self.effects.part(all.img, all.small, area, |img, from| light::develop_part(img, &self.light, &grade, Some(all.around), from, all.img.dimensions()))
+    pub fn look_part(&self, all: &Whole, kit: Option<&Kit>, area: [u32; 4]) -> RgbImage {
+        let (grade, card) = (self.color.grade(kit.map(|k| &k.luts)), kit.and_then(|k| k.card.as_deref()));
+        let tone = |mut small: RgbImage| {
+            self.effects.glow(&mut small);
+            light::develop_with(&mut small, &self.light, &grade, None);
+            small
+        };
+        self.effects.part(
+            all.img,
+            all.small,
+            area,
+            |img, from| light::develop_part(img, &self.light, &grade, Some(all.around), from, all.img.dimensions()),
+            tone,
+            card,
+        )
     }
     /// Gotowy plik JPG w pełnej rozdzielczości.
     fn render(&self, path: &Path, kit: &Kit) -> Result<Vec<u8>, String> {
@@ -164,7 +190,7 @@ impl Edit {
             let (w, h) = photo.dimensions();
             return Under { size: [w, h], photo: [0, 0, w, h], ..Under::default() };
         }
-        let ((w, h), [left, top, right, low]) = (photo.dimensions(), self.effects.margins(photo.width(), photo.height()));
+        let (w, h) = photo.dimensions();
         // po kadrowaniu nie wiadomo, gdzie jest dawna ramka, więc całe zdjęcie jest zdjęciem
         let [x, y, pw, ph] = old.filter(|u| u.size == [w, h] && self.crop.is_none_or(|c| c == Crop::FULL)).map_or([0, 0, w, h], |u| u.photo);
         let (sharp, face, noise) =
@@ -172,8 +198,8 @@ impl Edit {
         let grain = effects.grain_noise(w, h);
         let clean = most(noise, old.and_then(|u| u.noise));
         Under {
-            size: [w + left + right, h + top + low],
-            photo: [x + left, y + top, pw, ph],
+            size: self.effects.size(w, h).into(),
+            photo: self.effects.place(w, h, [x, y, pw, ph]),
             sharp: least(Some(sharp), old.and_then(|u| u.sharp)),
             face: least(face, old.and_then(|u| u.face)),
             noise: clean.map(|v| v.hypot(grain)).or((grain > 0.0).then_some(grain)),
@@ -312,7 +338,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::effect::{Frame, FrameKind, Grain};
+    use crate::effect::{Back, BackKind, Frame, FrameKind, Grain};
 
     #[test]
     fn edits_follow_the_file_and_forget_a_changed_one() {
@@ -362,7 +388,11 @@ mod tests {
             dust: Some(Default::default()),
             stain: Some(Default::default()),
             frame: frame.map(|kind| Frame { kind, ..Frame::default() }),
+            ..Effects::default()
         };
+        // te same efekty jeszcze raz na wierzchu; poświatę drugiego poziomu sprawdzamy osobno
+        let two = |a, b| Effects { over: Some(Effects { glow: None, ..effects(b) }.into()), ..effects(a) };
+        let table = |turn| Some(Back { kind: BackKind::Notebook, turn, size: 0.7, old: Some(Default::default()), ..Back::default() });
         for e in [
             Edit::default(),
             Edit { light, color: color.clone(), ..Edit::default() },
@@ -371,6 +401,10 @@ mod tests {
             Edit { light, color, effects: effects(Some(FrameKind::Instant)), ..Edit::default() },
             Edit { effects: effects(Some(FrameKind::Deckle)), ..Edit::default() },
             Edit { effects: effects(Some(FrameKind::Film)), ..Edit::default() },
+            Edit { light, effects: two(Some(FrameKind::Instant), None), ..Edit::default() },
+            Edit { effects: two(None, Some(FrameKind::Deckle)), ..Edit::default() },
+            Edit { effects: Effects { back: table(0.0), ..Effects::default() }, ..Edit::default() },
+            Edit { light, effects: Effects { back: table(-7.0), ..two(Some(FrameKind::Instant), Some(FrameKind::Print)) }, ..Edit::default() },
         ] {
             let whole = e.look(img.clone(), None, Some(&around), 1.0);
             let (w, h) = whole.dimensions();
@@ -380,6 +414,19 @@ mod tests {
                 assert!(e.look_part(&all, None, area) == image::imageops::crop_imm(&whole, x, y, aw, ah).to_image(), "{area:?} {e:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_glow_of_the_second_level_fits_in_a_part() {
+        let img = RgbImage::from_fn(840, 560, |x, y| image::Rgb([if (x / 90 + y / 80) % 2 == 0 { 252 } else { 60 }, 120, 90]));
+        let (around, small) = (Around::new(&img), crate::effect::faint(&img));
+        let over = Some(Effects { glow: Some(Default::default()), ..Effects::default() }.into());
+        let light = Light { exposure: 0.3, ..Light::default() };
+        let e = Edit { light, effects: Effects { frame: Some(Frame::default()), over, ..Effects::default() }, ..Edit::default() };
+        let whole = e.look(img.clone(), None, Some(&around), 1.0);
+        let part = e.look_part(&Whole { img: &img, small: &small, around: &around }, None, [300, 200, 200, 150]);
+        let same = image::imageops::crop_imm(&whole, 300, 200, 200, 150).to_image();
+        assert!(part.as_raw().iter().zip(same.as_raw()).all(|(a, b)| a.abs_diff(*b) <= 6));
     }
 
     #[test]
@@ -407,6 +454,11 @@ mod tests {
         for a in [rated(&grain), rated(&again)] {
             assert!(a.sharp <= before.sharp && a.noise.unwrap() > before.noise.unwrap() + 3.0 && a.photo.is_some_and(|p| p[2..] == [1200, 800]), "{a:?}");
         }
+        // na tle odbitka jest mniejsza i obrócona, a ocena nadal dotyczy samego zdjęcia
+        let back = Some(Back { turn: 6.0, ..Back::default() });
+        let on_card = rated(&save(&path, Effects { frame, back, ..Effects::default() }));
+        let [x, y, w, h] = on_card.photo.unwrap();
+        assert!(on_card.sharp <= before.sharp && x > 100 && y > 60 && x + w < on_card.width - 100 && y + h < on_card.height - 100, "{on_card:?}");
         // kopia z dawnej wersji nie ma notatki, więc zapamiętana ocena liczy się raz jeszcze, z oryginałem dla porównania
         let mut old = std::fs::read(&grain).unwrap();
         let at = old.windows(7).position(|w| w == b"efekty ").unwrap();
@@ -440,5 +492,12 @@ mod tests {
         assert_eq!(b.dimensions(), (300 + l + r, 200 + t + low));
         let red = |i: &RgbImage| i.enumerate_pixels().filter(|(_, _, p)| p.0 == [255, 0, 0]).map(|(x, y, _)| (x, y)).min();
         assert_eq!(red(&a).map(|(x, y)| (x + l, y + t)), red(&b));
+        // na tle znak zmniejsza się razem ze zdjęciem i leży na nim
+        let table = Edit { effects: Effects { back: Some(Back::default()), ..framed.effects }, ..framed.clone() };
+        let out = table.apply(src(), &kit).unwrap();
+        let [x, y, w, h] = table.effects.place(300, 200, [0, 0, 300, 200]);
+        assert_eq!(out.dimensions(), table.effects.size(300, 200));
+        let mark: Vec<_> = out.enumerate_pixels().filter(|(_, _, p)| p.0[0] > 240 && p.0[1] < 20).map(|(x, y, _)| (x, y)).collect();
+        assert!(mark.len() > 100 && mark.iter().all(|(a, b)| (x - 1..=x + w + 1).contains(a) && (y - 1..=y + h + 1).contains(b)), "{}", mark.len());
     }
 }

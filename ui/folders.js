@@ -29,12 +29,13 @@ function foldHtml(f) {
     : `<button class="pile${on ? ' on' : ''}" data-fold="${f.n}" title="Otwórz folder: ${esc(f.tiles.map(t => t.name).join(', '))}"><span class="shots">${f.tiles.slice(0, 4).map(t => `<i data-at="${esc(t.id)}"></i>`).join('')}</span><span class="name">${pl(n, 'kafelek', 'kafelki', 'kafelków')}</span></button>`;
   return `<div class="fold${open ? '' : ' shut'}${n ? '' : ' empty'}" data-n="${f.n}" style="--n:${open && n || 1}"><div class="tab"><button data-fold="${f.n}" aria-expanded="${open}" title="${open ? 'Zwiń' : 'Rozwiń'} folder${f.n < 0 ? '' : '. Przeciągnij, żeby zmienić kolejność folderów'}">${icon('chevron')}<span>${esc(f.name)}</span></button>${f.n < 0 ? '' : `<button data-foldedit="${f.n}" title="Zmień nazwę i zawartość" aria-label="Zmień folder ${esc(f.name)}">${icon('pencil')}</button>`}</div><div class="in">${inside}</div></div>`;
 }
-/** Bez stylu stoi zawsze pierwszy, poza folderami. */
+/** „Bez stylu” i „Bez tła” stoją zawsze pierwsze, poza folderami. */
 function stripHtml(all) {
-  if (!S.grouped) return all.map(cellHtml).join('');
-  const out = L.kind === 'lut' ? cellHtml(all[0]) : '', rest = folded(L.kind === 'lut' ? all.slice(1) : all);
+  const last = L.kind === 'back' ? addCell() : '';
+  if (!S.grouped) return all.map(cellHtml).join('') + last;
+  const first = !all[0].id, out = first ? cellHtml(all[0]) : '', rest = folded(first ? all.slice(1) : all);
   // sama belka „Bez folderu” nic by nie mówiła
-  return out + (rest.length === 1 && rest[0].n < 0 ? rest[0].tiles.map(cellHtml).join('') : rest.map(foldHtml).join(''));
+  return out + (rest.length === 1 && rest[0].n < 0 ? rest[0].tiles.map(cellHtml).join('') : rest.map(foldHtml).join('')) + last;
 }
 function drawView() {
   $('looks').classList.toggle('low', S.low); $('lookTiles').classList.toggle('grouped', S.grouped);
@@ -136,7 +137,7 @@ function moveFolder(n, to) {
  * więc nowa miniatura ani odświeżenie paska niczego nie zepsują.
  */
 $('looks').addEventListener('pointerdown', e => {
-  const strip = $('lookTiles'), tab = e.target.closest('.tab [data-fold]'), cell = e.target.closest('.cell'), grip = e.target.closest('[data-look],[data-fx],[data-preset]');
+  const strip = $('lookTiles'), tab = e.target.closest('.tab [data-fold]'), cell = e.target.closest('.cell'), grip = e.target.closest('[data-look],[data-fx],[data-preset],[data-back]');
   if (e.button || e.pointerType === 'touch' || !L || L.wait) return;
   const mine = L, kind = L.kind, held = tab ? tab.closest('.fold') : grip && cell;
   if (!held || (tab ? held.dataset.n < 0 : !held.dataset.cell)) return;

@@ -4,12 +4,12 @@
  * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
-  version: '0.12.0',
+  version: '0.12.1',
   items: [
-    { title: 'Zapisaną kopię można dalej zmieniać', text: 'Otwórz Korektę kopii, a suwaki będą ustawione tak, jak przy zapisie. Program liczy zdjęcie od oryginału, więc jakość nie spada.', pics: [['kopia-przed', 'Zapisana kopia'], ['kopia-po', 'Ta sama kopia po zmianie']] },
-    { title: 'Dwa LUT-y naraz', text: 'W Korekcie, nad suwakami koloru, jest podwójny przycisk. „Nałóż drugi” kładzie jeden LUT na drugi, a „Miksuj dwa” łączy je w wybranych proporcjach.', pics: [['lut-jeden', 'Klisza'], ['lut-dwa', 'Klisza, a na to Retro']] },
-    { title: 'Jeden przycisk do cofania', text: 'Strzałka obok „Wyzeruj” otwiera listę. Jednym kliknięciem wrócisz do oryginału albo do zapisanej kopii.', pics: [['powroty', '']] },
-    { title: 'Zdjęcia prosto do schowka', text: 'Na ekranie sesji wybierz „Więcej”, a potem „Kopiuj zdjęcia…”. Wkleisz je klawiszami Ctrl+V na Facebooku, w poczcie albo w folderze.', pics: [['schowek', '']] },
+    { title: 'Efekt na efekt', text: 'Pod efektami jest nowy przycisk „Nałóż kolejny”. Zostawia to, co widać, i pozwala nałożyć na wierzch następne efekty. Kolejność ma znaczenie, a zamienisz ją jednym kliknięciem.', pics: [['efekt-jeden', 'Jeden poziom'], ['efekt-dwa', 'Zdjęcie na starej kartce']] },
+    { title: 'Tło pod zdjęciem', text: 'Nowa półka „Tło” kładzie zdjęcie na kartce: białej, kremowej, z zeszytu, z kartonu albo z albumu. Możesz też dodać własny obrazek. Kartka jest czysta albo ma swoje plamy i zagięcia.', pics: [['tlo-bez', 'Bez tła'], ['tlo-zeszyt', 'Kartka z zeszytu, z wadami']] },
+    { title: 'Do pięciu LUT-ów naraz', text: '„Nałóż kolejny” dokłada LUT na poprzednie. Każdy ma swój wiersz i siłę, a kolejność zmienisz przeciąganiem. „Miksuj” dalej łączy dwa w wybranych proporcjach.', pics: [['luty-dwa', 'Klisza, a na to Retro'], ['luty-trzy', 'I jeszcze Wyblakły']] },
+    { title: 'Tylko oryginały albo tylko korekty', text: 'Wybierzesz to pod przyciskiem „Wersje”, w sesji i w bibliotece.', pics: [['filtr', '']] },
   ],
 };
 /** Po aktualizacji z wersji `old`. Nowy użytkownik nie potrzebuje listy zmian. */

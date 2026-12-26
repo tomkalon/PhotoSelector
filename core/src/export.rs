@@ -87,8 +87,8 @@ impl Edit {
     pub(crate) fn fitted(&self, img: RgbImage, most: u32) -> Result<RgbImage, String> {
         let (w, h) = img.dimensions();
         let long = |w: u32, h: u32| {
-            let [l, t, r, b] = self.effects.margins(w, h);
-            (w + l + r).max(h + t + b)
+            let (w, h) = self.effects.size(w, h);
+            w.max(h)
         };
         if long(w, h) <= most {
             return Ok(img);
@@ -193,6 +193,7 @@ mod tests {
             (Some(FrameKind::Deckle), false, true),
             (Some(FrameKind::Instant), false, true),
             (None, true, true),
+            (Some(FrameKind::Print), true, true),
             (Some(FrameKind::Print), false, false),
             (None, false, false),
         ] {
@@ -209,8 +210,12 @@ mod tests {
                 assert!(img.enumerate_pixels().all(|(x, y, p)| (x > 0 && y > 0 && x < w - 1 && y < h - 1) || p.0[3] == 0), "{kind:?} {chips}");
                 assert!(img.pixels().filter(|p| (1..255).contains(&p.0[3])).count() as u32 > w + h, "{kind:?} {chips}");
             }
-            // tam, gdzie odbitka jest cała, plik jest taki sam jak zwykła kopia
-            assert!(img.pixels().zip(normal.pixels()).all(|(a, b)| a.0[3] < 255 || (0..3).all(|i| a.0[i].abs_diff(b.0[i]) <= 1)), "{kind:?} {chips}");
+            // tam, gdzie odbitka jest cała, plik jest taki sam jak zwykła kopia; na ramce wykruszenie zaczyna się w nim trochę głębiej
+            let (w, h) = img.dimensions();
+            let rim = if chips && kind.is_some() { 12 } else { 0 };
+            let whole = |x: u32, y: u32| x.min(y).min(w - 1 - x).min(h - 1 - y) >= rim;
+            let same = |a: &image::Rgba<u8>, b: &image::Rgb<u8>| a.0[3] < 255 || (0..3).all(|i| a.0[i].abs_diff(b.0[i]) <= 1);
+            assert!(img.enumerate_pixels().zip(normal.pixels()).all(|((x, y, a), b)| !whole(x, y) || same(a, b)), "{kind:?} {chips}");
             assert!(img.pixels().filter(|p| p.0[3] == 255).count() * 10 > img.pixels().count() * 8);
 
             let web = e.export(&path, &kit, Format::Webp, 0).unwrap();

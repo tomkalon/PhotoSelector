@@ -11,7 +11,7 @@ function bigSize() {
   const a = sizeOf(L.id), c = editOf(L.id)?.crop, img = $('lightPhoto');
   if (L.parts.edit) return L.parts.edit.all;
   if (!a) return [img.naturalWidth || 1, img.naturalHeight || 1];
-  const w = a.width * (c?.w ?? 1), h = a.height * (c?.h ?? 1), [gx, gy] = frameGrow(L.id, w / h, /** @type {any} */ (looked().effects)?.frame ?? null);
+  const w = a.width * (c?.w ?? 1), h = a.height * (c?.h ?? 1), [gx, gy] = frameGrow(w / h, looked().effects);
   return [w * gx, h * gy];
 }
 /** Ustawia zdjęcie i dokładny wycinek na ekranie. */

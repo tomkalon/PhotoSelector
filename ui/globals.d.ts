@@ -24,7 +24,7 @@ interface Event { shiftKey: any; deltaY: any; deltaX: any }
 
 /** Stan selekcji, `S`. Literówka w nazwie pola albo pole spoza listy to błąd. */
 type SelectionState = Partial<Record<
-  'act' | 'asked' | 'back' | 'caps' | 'from' | 'holes' | 'recipes' | 'share' | 'work' | 'charts' | 'cur' | 'dirty' | 'edits' | 'failed' | 'folders' | 'front' | 'full' | 'gone' | 'grouped' | 'groups' | 'help' | 'hist' |
+  'act' | 'asked' | 'back' | 'caps' | 'from' | 'holes' | 'recipes' | 'share' | 'work' | 'charts' | 'cur' | 'dirty' | 'edits' | 'failed' | 'folders' | 'front' | 'full' | 'gone' | 'grouped' | 'groups' | 'help' | 'hist' | 'kind' | 'menu' |
   'info' | 'keyNote' | 'keys' | 'legacy' | 'level' | 'lib' | 'low' | 'marks' | 'more' | 'note' | 'only' | 'order' | 'other' | 'over' | 'pairs' | 'pattern' | 'pre' |
   'ratio' | 'restorable' | 'root' | 'series' | 'session' | 'shelf' | 'side' | 'shots' | 'show' | 'skip' | 'solo' | 'sort' | 'tones' | 'turn' | 'updates' | 'use' |
   'version' | 'view' | 'win' | 'zoom', any>>;

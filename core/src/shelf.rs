@@ -78,6 +78,11 @@ impl Shelf {
         *gone = None;
         Ok(name)
     }
+    /// To samo bez podawania nazwy.
+    pub(crate) fn undo_last(&self) -> Result<String, String> {
+        let name = lock(&self.gone).as_ref().map(|(n, _)| n.clone());
+        self.undo(&name.unwrap_or_default())
+    }
     /// Podana nazwa albo, gdy jest zajęta, ta sama z numerem.
     fn free(&self, base: &str) -> String {
         let old: Vec<String> = self.files().into_keys().map(|n| n.to_lowercase()).collect();

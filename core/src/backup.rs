@@ -4,7 +4,7 @@ use crate::library::{Index, Saved};
 use crate::moves::Lost;
 use crate::shelf;
 use crate::store::{self, History, Marks, Store};
-use crate::{color, preset, sign};
+use crate::{card, color, preset, sign};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -54,6 +54,9 @@ pub struct Backup {
     /// Znaki wodne: pliki PNG zapisane szesnastkowo. Starsze kopie ich nie mają.
     #[serde(default)]
     signs: BTreeMap<String, String>,
+    /// Własne kartki pod zdjęcie: pliki JPG, zapisane tak samo.
+    #[serde(default)]
+    cards: BTreeMap<String, String>,
     /// Własne efekty i presety, czyli pliki tekstowe. Starsze kopie ich nie mają.
     #[serde(default)]
     effects: BTreeMap<String, String>,
@@ -84,6 +87,11 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
     d.len().is_multiple_of(2).then(|| d.as_chunks::<2>().0.iter().map(|[a, b]| (a << 4 | b) as u8).collect())
 }
 
+/// Obrazy z katalogu, według nazw.
+fn pictures(dir: &Path, ext: &str, noun: &str) -> Result<BTreeMap<String, String>, String> {
+    let one = |(n, p): (String, _)| std::fs::read(p).map(|d| (n.clone(), hex(&d))).map_err(|e| format!("Nie udało się odczytać {noun} „{n}”: {e}"));
+    shelf::files(dir, ext).into_iter().map(one).collect()
+}
 /// Pliki tekstowe z katalogu, według nazw.
 fn texts(dir: &Path, ext: &str, noun: &str) -> Result<BTreeMap<String, String>, String> {
     shelf::files(dir, ext)
@@ -120,13 +128,8 @@ impl Backup {
             scores: store.read_file(SCORES).ok().flatten().unwrap_or_default(),
             last: std::fs::read_to_string(store.path(LAST)).ok(),
             edits: store.edits()?.as_ref().clone(),
-            signs: shelf::files(&store.signs_dir(), sign::EXT)
-                .into_iter()
-                .map(|(n, p)| {
-                    let data = std::fs::read(p).map_err(|e| format!("Nie udało się odczytać znaku „{n}”: {e}"))?;
-                    Ok((n, hex(&data)))
-                })
-                .collect::<Result<_, String>>()?,
+            signs: pictures(&store.signs_dir(), sign::EXT, "znaku")?,
+            cards: pictures(&store.cards_dir(), card::EXT, "tła")?,
             luts: texts(&store.luts_dir(), color::EXT, "stylu")?,
             effects: texts(&store.effects_dir(), preset::EFFECT, "efektu")?,
             presets: texts(&store.presets_dir(), preset::PRESET, "presetu")?,
@@ -146,8 +149,8 @@ impl Backup {
         }
         let b: Self = serde_json::from_slice(data).map_err(|e| format!("Plik z kopią jest uszkodzony: {e}"))?;
         if !b.pages.keys().all(|n| is_page(n))
-            || !b.luts.keys().chain(b.signs.keys()).chain(b.effects.keys()).chain(b.presets.keys()).all(|n| shelf::is_name(n))
-            || !b.signs.values().all(|s| unhex(s).is_some())
+            || !b.luts.keys().chain(b.signs.keys()).chain(b.cards.keys()).chain(b.effects.keys()).chain(b.presets.keys()).all(|n| shelf::is_name(n))
+            || !b.signs.values().chain(b.cards.values()).all(|s| unhex(s).is_some())
         {
             return Err("Plik z kopią jest uszkodzony.".into());
         }
@@ -197,6 +200,7 @@ impl Backup {
         // stylów, znaków i presetów, których nie ma w kopii, nie usuwamy: nikomu nie przeszkadzają, a drugi raz można ich nie znaleźć
         files.extend(self.luts.iter().map(|(n, t)| (store.luts_dir().join(format!("{n}.cube")), t.clone().into_bytes())));
         files.extend(self.signs.iter().map(|(n, t)| (store.signs_dir().join(format!("{n}.png")), unhex(t).unwrap_or_default())));
+        files.extend(self.cards.iter().map(|(n, t)| (store.cards_dir().join(format!("{n}.jpg")), unhex(t).unwrap_or_default())));
         for (dir, ext, all) in [(store.effects_dir(), preset::EFFECT, &self.effects), (store.presets_dir(), preset::PRESET, &self.presets)] {
             files.extend(all.iter().map(|(n, t)| (dir.join(format!("{n}.{ext}")), t.clone().into_bytes())));
         }
@@ -245,6 +249,7 @@ mod tests {
         .unwrap();
         std::fs::write(from.luts_dir().join("Klisza.cube"), "LUT").unwrap();
         std::fs::write(from.signs_dir().join("Logo.png"), [0u8, 7, 255]).unwrap();
+        std::fs::write(from.cards_dir().join("0000000a Stół.jpg"), [9u8, 0]).unwrap();
         std::fs::write(from.effects_dir().join("Moje.psfx"), "{}").unwrap();
         std::fs::write(from.presets_dir().join("Lato.pspreset"), "{ }").unwrap();
         std::fs::write(to.luts_dir().join("Własny.cube"), "X").unwrap();
@@ -262,6 +267,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(to.luts_dir().join("Klisza.cube")).unwrap(), "LUT");
         assert!(to.luts_dir().join("Własny.cube").exists());
         assert_eq!(std::fs::read(to.signs_dir().join("Logo.png")).unwrap(), [0, 7, 255]);
+        assert_eq!(std::fs::read(to.cards_dir().join("0000000a Stół.jpg")).unwrap(), [9, 0]);
         assert_eq!(std::fs::read(to.effects_dir().join("Moje.psfx")).unwrap(), b"{}");
         assert_eq!(std::fs::read(to.presets_dir().join("Lato.pspreset")).unwrap(), b"{ }");
         assert!(to.marks(Path::new("D:\\inne")).unwrap().is_empty() && !to.marks_path(Path::new("D:\\inne")).exists());

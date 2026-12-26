@@ -3,7 +3,7 @@
 //! Każde zdjęcie mierzymy raz, z miniatury. Wystarczy to, żeby dobrać mu jasność, barwę i kontrast bez
 //! ponownego oglądania obrazu, więc zmiana ustawień w oknie działa od razu.
 use crate::analyze::shrink_rgb;
-use crate::color::{Color, cast, curve};
+use crate::color::{Color, Layer, cast, curve};
 use crate::effect::Effects;
 use crate::faces;
 use crate::light::{Light, Scene, after, luma, step};
@@ -145,6 +145,7 @@ pub fn fit(m: &Measure, look: &Look, x: &Measure, parts: &Parts, power: f32) -> 
             power: if style.style.is_empty() { 1.0 } else { round(style.power) },
             // siła mieszanki jest już w `power`, więc proporcje zostają
             share: if style.second.is_empty() || style.mix { style.share } else { round(style.share) },
+            more: style.more.into_iter().map(|l| Layer { power: round(l.power), ..l }).collect(),
             style: style.style,
             second: style.second,
             mix: style.mix,

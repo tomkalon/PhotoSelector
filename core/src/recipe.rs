@@ -91,7 +91,9 @@ impl Recipe {
     }
     /// Czy z samej kopii da się wyciąć przezroczyste tło.
     pub fn cuts(&self) -> bool {
-        self.look == effect::LOOK && self.edit.effects.has_holes()
+        // w wersji 2 zmieniło się tylko wykruszenie na ramce, więc pozostałe starsze kopie mają ten sam kształt
+        let e = &self.edit.effects;
+        (self.look == effect::LOOK || self.look == 1 && !(e.chips.is_some() && e.frame.is_some())) && e.has_holes()
     }
     /// Ile odbitki jest w każdym punkcie kopii `size`. Kształt zależy tylko od ustawień, więc wystarcza puste zdjęcie.
     fn shape(&self, size: (u32, u32)) -> Option<Vec<u8>> {
@@ -100,7 +102,9 @@ impl Recipe {
         if !self.cuts() || size != (w + left + right, h + top + low) {
             return None;
         }
-        let only = effect::Effects { seed: self.edit.effects.seed, chips: self.edit.effects.chips, frame: self.edit.effects.frame, ..Default::default() };
+        let e = &self.edit.effects;
+        let over = e.over.map(|o| effect::Over { chips: o.chips, frame: o.frame, ..Default::default() });
+        let only = effect::Effects { seed: e.seed, chips: e.chips, frame: e.frame, over, ..Default::default() };
         Some(only.finish_clear(&RgbImage::new(w, h)).pixels().map(|p| p.0[3]).collect())
     }
     /// Plik na stronę z samej kopii, bez oryginału. `more` to zmiany dodane teraz do gotowej kopii.
@@ -117,11 +121,15 @@ impl Recipe {
         let img = more.fitted(img, format.most(side))?;
         let (w, h) = img.dimensions();
         let mask = if mask.dimensions() == (w, h) { mask } else { analyze::resized(&mask, w, h)? };
-        let mut out = more.apply_clear(img, kit)?;
+        let mut out = more.sheet(img, kit)?;
         let [left, top, ..] = more.effects.margins(w, h);
         for (x, y, m) in mask.enumerate_pixels() {
             let a = &mut out.get_pixel_mut(x + left, y + top).0[3];
             *a = (u16::from(*a) * u16::from(m.0[0]) / 255) as u8;
+        }
+        // kopia dostała dopiero teraz tło, więc jej dziury pokazują kartkę
+        if more.effects.back.is_some() {
+            out = effect::solid(&more.effects.lay(&out, kit.card.as_deref()));
         }
         format.pack(&out, icc)
     }
@@ -342,11 +350,12 @@ mod tests {
         put(&first, &photo(900, 600));
         let framed = |kind| Effects { frame: Some(Frame { kind, ..Frame::default() }), ..Effects { seed: 7, ..Effects::default() } };
         let see = |r: &Ready| image::load_from_memory(&r.data).unwrap().into_rgba8();
-        for e in [torn(), framed(FrameKind::Deckle), framed(FrameKind::Instant)] {
+        for e in [torn(), framed(FrameKind::Deckle), framed(FrameKind::Instant), Effects { frame: Some(Frame::default()), ..torn() }] {
             let edit = Edit { effects: e, ..Edit::default() };
             let copy = edit.save(&first, &kit).unwrap();
             let r = of(&copy).unwrap();
             assert!(r.cuts());
+            assert_eq!(Recipe { look: 1, ..r.clone() }.cuts(), e.chips.is_none() || e.frame.is_none());
             let (good, got) =
                 (see(&edit.export(&first, &kit, Format::Png, 0).unwrap()), see(&r.export(&Edit::default(), &copy, &kit, Format::Png, 0).unwrap()));
             assert_eq!(good.dimensions(), got.dimensions());

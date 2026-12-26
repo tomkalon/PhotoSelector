@@ -156,7 +156,7 @@ const words = id => {
   if (t.had && !M.on.has(id)) return { match: 'ma już korektę', crop: 'ma już kadr', sign: 'ma już kopię ze znakiem' }[M.mode];
   if (own(e) && !M.on.has(id)) return M.mode === 'crop' ? 'ma już Twój kadr' : 'ma już Twoją korektę';
   if (!w) return M.mode === 'sign' ? '' : 'bez zmian';
-  if (M.mode === 'match') return lookWords(w) || (w.color.style ? 'tylko styl' : fxOf(w).length ? 'tylko efekty' : 'drobna zmiana');
+  if (M.mode === 'match') return lookWords(w) || (w.color.style ? 'tylko styl' : anyFx(w.effects) ? 'tylko efekty' : 'drobna zmiana');
   if (M.mode === 'crop') return [IDEAS[w.kind][0], turned2(w.crop.angle)].filter(Boolean).join(', ');
   return M.day && M.night ? toneFor(id) === 'day' ? 'znak dzienny' : 'znak nocny' : '';
 };

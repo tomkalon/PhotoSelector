@@ -56,6 +56,16 @@ function showVersion(key, x) { V.shown.delete(key); V.shown.set(key, x.name); ke
 /** Wersja na wierzchu: wybrana ręcznie, a bez wyboru ostatnia nieodrzucona. */
 const front = (kin, key, dropped) => kin.find(x => x.name === V.shown.get(key)) ?? kin.findLast(x => !dropped(x)) ?? kin.at(-1);
 
+/** Co widać: wszystko, same oryginały albo same korekty, czyli zapisane kopie i zdjęcia z zapisanymi ustawieniami (`fixed`). */
+const PICKS = { '': 'Wszystkie zdjęcia', orig: 'Tylko oryginały', copy: 'Tylko korekty' };
+const isCopy = x => !x.raw && COPY.test(x.name);
+const suits = (kind, x, fixed) => !kind || (kind === 'orig' ? !isCopy(x) : isCopy(x) || !!fixed);
+/** Lista pod przyciskiem „Wersje”. `n`: liczba zdjęć każdego rodzaju, `folds`: czy jest co zwijać, `pick` i `all`: atrybuty przycisków. */
+function versionMenu(kind, n, folds, pick, all) {
+  const row = (attr, on, text, more = '') => `<button class="opt" ${attr} aria-pressed="${on}">${text}${more}</button>`;
+  return `<span class="pop"><span class="opts"><b>Pokazuj</b>${Object.entries(PICKS).map(([k, t]) => row(pick(k), k === kind, t, `<em>${n[k]}</em>`)).join('')}${folds ? `<b class="cut">Oryginały i kopie</b>${row(all(1), V.all && !V.except.size, 'Zwiń wszystko')}${row(all(''), !V.all && !V.except.size, 'Rozwiń wszystko')}` : ''}</span></span>`;
+}
+
 const KINDS = { kadr: 'Kadr', korekta: 'Korekta', znak: 'Ze znakiem' };
 /** „Oryginał”, „Kadr”, „Korekta 2”. */
 function versionName(kin, x) {

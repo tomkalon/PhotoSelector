@@ -5,7 +5,7 @@
  */
 const flatLight = l => !l || Object.values(l).every(v => !v);
 /** Które rzeczy zmienia poprawka. */
-const hasCrop = e => !!e?.crop, hasLook = e => !!e && (!flatLight(e.light) || !!e.color && !dull(e.color) || fxOf(e).length > 0);
+const hasCrop = e => !!e?.crop, hasLook = e => !!e && (!flatLight(e.light) || !!e.color && !dull(e.color) || anyFx(e.effects));
 /** Ustawienia liczone od oryginału kopii są zmianą nawet wtedy, gdy wszystko jest na zero. */
 const emptyEdit = e => !e?.origin && !hasCrop(e) && !hasLook(e) && !e?.sign;
 /** Poprawka, którą widać na zdjęciu. Gdy oryginału kopii już nie ma, widać samą kopię. */
@@ -53,9 +53,10 @@ function lookWords({ light: l, color: c }) {
     Math.abs(c?.contrast ?? 0) >= .05 && (c.contrast > 0 ? 'większy kontrast' : 'mniejszy kontrast')].filter(Boolean).join(', ');
 }
 function fixWords(e) {
+  const names = effects => fxOf({ effects }).map(k => FX[k].name.toLowerCase()).join(', '), [low, high, back] = [names(e.effects), names(e.effects?.over), e.effects?.back];
   const c = e.color ?? {}, hue = !dull({ ...DULL, ...c, style: '', ...ONE });
   return [hasCrop(e) && 'kadr', !flatLight(e.light) && 'światło' + (Math.abs(e.light.exposure) >= .05 ? ` ${sign(e.light.exposure)}${decimal(Math.abs(e.light.exposure))} EV` : ''),
-    styled({ ...DULL, ...c }) && (c.second ? `LUT-y „${lookNames(c)}”` : `styl „${lookName(c.style)}”`), hue && 'kolor', fxOf(e).length && `efekty: ${fxOf(e).map(k => FX[k].name.toLowerCase()).join(', ')}`, e.sign && 'znak wodny'].filter(Boolean).join(', ').replace(/^./, x => x.toUpperCase());
+    styled({ ...DULL, ...c }) && (lutsOf(c).length > 1 ? `LUT-y „${lookNames(c)}”` : `styl „${lookName(c.style)}”`), hue && 'kolor', low && `efekty: ${low}`, high && `${low ? 'na nich' : 'efekty'}: ${high}`, back && `tło: ${cardName(back).toLowerCase()}`, e.sign && 'znak wodny'].filter(Boolean).join(', ').replace(/^./, x => x.toUpperCase());
 }
 
 /** Obrazy zdjęcia mają nowy adres po każdej zmianie, inaczej przeglądarka pokazałaby stare. */

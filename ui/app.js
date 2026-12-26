@@ -12,11 +12,12 @@ const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && 
 const FOLDERS = {
   lut: { list: [{ name: 'Ciepłe', ids: ['warm', 'retro'] }, { name: 'Naturalne', ids: ['film', 'negative', 'portrait', 'bold'] }, { name: 'Stonowane', ids: ['cool', 'faded', 'mono', 'plain', 'silver'] }], rest: false },
   fx: { list: [{ name: 'Klisza', ids: ['fx:grain', 'fx:leak', 'fx:glow', 'fx:dust'] }, { name: 'Papier i brzegi', ids: ['fx:paper', 'fx:stain', 'fx:chips', 'fx:frame'] }], rest: false },
+  back: { list: [], rest: false },
   preset: { list: [{ name: 'Kolorowe', ids: ['preset:album', 'preset:instant', 'preset:slide', 'preset:portrait'] }, { name: 'Czarno-białe', ids: ['preset:drawer', 'preset:attic', 'preset:report'] }], rest: false },
 };
-const DEFAULTS = { folders: FOLDERS, side: 0, share: 2048, holes: 'jpg', met: 3, grouped: true, low: false, shelf: 'lut', order: { lut: [], fx: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+const DEFAULTS = { folders: FOLDERS, side: 0, share: 2048, holes: 'jpg', met: 3, grouped: true, low: false, shelf: 'lut', order: { lut: [], fx: [], back: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
 /** @type {SelectionState} */
-const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
+const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', kind: '', menu: false, ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
 const key = id => (S.shots[id].jpg || S.shots[id].raw).rel;
 const markOf = id => S.marks[key(id)];
@@ -143,7 +144,7 @@ function kinOf(id) {
 function topVersion(id) { showVersion(kinKey(S.root, S.shots[id]), S.shots[id]); }
 /** Punkty na przełączniku wersji i zysk wobec oryginału. */
 const points = id => { const v = score(id, S.sort); return v == null ? null : Math.round(v); };
-const gained = (id, u) => id === u[0] || S.sort === 'noise' ? '' : gain(points(id), points(u[0]));
+const gained = (id, u) => id === u[0] || isCopy(S.shots[u[0]]) || S.sort === 'noise' ? '' : gain(points(id), points(u[0]));
 const switchOf = (u, on) => switcher(u.map(id => [versionName(u.map(i => S.shots[i]), S.shots[id]), points(id), id === on, markOf(id), `data-ver="${id}"`]));
 /** Zapisany kadr albo korekta, których oryginał jest w tej samej serii. Nie konkuruje z oryginałem, bo wygrana odrzuciłaby parę z RAW-em. */
 const isCrop = (id, list) => {
@@ -183,26 +184,35 @@ const cropShape = id => { const c = editOf(id)?.crop; return c ? c.w / c.h : 1; 
 const fullAspect = id => sizeOf(id) ? sizeOf(id).width / sizeOf(id).height : S.ratio[id] ? unframe(id, S.ratio[id]) / cropShape(id) : 1.5;
 const photoAspect = id => fullAspect(id) * cropShape(id);
 /** Szerokość ramki w poziomie i w pionie, w krótszych bokach zdjęcia o proporcjach `r`. Tak samo liczy ją silnik (`Effects::edges`). */
-function frameEdges(id, r, f = editOf(id)?.effects?.frame) {
-  const w = f?.width;
-  if (!f) return [0, 0];
+function frameEdges(r, f) {
+  const w = f.width;
   if (f.kind === 'print' || f.kind === 'deckle') { const m = 2 * (f.kind === 'print' ? .015 + .085 * w : .035 + .075 * w); return [m, m]; }
   if (f.kind === 'instant') { const m = .035 + .05 * w; return [2 * m, 4.6 * m]; }
   const m = 2 * (.075 + .07 * w);
   return r < 1 ? [m, 0] : [0, m];
 }
-/** Ile razy ramka poszerza i podwyższa zdjęcie o proporcjach `r`. */
-function frameGrow(id, r, f) { const [a, b] = frameEdges(id, r, f), s = Math.min(r, 1); return [1 + a * s / r, 1 + b * s]; }
-/** Proporcje zdjęcia zmierzone razem z ramką. */
-function unframe(id, q) {
-  const [a, b] = frameEdges(id, 2), r = q * (1 + b) - a;
-  if (r >= 1) return r;
-  const [c, d] = frameEdges(id, .5);
-  return q / Math.max(.1, 1 + c - q * d);
+/** Ile razy ramki i tło poszerzają i podwyższają zdjęcie o proporcjach `r`. Tak samo liczy silnik (`Effects::size`). */
+function frameGrow(r, effects) {
+  let w = r, h = 1;
+  for (const f of [effects?.frame, effects?.over?.frame]) if (f) { const [a, b] = frameEdges(w / h, f), s = Math.min(w, h); w += a * s; h += b * s; }
+  if (effects?.back) { const q = { square: 1, portrait: .8 }[effects.back.shape] ?? w / h, long = Math.max(w, h); [w, h] = q >= 1 ? [long, long / q] : [long * q, long]; }
+  return [w / r, h];
 }
-const aspect = id => { const r = photoAspect(id), [x, y] = frameGrow(id, r); return r * x / y; };
+const grown = (r, effects) => { const [x, y] = frameGrow(r, effects); return r * x / y; };
+/** Czy efekty dokładają coś dookoła zdjęcia. */
+const framed = effects => !!(effects?.frame || effects?.over?.frame || effects?.back);
+/** Proporcje zdjęcia z proporcji zmierzonych razem z ramką. Kartka o stałym kształcie ich nie zdradza. */
+function unframe(id, q) {
+  const effects = editOf(id)?.effects;
+  if (!framed(effects)) return q;
+  if (['square', 'portrait'].includes(effects.back?.shape)) return 1.5;
+  let [low, high] = grown(1, effects) <= q ? [1, 20] : [.05, .9999];
+  for (let i = 0; i < 40; i++) { const mid = Math.sqrt(low * high); if (grown(mid, effects) < q) low = mid; else high = mid; }
+  return low;
+}
+const aspect = id => grown(photoAspect(id), editOf(id)?.effects);
 /** Kadr albo ramka przesuwają zdjęcie, więc znaki policzone dla całego pliku już do niego nie pasują. */
-const reshaped = id => { const e = editOf(id); return !!(e?.origin || e?.crop || e?.effects?.frame); };
+const reshaped = id => { const e = editOf(id); return !!(e?.origin || e?.crop || framed(e?.effects)); };
 /** Najważniejsza uwaga do zdjęcia. O oczach ostrzegamy, nie oceniamy: spojrzenie w dół wygląda dla modelu tak samo. */
 function flag(id) {
   const a = S.info[id];
@@ -225,10 +235,10 @@ function card(id, { tied = false, kin = null, folded = false, quick = false, tal
     ${kin && link ? folded ? pileButton(kin.length, `data-fold="${id}"`) + (quick ? '' : switchOf(kin, id)) : quick ? knot(`data-fold="${id}"`) : '' : ''}
     ${quick ? `<div class="quick">${quickButtons(id)}</div>` : ''}` };
 }
-/** Kafelki serii w grupach: jedno zdjęcie albo jego wersje. `apart`: wszystkie wersje osobno, bez względu na zwinięcie. */
+/** Kafelki serii w grupach: jedno zdjęcie albo jego wersje. `apart`: wszystkie wersje osobno, bez względu na zwinięcie, `kind`: tylko oryginały albo korekty. */
 const cards = (series, o = {}) => {
   const top = leaders(series), one = (id, more) => card(id, { ...o, ...more, tied: top.length > 1 && top.includes(id) });
-  return units(series).map(u => {
+  return units(series).map(u => u.filter(id => suits(o.kind, S.shots[id], S.edits[id]))).filter(u => u.length).map(u => {
     if (u.length < 2) return [one(u[0])];
     const folded = !o.apart && isFolded(keyOf(u));
     return (folded ? [topOf(u)] : u).map(id => one(id, { kin: u, folded, link: !o.apart }));
@@ -598,11 +608,22 @@ function preload(list, s, stage) {
 }
 
 const head = (title, buttons = '') => `<div class="head"><h1>${title}</h1>${undoButton()}${buttons}</div>`;
-const foldButtons = () => [[true, 'Zwiń wszystko', 'pile'], [false, 'Rozwiń wszystko', 'link']].map(([on, t, i]) => `<button class="soft" data-foldall="${on ? 1 : ''}" title="${on ? 'Każde zdjęcie z kopiami jako jeden kafelek' : 'Oryginały i ich kopie obok siebie'}"${V.all === on && !V.except.size ? ' disabled' : ''}>${icon(i)}${t}</button>`).join('');
+/** Przycisk „Wersje” na stronie „Wszystkie”: które zdjęcia pokazywać i czy zwijać kopie. */
+function versionPick(all, groups) {
+  const n = Object.fromEntries(Object.keys(PICKS).map(k => [k, all.filter(id => suits(k, S.shots[id], S.edits[id])).length]));
+  if (!S.kind && !n.copy) return '';
+  const folds = groups.some(u => u.length > 1 || u[0].cls.includes(' pile'));
+  return `<span class="verpick${S.kind ? ' on' : ''}"><button id="verMenu" class="soft" aria-expanded="${S.menu}">${icon('pile')}${S.kind ? PICKS[S.kind] : 'Wersje'}</button>${S.kind ? `<button class="x" data-vers="" aria-label="Pokaż wszystkie zdjęcia" title="Pokaż wszystkie zdjęcia">${icon('drop')}</button>` : ''}${S.menu ? versionMenu(S.kind, n, folds, k => `data-vers="${k}"`, v => `data-foldall="${v}"`) : ''}</span>`;
+}
+function shutMenu() {
+  S.menu = false;
+  // strona nie jest rysowana od nowa, więc kolejne otwarcie nie może uznać jej za niezmienioną
+  document.querySelector('.verpick .pop')?.remove(); $('verMenu')?.setAttribute('aria-expanded', 'false'); $('page')._html = null;
+}
 function renderAll() {
-  const some = shown().some(g => units(g).some(u => u.length > 1));
-  const jpg = shown().flat().some(i => S.shots[i].jpg);
-  put($('page'), head('Wszystkie zdjęcia', (jpg ? Object.entries(MANY).map(([k, m]) => `<button class="soft" data-many="${k}" title="${m.tip}">${icon(m.icon)}${m.title}</button>`).join('') : '') + (some ? foldButtons() : '')) + '<div class="all">' + (shown().map(g => `<section><h2>${esc(S.shots[g[0]].name)} <span class="dim">${pl(g.length, 'zdjęcie', 'zdjęcia', 'zdjęć')}${S.shots[g[0]].time == null ? '' : ', ' + hour(S.shots[g[0]].time)}</span></h2><div class="grid">${cards(g).map(u => u.length > 1 ? `<div class="join">${flat(u).join(knot(`data-fold="${u[0].id}"`))}</div>` : flat(u)[0]).join('')}</div></section>`).join('') || '<p class="dim">Brak zdjęć.</p>') + '</div>');
+  const all = shown().flat(), jpg = all.some(i => S.shots[i].jpg);
+  const parts = shown().map(g => [g, cards(g, { kind: S.kind })]).filter(p => p[1].length), groups = parts.flatMap(p => p[1]);
+  put($('page'), head('Wszystkie zdjęcia', (jpg ? Object.entries(MANY).map(([k, m]) => `<button class="soft" data-many="${k}" title="${m.tip}">${icon(m.icon)}${m.title}</button>`).join('') : '') + versionPick(all, groups)) + '<div class="all">' + (parts.map(([g, list]) => `<section><h2>${esc(S.shots[g[0]].name)} <span class="dim">${pl(S.kind ? g.filter(i => suits(S.kind, S.shots[i], S.edits[i])).length : g.length, 'zdjęcie', 'zdjęcia', 'zdjęć')}${S.shots[g[0]].time == null ? '' : ', ' + hour(S.shots[g[0]].time)}</span></h2><div class="grid">${list.map(u => u.length > 1 ? `<div class="join">${flat(u).join(knot(`data-fold="${u[0].id}"`))}</div>` : flat(u)[0]).join('')}</div></section>`).join('') || `<p class="dim">${S.kind === 'copy' ? 'Nie ma tu zapisanych korekt.' : 'Brak zdjęć.'}</p>`) + '</div>');
 }
 function renderDrop(ids) {
   const left = ids.filter(i => doomed(i).length < files(i).length).length;
@@ -663,7 +684,7 @@ function pan() {
   const k = devicePixelRatio, place = (box, img, f) => (img <= box ? (box - img) / 2 : -(img - box) * f) + 'px';
   const todo = [...document.querySelectorAll('.photo')].map(b => {
     const view = b.querySelector('.full'), exact = b.querySelector('.exact'), id = +b.dataset.zoom, a = sizeOf(id);
-    const c = editOf(id)?.crop, [gx, gy] = frameGrow(id, photoAspect(id)), w = (exact.naturalWidth || a?.width * (c?.w ?? 1) * gx || view.naturalWidth) / k, h = (exact.naturalHeight || a?.height * (c?.h ?? 1) * gy || view.naturalHeight) / k;
+    const c = editOf(id)?.crop, [gx, gy] = frameGrow(photoAspect(id), editOf(id)?.effects), w = (exact.naturalWidth || a?.width * (c?.w ?? 1) * gx || view.naturalWidth) / k, h = (exact.naturalHeight || a?.height * (c?.h ?? 1) * gy || view.naturalHeight) / k;
     return { b, view, exact, css: { width: w + 'px', height: h + 'px', left: place(b.clientWidth, w, S.zoom.x), top: place(b.clientHeight, h, S.zoom.y) }, ready: exact.naturalWidth > 0, known: w > 0 };
   });
   for (const { b, view, exact, css, ready, known } of todo) {
@@ -1018,7 +1039,8 @@ async function load(path, note = '', { session = S.session, focus = null } = {})
   try {
     await busy('Wczytuję katalog i łączę pary JPG + RAW', async () => {
       const r = await invoke('open', { path, session });
-      if (S.root !== r.root) S.view = 'one';
+      if (S.root !== r.root) { S.view = 'one'; S.kind = ''; }
+      S.menu = false;
       Object.assign(S, { session, front: r.cover ?? null, root: r.root, turn: r.turn, shots: r.shots, info: [], failed: {}, series: [], marks: r.marks, edits: r.edits ?? {}, from: {}, recipes: new Map(), work: null, skip: new Set(),
         legacy: new Set(r.legacy), gone: new Set(r.gone), restorable: r.restorable, hist: [], cur: null, other: null, zoom: null, dirty: true, ratio: {}, charts: new Map() });
       S.note = [r.crashed && 'Poprzednio program nie zamknął się normalnie. Szczegóły są w dzienniku, w ustawieniach po prawej u góry.',
@@ -1075,6 +1097,7 @@ function filterOnly(value) {
 }
 document.addEventListener('click', e => {
   if (!$('tools').hidden && e.target.isConnected && !e.target.closest('#tools,#more,[data-a=tools]')) options(false);
+  if (S.menu && !e.target.closest('.verpick')) shutMenu();
   if (e.target.closest('.tools,.quick,.kinbar') && !e.target.closest('button')) return;
   const b = e.target.closest('button,[data-zoom]'); if (!b || !$('busy').hidden) return;
   const d = b.dataset;
@@ -1108,7 +1131,9 @@ document.addEventListener('click', e => {
   else if (d.series) { S.cur = lineup(S.series.find(g => g[0] === +d.series))[0]; render(); }
   else if (d.pick) { if (S.view === 'two') S.other = +d.pick; else S.cur = +d.pick; if (S.view === 'all') S.view = 'one'; render(); }
   else if (d.fold) { fold(keyOf(kinOf(+d.fold))); render(); }
-  else if ('foldall' in d) { foldAll(!!d.foldall); render(); }
+  else if ('foldall' in d) { S.menu = false; foldAll(!!d.foldall); render(); }
+  else if (b.id === 'verMenu') { S.menu = !S.menu; render(); }
+  else if ('vers' in d) { S.menu = false; S.kind = d.vers ?? ''; render(); }
   else if (d.ver) { S.cur = +d.ver; topVersion(S.cur); render(); }
   else if (d.keep) keep(+d.keep);
   else if (d.edit) toEdit(+d.edit);
@@ -1167,6 +1192,7 @@ document.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   wake();
   if (k === 'escape' && !$('tools').hidden) return options(false);
+  if (k === 'escape' && S.menu) { shutMenu(); return $('verMenu')?.focus(); }
   if (k === 'escape' && S.zoom) return toggle('zoom');
   if (k === 'escape' && S.solo) return toggle('solo');
   if (k === 'escape' && S.full) return fullscreen(false);

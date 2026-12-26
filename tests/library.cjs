@@ -893,7 +893,7 @@ async function many(browser) {
 
 /** Oryginał i jego kopie na ścianie zdjęć: wspólna ramka z ogniwem albo stos. */
 async function versions(browser) {
-  const t = await start(browser, ''), { page, key, at, shot } = t;
+  const t = await start(browser, ''), { page, key, text, at, shot } = t;
   await page.waitForSelector('#library .stage h1');
   // w „Urodzinach Zosi” są dwie kopie pierwszego zdjęcia i jedna piątego
   await at(() => {
@@ -935,7 +935,7 @@ async function versions(browser) {
   await page.waitForFunction(() => !B.look && B.line.some(p => p.name === 'DSCF1000_korekta'));
   assert.equal((await rows())[0], 'DSCF1000_korekta');
   // zwiń i rozwiń wszystko; wybór jest zapisany
-  const all = async text => { await page.click('[data-a="menu:versions"]'); await shot('wersje-menu'); await page.click(`#library .pop >> text=${text}`); };
+  const all = async name => { await page.click('[data-a="menu:versions"]'); await shot('wersje-menu'); await page.click(`#library .pop >> text=${name}`); };
   await all('Zwiń wszystko');
   assert.deepEqual(await rows(), ['DSCF1000_korekta', 'DSCF1001', 'DSCF1002', 'DSCF1003', 'DSCF1004_korekta', 'DSCF1005', 'DSCF1006', 'DSCF1007']);
   assert.equal(await at(() => JSON.parse(localStorage.getItem('versions')).all), true);
@@ -943,6 +943,18 @@ async function versions(browser) {
   assert.equal(await page.locator('.kinplate').count(), 1);
   await all('Rozwiń wszystko');
   assert.deepEqual([await page.locator('.kinplate').count(), await page.locator('.ph.pile').count()], [2, 0]);
+  // tylko oryginały albo tylko korekty: znacznik zostaje na pasku, a liczby zgadzają się z listą
+  const everything = await at(() => B.photos.map(p => p.name)), copies = everything.filter(n => /_(kadr|korekta|znak)/.test(n)), before = await rows();
+  await page.click('[data-a="menu:versions"]');
+  assert.deepEqual(await page.locator('#library .pop [data-a*=kind] em, #library .pop [data-a^="only:"] em').allTextContents(), [everything.length, everything.length - copies.length, copies.length].map(String));
+  await key('Escape');
+  const listed = () => at(() => B.line.map(p => p.name).sort());
+  await all('Tylko oryginały'); await shot('wersje-oryginaly');
+  assert.deepEqual([await listed(), await page.locator('.kinplate,.ph.pile').count(), await text('[data-a="menu:versions"]')], [everything.filter(n => !copies.includes(n)).sort(), 0, 'Tylko oryginały']);
+  await all('Tylko korekty'); await shot('wersje-korekty');
+  assert.deepEqual(await listed(), [...copies].sort());
+  await page.click(go('unfilter:kind'));
+  assert.deepEqual(await rows(), before);
   await page.click(go('layout:wall')); await at(() => ACTS.see(100001)); await page.waitForSelector('#library .knotat'); await shot('wersje-os');
   await page.locator('.knotat .knot').first().click(); await shot('wersje-os-stos');
   // w najmniejszym oknie wszystko się mieści

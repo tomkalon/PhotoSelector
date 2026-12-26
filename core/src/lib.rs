@@ -3,6 +3,7 @@
 pub mod alike;
 pub mod analyze;
 pub mod backup;
+pub mod card;
 pub mod color;
 pub mod crop;
 pub mod edit;

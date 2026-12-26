@@ -199,6 +199,8 @@ async function panel(page, key) {
   await key('i');
   assert.ok(await page.locator('#stage .cap').isHidden() && await page.locator('#strip .foot').first().isHidden());
   const dot = await page.locator('#stage .tag.keep').boundingBox(); assert.ok(dot.width === 32 && dot.height === 32);
+  // ikona stoi na środku kółka
+  const mark = await page.locator('#stage .tag.keep svg').boundingBox(); assert.ok(Math.abs(mark.x + mark.width / 2 - dot.x - 16) < .6 && Math.abs(mark.y + mark.height / 2 - dot.y - 16) < .6, JSON.stringify([mark, dot]));
   assert.equal(await page.locator('#stage [data-tool=info]').getAttribute('aria-pressed'), 'false');
   await key('i');
   assert.ok(await page.locator('#stage .cap').isVisible());
@@ -619,6 +621,10 @@ async function extras(browser) {
       if (method === 'light_plan') { if (window.slow) await new Promise(r => setTimeout(r, 150)); const e = args.exposure ?? .5, v = t => t.own ?? { plain: 0, keep: -.4, auto: .3 }[t]; return { exposure: e, faces: 2, light: { exposure: e, highlights: v(args.tones.highlights), shadows: v(args.tones.shadows) } }; }
       if (method === 'color_styles') return ['', 'warm', 'retro', 'film', 'negative', 'portrait', 'bold', 'cool', 'faded', 'mono', 'plain', 'silver', ...(window.luts ?? [])];
       if (method === 'preset_list') return { effects: window.ownFx ?? [], presets: window.ownPresets ?? [] };
+      if (method === 'card_list') return window.cards ?? [];
+      if (method === 'card_add') { window.cards = [{ id: 77, name: args.name }]; window.cardSize = args.data.length; return 77; }
+      if (method === 'card_remove') { window.cards = []; return null; }
+      if (method === 'card_undo') { window.cards = [{ id: 77, name: 'Stół' }]; return 77; }
       if (method === 'preset_use') return { ...window.ownPresets.find(p => p.name === args.name), lut: null };
       if (method === 'preset_save') {
         if (window.cancel) return null;
@@ -932,7 +938,7 @@ async function extras(browser) {
   await slide('color-clarity', .4); await slide('color-vignette', .3);
   assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem('settings')).more));
   await page.waitForFunction(() => !L.busy);
-  assert.deepEqual((await calls('light_view')).at(-1).color, { style: 'warm', power: .6, second: '', mix: false, share: 1, warm: 0, tint: -.25, red: 3, blue: -4, contrast: 0, saturation: 0, clarity: .4, vignette: .3 });
+  assert.deepEqual((await calls('light_view')).at(-1).color, { style: 'warm', power: .6, second: '', mix: false, share: 1, more: [], warm: 0, tint: -.25, red: 3, blue: -4, contrast: 0, saturation: 0, clarity: .4, vignette: .3 });
   // w ruchu suwaka mały podgląd, a po chwili pełny
   await page.waitForFunction(() => { const v = window.calls.filter(c => c.method === 'light_view'); return v.some(c => c.args.quick) && !v.at(-1).args.quick; });
   if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/color.png' });
@@ -1020,7 +1026,7 @@ async function extras(browser) {
   assert.deepEqual(await page.evaluate(() => [L.c.style, L.c.power]), ['film', .6]);
   await slide('color-power', 1); await page.click('#lightZero');
   assert.ok(await page.locator('#lightCopy').isDisabled() && await page.evaluate(() => L.c.style === '' && L.c.power === 1));
-  await twoLuts(page, { calls, text, slide, key });
+  await manyLuts(page, { calls, text, slide, key });
   await key('Escape');
   await key('b');
   assert.ok(await page.locator('#colorPick').isVisible());
@@ -1148,6 +1154,7 @@ async function extras(browser) {
   assert.deepEqual(await page.evaluate(() => [active().length, untouched()]), [0, true]);
   await key('Enter'); await page.waitForSelector('#light', { state: 'hidden' });
   assert.ok(!await page.evaluate(() => S.edits[0]?.effects));
+  await levels(page, { calls, text, slide, key });
   await history(page, key, slide);
   await onTheWeb(page, { key, text, calls, slide });
   // pytajnik przy ocenie tłumaczy miarę i mówi o tym zdjęciu, a skróty klawiszowe pod oknem nie działają
@@ -1368,9 +1375,30 @@ async function versions(browser) {
   assert.equal(await page.locator('.card.pile').first().locator('[aria-pressed=true]').textContent(), 'Oryginał71');
   await page.locator('.card.pile').first().locator('.pilebtn').click();
   assert.equal(await page.locator('.join').count(), 1);
-  await page.click('text=Rozwiń wszystko');
-  assert.deepEqual([await page.locator('.join').count(), await page.locator('.card.pile').count(), await page.locator('text=Rozwiń wszystko').isDisabled()], [3, 0, true]);
+  const menu = async text => { await page.click('#verMenu'); await page.click(`.verpick .pop >> text=${text}`); };
+  await menu('Rozwiń wszystko');
+  assert.deepEqual([await page.locator('.join').count(), await page.locator('.card.pile').count(), await page.locator('.verpick .pop').count()], [3, 0, 0]);
+  await page.click('#verMenu');
+  assert.equal(await page.locator('.verpick [data-foldall=""]').getAttribute('aria-pressed'), 'true');
   await shot('rozwiniete');
+  // Esc i kliknięcie obok zamykają listę
+  await page.keyboard.press('Escape'); assert.equal(await page.locator('.verpick .pop').count(), 0);
+  await page.click('#verMenu'); await page.click('.head h1'); assert.equal(await page.locator('.verpick .pop').count(), 0);
+  // tylko oryginały albo tylko korekty: zdjęcie z zapisanymi ustawieniami też jest korektą, a liczby się zgadzają
+  const tiles = () => page.locator('.all .card').evaluateAll(c => c.map(x => S.shots[x.dataset.id ?? x.querySelector('[data-pick]').dataset.pick].name).sort());
+  const names = k => page.evaluate(k => shown().flat().filter(id => suits(k, S.shots[id], S.edits[id])).map(id => S.shots[id].name).sort(), k), every = await names('');
+  await page.click('#verMenu');
+  assert.deepEqual(await page.locator('.verpick [data-vers] em').allTextContents(), [every.length, (await names('orig')).length, (await names('copy')).length].map(String));
+  await page.keyboard.press('Escape');
+  await menu('Tylko oryginały'); await shot('tylko-oryginaly');
+  assert.deepEqual([await tiles(), await page.locator('.join,.card.pile').count(), await page.textContent('#verMenu')], [every.filter(n => !/_(kadr|korekta|znak)/.test(n)), 0, 'Tylko oryginały']);
+  await menu('Tylko korekty'); await shot('tylko-korekty');
+  assert.deepEqual(await tiles(), every.filter(n => /_(kadr|korekta|znak)/.test(n)));
+  await at(() => { S.edits[S.shots.findIndex(x => x.name === 'A2')] = { x: 0 }; render(); });
+  assert.ok((await tiles()).includes('A2') && !(await tiles()).includes('A1'));
+  await at(() => { delete S.edits[S.shots.findIndex(x => x.name === 'A2')]; });
+  await page.click('.verpick .x');
+  assert.deepEqual([await tiles(), await page.textContent('#verMenu')], [every, 'Wersje']);
   // wąskie okno: przełącznik na dużym zdjęciu nie wychodzi poza nie i nie zasłania nazwy
   await page.click('[data-view=one]');
   for (const [w, h] of [[1000, 640], [1180, 760], [2200, 1200]]) {
@@ -1379,7 +1407,7 @@ async function versions(browser) {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.click('[data-view=all]');
-  await page.click('text=Zwiń wszystko');
+  await menu('Zwiń wszystko');
   assert.deepEqual([await page.locator('.join').count(), await page.locator('.card.pile').count()], [0, 3]);
   await open();
   assert.deepEqual([await at(() => V.all), await strip()], [true, ['A1']]);
@@ -1388,60 +1416,154 @@ async function versions(browser) {
 }
 
 /** Kopia, która pamięta swoje suwaki: Korekta i kadrowanie od oryginału, powroty, historia i ostrzeżenia. */
-/** Dwa LUT-y naraz: zwykły klik zamienia, a drugi dochodzi tylko po „Nałóż” albo „Miksuj”. */
-async function twoLuts(page, { calls, text, slide, key }) {
-  const c = () => page.evaluate(() => [L.c.style, L.c.second, L.c.mix, L.c.power, L.c.share]), pick = id => page.click(`[data-look="${id}"]`);
+/** Kilka LUT-ów naraz: zwykły klik zamienia, a następny dochodzi tylko po „Nałóż kolejny” albo „Miksuj”. */
+async function manyLuts(page, { calls, text, slide, key }) {
+  const c = () => page.evaluate(() => [lutsOf(L.c).map(l => l.style + ' ' + l.power).join(', '), L.c.mix]), pick = id => page.click(`[data-look="${id}"]`);
   const last = () => page.evaluate(() => { settleStep(); const s = L.steps[L.step]; return [s.what, s.how]; });
-  assert.ok(await page.locator('[data-join=over]').isDisabled() && await page.locator('#lutTwo').isHidden() && await page.locator('#color-share').isHidden());
+  const rows = () => page.locator('.layer').evaluateAll(a => a.map(x => x.querySelector('strong').textContent + (x.classList.contains('on') ? '*' : '')));
+  const next = page.locator('[data-join=over]'), mix = page.locator('[data-join=mix]');
+  assert.ok(await next.isDisabled() && await mix.isDisabled() && await page.locator('#layers').isHidden() && await page.locator('#color-share').isHidden());
   await pick('film'); await pick('retro');
-  assert.deepEqual(await c(), ['retro', '', false, 1, 1]);
+  assert.deepEqual(await c(), ['retro 1', false]);
   await pick('film'); await last();
-  // włączenie samo niczego nie zmienia na zdjęciu, a kafelki pokazują już oba LUT-y
+  // przycisk sam niczego nie zmienia na zdjęciu, a kafelki pokazują już oba LUT-y
   const sheets = (await calls('look_sheet')).length, steps = await page.evaluate(() => L.steps.length);
-  await page.click('[data-join=over]');
-  assert.equal(await text('#colorAbout'), 'Wybierz na pasku LUT do nałożenia na „Klisza”.');
-  await page.waitForFunction(() => L.tiles.get('retro')?.now.includes('second'));
+  await next.click();
+  assert.deepEqual([await text('#colorAbout'), await rows()], ['Wybierz na pasku LUT do nałożenia na „Klisza”.', ['Klisza', 'Wybierz na pasku*']]);
+  await page.waitForFunction(() => L.tiles.get('retro')?.now.includes('"second":"retro"'));
   const { tiles } = (await calls('look_sheet')).at(-1);
-  assert.ok((await calls('look_sheet')).length > sheets && tiles.length === 12);
+  assert.ok((await calls('look_sheet')).length > sheets && tiles.length === 13);
   assert.deepEqual(tiles.slice(0, 3).map(t => [t.color.style, t.color.second, t.color.share]), [['film', '', 1], ['film', 'warm', 1], ['film', 'retro', 1]]);
   await last(); assert.equal(await page.evaluate(() => L.steps.length), steps);
   await pick('retro');
-  assert.deepEqual([await c(), await last(), await text('#colorPick'), await text('#colorAbout')], [['film', 'retro', false, 1, 1], ['Nałożony LUT: Retro', 'na: Klisza'], 'Klisza + Retro', 'Najpierw Klisza, a na to Retro.']);
+  assert.deepEqual([await c(), await last(), await text('#colorPick'), await rows()], [['film 1, retro 1', false], ['Nałożony LUT: Retro', 'na: Klisza'], 'Klisza + Retro', ['Klisza', 'Retro*']]);
   assert.deepEqual(await page.locator('#lookTiles .cell:not([data-nth=""])').evaluateAll(a => a.map(x => [x.dataset.cell, x.dataset.nth])), [['retro', '2'], ['film', '1']]);
   await page.waitForFunction(() => !L.busy);
-  assert.deepEqual([(await calls('light_view')).at(-1).color].map(x => [x.style, x.second, x.mix]), [['film', 'retro', false]]);
-  // klik zmienia ten LUT, który jest podświetlony, a strzałki zamieniają kolejność razem z siłą
-  await slide('color-share', .6); assert.deepEqual(await last(), ['Drugi LUT', '100% → 60%']);
+  assert.deepEqual([(await calls('light_view')).at(-1).color].map(x => [x.style, x.second, x.mix, x.more]), [['film', 'retro', false, []]]);
+  // suwak i klik w pasku zmieniają ten LUT, który jest podświetlony
+  await slide('color-power', .6); assert.deepEqual([await last(), await text('label[for=color-power] span')], [['Siła: Retro', '100% → 60%'], 'Siła: Retro']);
   await page.click('[data-slot="0"]'); await pick('cool');
-  assert.deepEqual([await c(), await last()], [['cool', 'retro', false, 1, .6], ['Styl: Chłodny', 'zamiast: Klisza']]);
-  await page.click('#lutSwap');
-  assert.deepEqual([await c(), await last()], [['retro', 'cool', false, .6, 1], ['Zamieniona kolejność LUT-ów', 'Retro + Chłodny']]);
+  assert.deepEqual([await c(), await last()], [['cool 1, retro 0.6', false], ['LUT 1: Chłodny', 'zamiast: Klisza']]);
+  // trzeci i następne, najwyżej pięć
+  await next.click(); await pick('faded'); await slide('color-power', .5);
+  assert.deepEqual([await c(), await rows(), await mix.isDisabled(), await text('[data-kind=lut] i')], [['cool 1, retro 0.6, faded 0.5', false], ['Chłodny', 'Retro', 'Wyblakły*'], true, '3']);
+  assert.deepEqual(await page.evaluate(() => [L.c.more, fixWords({ light: FLAT, color: L.c }), lookOf({ ...L, strength: .5 }).color.more[0].power]), [[{ style: 'faded', power: .5 }], 'LUT-y „Chłodny + Retro + Wyblakły”', .25]);
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/luty.png' });
+  await next.click(); await pick('mono'); await next.click(); await pick('warm');
+  assert.ok(await next.isDisabled());
+  await page.click('[data-unslot="4"]'); await page.click('[data-unslot="3"]'); await last();
+  assert.deepEqual([await c(), await rows()], [['cool 1, retro 0.6, faded 0.5', false], ['Chłodny', 'Retro', 'Wyblakły*']]);
+  // przeciągnięcie i Alt ze strzałką zmieniają kolejność razem z siłą
+  const at = async i => { const r = await page.locator(`[data-slot="${i}"]`).boundingBox(); return [r.x + 90, r.y + r.height / 2]; }, [x, y] = await at(2), [, to] = await at(0);
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y - 20, { steps: 3 }); await page.mouse.move(x, to, { steps: 3 }); await page.mouse.up();
+  assert.deepEqual([await c(), await rows(), await last()], [['faded 0.5, cool 1, retro 0.6', false], ['Wyblakły*', 'Chłodny', 'Retro'], ['Zamieniona kolejność LUT-ów', 'Wyblakły + Chłodny + Retro']]);
+  await page.focus('[data-slot="0"]'); await page.keyboard.press('Alt+ArrowDown');
+  assert.deepEqual([await rows(), await page.evaluate(() => document.activeElement.dataset.slot)], [['Chłodny', 'Wyblakły*', 'Retro'], '1']);
+  await page.click('[data-unslot="1"]');
+  assert.deepEqual([await c(), await last()], [['cool 1, retro 0.6', false], ['Zdjęty LUT: Wyblakły', 'zostaje: Chłodny + Retro']]);
   // mieszanka zaczyna od połowy i nie ma kolejności
-  await page.click('[data-join=mix]');
-  assert.deepEqual([await c(), await last(), await page.locator('#lutSwap').isHidden()], [['retro', 'cool', true, .6, .5], ['Miksowanie LUT-ów', 'Retro + Chłodny'], true]);
+  await mix.click();
+  assert.deepEqual([await c(), await last(), await next.isDisabled()], [['cool 1, retro 0.5', true], ['Miksowanie LUT-ów', 'Chłodny + Retro'], true]);
   await slide('color-share', .3);
-  assert.deepEqual([await text('#colorAbout'), await last()], ['Retro 70% i Chłodny 30%.', ['Proporcje LUT-ów', '50% → 30%']]);
-  assert.deepEqual(await page.evaluate(() => [fixWords({ light: FLAT, color: L.c }), lookOf({ ...L, strength: .5 }).color.power, lookOf({ ...L, strength: .5 }).color.share]), ['LUT-y „Retro + Chłodny”', .3, .3]);
-  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/dwa-luty.png' });
-  // drugi klik w ten sam przycisk zostawia pierwszy LUT, a cofnięcie wraca do obu
-  await page.click('[data-join=mix]');
-  assert.deepEqual([await c(), await last()], [['retro', '', false, .6, 1], ['Jeden LUT: Retro', 'zamiast: Retro + Chłodny']]);
+  assert.deepEqual([await text('#colorAbout'), await last()], ['Chłodny 70% i Retro 30%.', ['Proporcje LUT-ów', '50% → 30%']]);
+  assert.deepEqual(await page.evaluate(() => [lookOf({ ...L, strength: .5 }).color.power, lookOf({ ...L, strength: .5 }).color.share]), [.5, .3]);
+  // drugi klik w „Miksuj” kładzie jeden na drugim, a cofnięcie wraca do mieszanki
+  await mix.click();
+  assert.deepEqual([await c(), await last()], [['cool 1, retro 1', false], ['Nakładanie LUT-ów', 'Chłodny + Retro']]);
   await key('Control+z');
-  assert.deepEqual(await c(), ['retro', 'cool', true, .6, .3]);
-  // zdjęty pierwszy ustępuje miejsca drugiemu
-  await page.click('[data-slot="0"]'); await pick('retro');
-  assert.deepEqual([await c(), await page.locator('#lutTwo').isHidden()], [['cool', '', false, .6, 1], true]);
+  assert.deepEqual(await c(), ['cool 1, retro 0.3', true]);
+  // zdjęty pierwszy ustępuje miejsca drugiemu, a z jednym wierszy już nie ma
+  await page.click('[data-unslot="0"]');
+  assert.deepEqual([(await c())[1], await page.evaluate(() => L.c.style), await page.locator('#layers').isHidden()], [false, 'retro', true]);
   // usunięty z programu LUT znika tylko ze swojego miejsca i razem z nim wraca
-  assert.deepEqual(await page.evaluate(() => { const a = { ...DULL, style: 'film', second: 'lut:x', share: .4 }; return [withoutLut(a, 1), withoutLut(a, 0)]; }), [{ second: '', mix: false, share: 1 }, { style: 'lut:x', power: .4, second: '', mix: false, share: 1 }]);
-  await page.evaluate(() => tint({ style: 'film', second: 'lut:x', share: .4, power: 1 }));
+  await page.evaluate(() => tint(withLuts([{ style: 'film', power: 1 }, { style: 'lut:x', power: .4 }, { style: 'cool', power: .7 }])));
   await page.evaluate(() => forgetOwn('lut', 'lut:x'));
-  assert.deepEqual(await c(), ['film', '', false, 1, 1]);
+  assert.deepEqual(await c(), ['film 1, cool 0.7', false]);
   await page.evaluate(() => undoLut());
-  assert.deepEqual((await c()).filter((_, i) => i !== 1), ['film', false, 1, .4]);
-  assert.ok((await c())[1].startsWith('lut:'));
+  assert.match((await c())[0], /^film 1, lut:.* 0\.4, cool 0\.7$/);
   await page.evaluate(() => { window.luts = []; return drawSheet(); });
   await page.click('#lightZero');
-  assert.deepEqual(await c(), ['', '', false, 1, 1]);
+  assert.deepEqual(await page.evaluate(() => [L.c.style, L.c.second, L.c.more.length, untouched()]), ['', '', 0, true]);
+}
+/** Efekty na efektach i kartka pod zdjęciem. */
+async function levels(page, { calls, text, slide, key }) {
+  const shown = async () => { await page.waitForTimeout(200); await page.waitForFunction(() => !L.busy); return (await calls('light_view')).at(-1).effects; };
+  const last = () => page.evaluate(() => { settleStep(); const s = L.steps[L.step]; return [s.what, s.how]; });
+  const rows = () => page.locator('.layer').evaluateAll(a => a.map(x => x.querySelector('strong').textContent + (x.classList.contains('on') ? '*' : '')));
+  await key('b'); await page.click('[data-kind=fx]');
+  assert.deepEqual([await page.locator('#levelNew').count(), await page.locator('#layers').isHidden()], [0, true]);
+  await page.click('[data-fx="fx:grain"]'); await page.click('[data-fx="fx:frame"]'); await page.click('[data-fxkind=instant]'); await last();
+  // „Nałóż kolejny” sam niczego nie zmienia, a następne efekty trafiają na wierzch
+  const steps = await page.evaluate(() => L.steps.length);
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/nakladanie-1.png' });
+  await page.click('#levelNew');
+  assert.deepEqual([await rows(), await page.locator('#levelNew').count(), await page.locator('#lookTiles .tick[aria-checked=true]').count()], [['Ramka i 1 inny', 'Bez efektów*'], 0, 0]);
+  await last(); assert.equal(await page.evaluate(() => L.steps.length), steps);
+  await page.click('[data-fx="fx:frame"]'); await page.click('[data-fxcolor=cream]');
+  const seed = await page.evaluate(() => L.seed), two = await shown();
+  assert.deepEqual([two.seed, two.frame.kind, two.grain.amount, two.over], [seed, 'instant', .5, { frame: { kind: 'print', color: 'cream', width: .45 } }]);
+  assert.deepEqual([await rows(), await text('#colorAbout'), await last(), await text('[data-kind=fx] i')], [['Ramka i 1 inny', 'Ramka*'], 'Otacza wszystko, co jest w numerze 1.', ['Ramka (numer 2)', 'włączone'], '3']);
+  assert.deepEqual(await page.locator('#lookTiles .cell:not([data-nth=""])').evaluateAll(a => a.map(x => [x.dataset.cell, x.dataset.nth])), [['fx:frame', '2']]);
+  // kafelek pokazuje efekt na numerze 1, a powiększone ziarno samo
+  assert.deepEqual(await page.evaluate(() => lookTiles().filter(t => ['fx:paper', 'fx:grain'].includes(t.id)).map(t => Object.keys(t.tile.effects))), [['seed', 'grain'], ['seed', 'grain', 'frame', 'over']]);
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/nakladanie-2.png' });
+  await page.click('#levelSwap');
+  assert.deepEqual([await rows(), await last(), Object.keys((await shown()).over)], [['Ramka*', 'Ramka i 1 inny'], ['Zamieniona kolejność efektów', ''], ['grain', 'frame']]);
+  await page.click('[data-slot="1"]');
+  assert.deepEqual([await rows(), await page.locator('[data-fxkind=instant]').getAttribute('aria-pressed')], [['Ramka', 'Ramka i 1 inny*'], 'true']);
+  await key('Control+z');
+  assert.deepEqual([await rows(), (await shown()).over], [['Ramka i 1 inny', 'Ramka*'], two.over]);
+  // tło ma własne ustawienia i wady, a efekty zostają takie same
+  await page.click('[data-kind=back]');
+  assert.deepEqual([await page.locator('[data-back]').count(), await text('#colorPick'), await page.locator('#layers').isHidden()], [6, 'Tło', true]);
+  await page.click('[data-back=notebook]');
+  const { back, ...rest } = await shown();
+  assert.deepEqual([back, rest], [{ kind: 'notebook', shape: 'photo', size: .75, turn: 0, shade: .55 }, two]);
+  assert.deepEqual([await last(), await text('#colorPick'), await text('[data-kind=back] i')], [['Tło: Zeszyt', 'włączone'], 'Kartka z zeszytu', '1']);
+  await slide('back-turn', -3); assert.deepEqual([await text('#back-turn-text'), await last()], ['−3°', ['Tło: obrót', '0° → −3°']]);
+  await page.click('[data-backshape=square]'); await page.click('[data-backworn=worn]'); await page.click('#backRandom'); await slide('back-wear', .2);
+  assert.deepEqual((await shown()).back, { kind: 'notebook', shape: 'square', size: .75, turn: -3, shade: .55, old: { yellow: .45, texture: .6, wear: .2, layout: 1 } });
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/tlo.png' });
+  await page.click('#webOpen'); assert.ok((await text('#webNote')).includes('leży na kartce')); await key('Escape');
+  await page.locator('#back-wear').dblclick(); assert.equal(await page.evaluate(() => L.card.old.wear), .6);
+  // drugi klik zdejmuje kartkę, a trzeci zakłada ją z tymi samymi ustawieniami
+  await page.click('[data-back=notebook]'); assert.deepEqual([(await shown()).back, await last()], [undefined, ['Bez tła', 'zamiast: Zeszyt']]);
+  await page.click('[data-back=notebook]'); assert.equal((await shown()).back.turn, -3);
+  // własny obrazek: dodanie od razu kładzie na nim zdjęcie, a usunięcie da się cofnąć
+  const before = await shown();
+  const png = Buffer.from(await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 60; c.height = 40; c.getContext('2d').fillRect(0, 0, 30, 40); return c.toDataURL('image/png').split(',')[1]; }), 'base64');
+  await page.setInputFiles('#cardFile', { name: 'Stół.png', mimeType: 'image/png', buffer: png });
+  await page.waitForSelector('[data-back="card:77"][aria-pressed=true]');
+  assert.deepEqual([(await shown()).back, await text('#colorPick'), await page.evaluate(() => window.cardSize > 100)], [{ ...before.back, kind: 'own', own: 77 }, 'Stół', true]);
+  assert.deepEqual(await last(), ['Tło: Stół', 'zamiast: Zeszyt']);
+  await page.hover('[data-back="card:77"]'); await page.click('[data-what=card]'); await page.waitForSelector('[data-back="card:77"]', { state: 'detached' });
+  assert.deepEqual([(await shown()).back, await text('#lutGone span')], [undefined, 'Tło „Stół” jest w Koszu']);
+  await page.click('#lutUndo'); await page.waitForSelector('[data-back="card:77"][aria-pressed=true]');
+  await page.setInputFiles('#cardFile', { name: 'tekst.txt', mimeType: 'text/plain', buffer: Buffer.from('abc') });
+  await page.waitForFunction(() => document.querySelector('#colorAbout').textContent.includes('nie da się otworzyć'));
+  await page.click('[data-back=notebook]'); assert.deepEqual((await shown()).back, before.back);
+  // preset zamienia efekty, a kartka zostaje
+  await page.click('[data-kind=preset]'); await page.click('[data-preset="preset:slide"]');
+  assert.deepEqual([(await shown()).over, (await shown()).back.kind], [undefined, 'notebook']);
+  await page.click('[data-preset="preset:slide"]'); assert.deepEqual((await shown()).over, two.over);
+  assert.deepEqual(await page.locator('.partsOf button').allTextContents(), ['1. Ziarno', '1. Ramka', '2. Ramka', 'Tło: Zeszyt']);
+  await page.click('.partsOf [data-go=grain]'); assert.deepEqual([await rows(), await text('#colorPick')], [['Ramka i 1 inny*', 'Ramka'], 'Ziarno']);
+  // zapis, proporcje kartki i ponowne otwarcie
+  await key('Enter'); await page.waitForSelector('#light', { state: 'hidden' });
+  const fixed = (await calls('set_edits')).at(-1).changes[0][1].effects;
+  assert.deepEqual([fixed.over, fixed.back.old.layout], [two.over, 1]);
+  assert.deepEqual(await page.evaluate(() => [Math.round(aspect(0) * 1e6) / 1e6, reshaped(0), fixWords(S.edits[0])]), [1, true, 'Efekty: ziarno, ramka, na nich: ramka, tło: zeszyt']);
+  const grown2 = await page.evaluate(() => { const e = S.edits[0].effects; e.back.shape = 'photo'; const out = [.6, .98, 1.5].map(r => { const q = grown(r, e); return q; }); const back = out.map(q => unframe(0, q)); e.back.shape = 'portrait'; const p = aspect(0); e.back.shape = 'square'; return [back, p]; });
+  grown2[0].forEach((r, i) => assert.ok(Math.abs(r - [.6, .98, 1.5][i]) < .002, String(grown2)));
+  assert.ok(Math.abs(grown2[1] - .8) < 1e-9);
+  await key('b'); await page.click('[data-kind=fx]');
+  assert.deepEqual([await rows(), await page.evaluate(() => L.card.on && L.steps.length > 0)], [['Ramka i 1 inny', 'Ramka*'], true]);
+  await page.click('[data-unslot="0"]');
+  assert.deepEqual([await rows(), await last(), (await shown()).frame.color], [[], ['Zdjęte efekty numer 1', ''], 'cream']);
+  await page.click('#lightZero');
+  assert.ok(await page.evaluate(() => untouched() && !L.card.on && !L.rest));
+  await page.click('[data-kind=lut]');
+  await key('Enter'); await page.waitForSelector('#light', { state: 'hidden' });
 }
 async function recipes(browser) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } }), errors = [];
@@ -1466,6 +1588,7 @@ async function recipes(browser) {
       if (method === 'light_plan') return { exposure: args.exposure ?? .5, faces: 0, light: { exposure: args.exposure ?? .5, highlights: 0, shadows: 0 } };
       if (method === 'color_styles') return ['', 'warm', 'retro', 'film', 'mono'];
       if (method === 'preset_list') return { effects: [], presets: [] };
+      if (method === 'card_list') return [];
       if (method === 'steps') return [];
       if (['light_view', 'look_sheet', 'color_sheet'].includes(method)) return new TextEncoder().encode('obraz').buffer;
       if (method === 'approve') return [{ id: args.jobs[0][0], rel: '', shot: null, error: 'test zapisu' }];

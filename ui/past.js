@@ -13,17 +13,19 @@ function canon({ light, color, effects }) {
   const l = { ...FLAT, ...light }, c = { ...DULL, ...color }, near5 = v => typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v;
   if (!c.style) c.power = 1;
   if (!c.second) Object.assign(c, ONE);
-  const fx = Object.keys(FX).filter(k => effects?.[k]).map(k => { const e = { layout: 0, ...FX[k].start, ...effects[k] }; return [k, ...Object.keys(e).sort().map(n => near5(e[n]))]; });
-  return JSON.stringify([Object.keys(FLAT).map(k => near5(l[k])), Object.keys(DULL).map(k => near5(c[k])), fx]);
+  const flat = (e, start) => { const all = { layout: 0, ...start, ...e }; return Object.keys(all).sort().map(n => near5(all[n])); };
+  const level = e => Object.keys(FX).filter(k => e?.[k]).map(k => [k, ...flat(e[k], FX[k].start)]), back = effects?.back;
+  return JSON.stringify([Object.keys(FLAT).map(k => near5(l[k])), Object.keys(DULL).map(k => k === 'more' ? c.more.map(m => [m.style, near5(m.power)]) : near5(c[k])), level(effects), level(effects?.over),
+    back ? [...flat({ ...back, old: 0 }, { kind: 'cream', shape: 'photo', size: .75, turn: 0, shade: .55 }), back.old ? flat(back.old, FX.paper.start) : 0] : 0]);
 }
-const STATE = ['v', 'ev', 'tones', 'hand', 'c', 'fx', 'strength', 'preset', 'under', 'pick'];
+const STATE = ['v', 'ev', 'tones', 'hand', 'c', 'fx', 'rest', 'level', 'card', 'strength', 'preset', 'under', 'pick'];
 /** Obecny stan okna jako krok. */
 const takeStep = () => ({ at: Date.now(), what: '', how: '', light: { ...L.v }, ...looked(), state: JSON.stringify(Object.fromEntries(STATE.map(k => [k, L[k]]))) });
 /** Stan okna z kroku. Krok wczytany z dysku ma sam wygląd, więc resztę odtwarzamy. */
 function stepState(step) {
   if (step.state) return JSON.parse(step.state);
   const v = { ...FLAT, ...step.light }, own = k => v[k] ? 'own' : 'plain';
-  return { v, ev: v.exposure, tones: { highlights: own('highlights'), shadows: own('shadows') }, hand: { highlights: v.highlights, shadows: v.shadows }, c: { ...DULL, ...step.color }, fx: fxState(step.effects), strength: 1, preset: null, under: null, pick: null };
+  return { v, ev: v.exposure, tones: { highlights: own('highlights'), shadows: own('shadows') }, hand: { highlights: v.highlights, shadows: v.shadows }, c: { ...DULL, ...step.color }, ...lookState(step.effects), strength: 1, preset: null, under: null, pick: null };
 }
 
 const evText = v => `${sign(near(v))}${Math.abs(v).toFixed(2).replace('.', ',')}`;
@@ -31,10 +33,7 @@ const evText = v => `${sign(near(v))}${Math.abs(v).toFixed(2).replace('.', ',')}
 function describe(a, b) {
   if (b.preset && a.preset !== b.preset) return ['Preset: ' + (presetOf(b.preset)?.name ?? ''), 'gotowy styl i efekty'];
   // zmiana czegoś w środku presetu wpisuje jego siłę w ustawienia, a to nie jest osobna zmiana
-  if (a.strength !== 1 && b.strength === 1 && JSON.stringify([a.c, a.fx]) !== JSON.stringify([b.c, b.fx])) {
-    const k = a.strength, off = Object.entries(a.fx).filter(e => !e[1].on), { color, effects } = lookOf({ ...a, seed: L.seed });
-    a = { ...a, strength: 1, c: color, fx: { ...Object.fromEntries(off), ...(k > 0 ? fxState(effects) : {}) } };
-  }
+  if (a.strength !== 1 && b.strength === 1 && JSON.stringify([a.c, levelsOf(a)]) !== JSON.stringify([b.c, levelsOf(b)])) a = weaken(a);
   const out = [], pct = v => Math.round(v * 100) + '%', add = (what, how = '') => out.push([what, how]);
   for (const k in TONE_NAMES) {
     if (a.tones[k] !== b.tones[k]) add(TONE_NAMES[k], TONES[k][b.tones[k]][0].toLowerCase());
@@ -44,9 +43,13 @@ function describe(a, b) {
   if (!out.length && JSON.stringify(a.v) !== JSON.stringify(b.v)) add('Światło');
   const luts = lutStep(a.c, b.c);
   if (luts) add(...luts);
-  for (const k in HUES) if (a.c[k] !== b.c[k] && !(luts && isPart(k)) && (k !== 'share' || b.c.second)) add(k === 'share' && b.c.mix ? 'Proporcje LUT-ów' : HUES[k][0], `${hueText(k, a.c[k])} → ${hueText(k, b.c[k])}`);
-  for (const k in FX) {
-    const x = a.fx[k], y = b.fx[k], f = FX[k], from = out.length;
+  // siła każdego LUT-u osobno, a w mieszance siła całości i proporcje
+  const [was, now] = [lutsOf(a.c), lutsOf(b.c)];
+  if (!luts) now.forEach((l, i) => { if (was[i]?.power !== l.power) add(b.c.mix ? i ? 'Proporcje LUT-ów' : 'Siła mieszanki' : now.length > 1 ? `Siła: ${lookName(l.style)}` : HUES.power[0], `${pct(was[i]?.power ?? 1)} → ${pct(l.power)}`); });
+  for (const k in HUES) if (!isPart(k) && a.c[k] !== b.c[k]) add(HUES[k][0], `${hueText(k, a.c[k])} → ${hueText(k, b.c[k])}`);
+  const [low, high] = [levelsOf(a), levelsOf(b)];
+  for (const [i, k] of [0, 1].flatMap(i => Object.keys(FX).map(k => /** @type {[number, string]} */ ([i, k])))) {
+    const x = low[i]?.[k], y = high[i]?.[k], f = { ...FX[k], name: FX[k].name + (i ? ' (numer 2)' : '') }, from = out.length;
     if (!!x?.on !== !!y?.on) { add(f.name, y?.on ? 'włączone' : 'wyłączone'); continue; }
     if (!y?.on) continue;
     if (x.kind !== y.kind) add(f.name, `${f.kinds[x.kind]} → ${f.kinds[y.kind]}`);
@@ -56,6 +59,7 @@ function describe(a, b) {
     // kilka suwaków naraz to wczytany efekt
     if (out.length - from > 1) out.splice(from, out.length, [f.name, 'nowe ustawienia']);
   }
+  for (const s of cardSteps(a.card, b.card)) add(...s);
   if (a.strength !== b.strength) add('Siła presetu', `${pct(a.strength)} → ${pct(b.strength)}`);
   return out.length === 1 ? out[0] : out.length ? ['Kilka zmian', out.map(o => o[0]).join(', ')] : ['Zmiana', ''];
 }
@@ -109,7 +113,7 @@ function goStep(i, said = '') {
   settleStep();
   if (!L.steps[i] || i === L.step) return;
   L.step = i;
-  Object.assign(L, stepState(L.steps[i]), { said, back: null, why: '' });
+  Object.assign(L, stepState(L.steps[i]), { said, back: null, why: '', arm: '' });
   L.seq++; L.hues++;
   drawLight(); previewLight();
   if (L.tab === 'color') drawSheet();

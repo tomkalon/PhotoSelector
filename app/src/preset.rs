@@ -3,7 +3,7 @@ use crate::{App, Shared, color::Loaded, color::tile, lit, log};
 use photoselector_core::{
     Rgb, RgbImage, analyze,
     color::{Color, OWN},
-    edit::Edit,
+    edit::{Edit, Kit},
     effect::Effects,
     imageops,
     light::{self, Light},
@@ -64,7 +64,7 @@ pub fn look_sheet(turn: u64, id: usize, light: Light, tiles: Vec<Tile>, app: Sha
         let own = t.preset.as_ref().map(|n| app.presets.get(Kind::Preset, n)).transpose()?;
         let luts = own.as_ref().map_or_else(|| app.luts.of(&t.color), |p| p.cubes(&app.luts))?;
         let e = Edit { color: t.color.clone(), effects: t.effects, ..Edit::default() };
-        fit(&e.look(img, Some(&luts), None, t.zoom), w, h)
+        fit(&e.look(img, Some(&Kit { luts, card: t.effects.card().and_then(|id| app.cards.get(id).ok()), sign: None }), None, t.zoom), w, h)
     };
     let all: Vec<Vec<u8>> = tiles
         .par_iter()
@@ -145,7 +145,7 @@ pub fn look_load(app: Shared) -> Loaded {
 #[tauri::command(async)]
 pub fn preset_use(name: String, app: Shared) -> Result<Look, String> {
     let mut look = app.presets.get(Kind::Preset, &name)?;
-    for (style, lut) in [&mut look.color.style, &mut look.color.second].into_iter().zip(&look.luts) {
+    for (style, lut) in look.color.styles_mut().zip(&look.luts) {
         if let (Some(text), Some(name)) = (lut, style.strip_prefix(OWN)) {
             *style = format!("{OWN}{}", app.luts.put(name, text)?);
         }
@@ -159,7 +159,7 @@ pub fn preset_use(name: String, app: Shared) -> Result<Look, String> {
 #[tauri::command(async)]
 pub fn preset_save(kind: Kind, name: String, color: Color, effects: Effects, app: Shared) -> Result<Option<String>, String> {
     let text = |style: &str| style.strip_prefix(OWN).filter(|_| kind == Kind::Preset).map(|n| app.luts.text(n)).transpose();
-    let luts = [text(&color.style)?, text(&color.second)?];
+    let luts = color.styles().map(|s| text(s)).collect::<Result<Vec<_>, _>>()?;
     let look = Look { color, effects, luts };
     let ext = kind.ext();
     let (title, filter) = if kind == Kind::Effect { ("Zapisz efekt", "Efekt PhotoSelectora") } else { ("Zapisz preset", "Preset PhotoSelectora") };

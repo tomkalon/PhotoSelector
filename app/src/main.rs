@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo, clippy::unimplemented, clippy::dbg_macro))]
 mod backup;
 mod camera;
+mod card;
 mod clip;
 mod color;
 mod edits;
@@ -17,6 +18,7 @@ mod update;
 use photoselector_core::{
     alike,
     analyze::{self, Analysis},
+    card::Cards,
     color::{Color, Luts},
     crop::{self, Crop},
     edit::Edit,
@@ -78,6 +80,7 @@ struct App {
     luts: Luts,
     presets: Presets,
     signs: Signs,
+    cards: Cards,
     edits: edits::Edits,
     recipes: recipe::Recipes,
     /// Wybrana i sprawdzona kopia danych, która czeka na zgodę.
@@ -106,6 +109,7 @@ impl App {
             luts: Luts::new(&store),
             presets: Presets::new(&store),
             signs: Signs::new(&store),
+            cards: Cards::new(&store),
             edits: Default::default(),
             recipes: Default::default(),
             camera: Default::default(),
@@ -632,9 +636,9 @@ fn light_view(turn: u64, id: usize, light: Light, color: Color, effects: Option<
     if !e.valid() {
         return Err("Nieprawidłowe ustawienia korekty".into());
     }
-    let luts = app.luts.of(&e.color)?;
+    let kit = edits::kit(&app, &e)?;
     let l = lit(&app, turn, id)?;
-    let img = e.look(if quick { &l.small } else { &l.img }.clone(), Some(&luts), Some(&l.around), 1.0);
+    let img = e.look(if quick { &l.small } else { &l.img }.clone(), Some(&kit), Some(&l.around), 1.0);
     Ok(tauri::ipc::Response::new(analyze::encode_live(&img, l.icc.as_deref())?))
 }
 
@@ -678,20 +682,25 @@ fn light_part(
     if !e.valid() || !at.iter().all(|v| v.is_finite()) || size.iter().any(|v| !(1..=PART).contains(v)) {
         return Err("Nieprawidłowe ustawienia korekty".into());
     }
-    let luts = if bare { None } else { Some(app.luts.of(&e.color)?) };
+    let kit = if bare { None } else { Some(edits::kit(&app, &e)?) };
     let b = big(&app, turn, id)?;
     let (w, h) = b.img.dimensions();
-    let [left, top, right, low] = e.effects.margins(w, h);
-    let all = [w + left + right, h + top + low];
+    let all: [u32; 2] = e.effects.size(w, h).into();
     let long: [u32; 2] = std::array::from_fn(|i| size[i].min(all[i]));
     let from: [u32; 2] =
         std::array::from_fn(|i| ((at[i].clamp(0.0, 1.0) * all[i] as f32 - long[i] as f32 / 2.0).round().max(0.0) as u32).min(all[i] - long[i]));
     let img = if bare {
         let mut out = photoselector_core::RgbImage::from_pixel(long[0], long[1], photoselector_core::Rgb([23, 24, 28]));
-        photoselector_core::imageops::replace(&mut out, &b.img, i64::from(left) - i64::from(from[0]), i64::from(top) - i64::from(from[1]));
+        // na tle zdjęcie jest mniejsze, więc w tym samym miejscu leży środek jego części, a nie każdy punkt
+        let [x, y, pw, ph] = e.effects.place(w, h, [0, 0, w, h]);
+        let at = |from: u32, long: u32, x: u32, part: u32, all: u32| {
+            let half = f64::from(long) / 2.0;
+            (half - (f64::from(from) + half - f64::from(x)) * f64::from(all) / f64::from(part)).round() as i64
+        };
+        photoselector_core::imageops::replace(&mut out, &b.img, at(from[0], long[0], x, pw, w), at(from[1], long[1], y, ph, h));
         out
     } else {
-        e.look_part(&effect::Whole { img: &b.img, small: &b.small, around: &b.around }, luts.as_ref(), [from[0], from[1], long[0], long[1]])
+        e.look_part(&effect::Whole { img: &b.img, small: &b.small, around: &b.around }, kit.as_ref(), [from[0], from[1], long[0], long[1]])
     };
     let mut out: Vec<u8> = [from[0], from[1], long[0], long[1], all[0], all[1]].iter().flat_map(|v| v.to_le_bytes()).collect();
     out.extend(if quick { analyze::encode_live(&img, b.icc.as_deref()) } else { analyze::encode_copy(&img, b.icc.as_deref(), None) }?);
@@ -963,6 +972,10 @@ fn main() {
             sign::sign_remove,
             sign::sign_undo,
             sign::sign_ground,
+            card::card_list,
+            card::card_add,
+            card::card_remove,
+            card::card_undo,
             color::color_styles,
             color::color_sheet,
             color::color_plan,

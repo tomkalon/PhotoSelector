@@ -272,7 +272,7 @@ zostawia w spokoju.
 ### Kolor
 
 Pod zdjęciem jest pasek kafelków, każdy pokazany na tym właśnie zdjęciu. Przyciski obok paska wybierają, co na nim jest:
-**LUT-y** (style kolorów), **Efekty** albo **Presety**. Plus (**Wczytaj**) dodaje pliki wszystkich trzech rodzajów.
+**LUT-y** (style kolorów), **Presety**, **Efekty** albo **Tło**. Plus (**Wczytaj**) dodaje pliki LUT, efektów i presetów.
 Podobne barwy są obok siebie, a kafelki można ułożyć po swojemu przeciąganiem.
 
 Kafelki leżą w **folderach**: belka z nazwą jest nad tym, co do folderu należy. Kliknięcie belki zwija folder do jednego
@@ -287,14 +287,14 @@ z ustawień też je obejmuje. Krzyżyk na kafelku usuwa wczytany styl do Kosza, 
 u góry zdjęcia (Ctrl+Z) przez kilka sekund pozwala go przywrócić. Wybieraj LUT-y do zwykłych zdjęć
 (Rec.709 albo sRGB). LUT-y do filmów nagranych w trybie Log dadzą na JPG zbyt duży kontrast.
 
-Klik w pasku zamienia wybrany LUT na inny. Dwa LUT-y naraz włącza dopiero podwójny przycisk nad suwakami:
+Klik w pasku zamienia wybrany LUT na inny. Kilka LUT-ów naraz włączają dopiero przyciski nad suwakami:
 
-- **Nałóż drugi** kładzie drugi LUT na zdjęcie zmienione już przez pierwszy. Każdy ma własną siłę, a strzałki między
-  nazwami zamieniają kolejność.
-- **Miksuj dwa** robi coś pomiędzy dwoma LUT-ami, w wybranych proporcjach.
+- **Nałóż kolejny** kładzie następny LUT na zdjęcie zmienione już przez poprzednie, razem do pięciu. Każdy ma własną siłę
+  i swój wiersz z numerem. Numer 1 działa pierwszy. Kolejność zmienia przeciągnięcie wiersza albo Alt ze strzałką ↑ ↓.
+- **Miksuj** robi coś pomiędzy dwoma LUT-ami, w wybranych proporcjach. Działa tylko przy dwóch.
 
-Pod przyciskiem są nazwy obu LUT-ów. Podświetlony to ten, który zmienia klik w pasku, a kafelki pokazują wtedy zdjęcie
-od razu z oboma. Drugie kliknięcie przycisku zostawia sam pierwszy LUT. Oba zapisują się też w presecie, razem z plikami.
+Podświetlony wiersz to LUT, który zmienia klik w pasku, a kafelki pokazują wtedy zdjęcie od razu ze wszystkimi. Krzyżyk
+w wierszu zdejmuje jeden LUT. Wszystkie zapisują się też w presecie, razem z plikami.
 
 - **Siła stylu** osłabia wybrany styl.
 - **Ciepło** i **Odcień** poprawiają barwę światła, na przykład żółtą od żarówek albo zieloną od świetlówek.
@@ -336,12 +336,26 @@ a ptaszek na kafelku od razu włącza go albo wyłącza.
 
 Układ zagięć, wykruszeń, plam i kurzu jest losowy: każde zdjęcie ma własny i zawsze ten sam, a **Inny układ** losuje następny.
 
+**Nałóż kolejny** pod efektami zostawia to, co widać, jako numer 1, a następne efekty kładzie na wierzch jako numer 2.
+Tak robi się na przykład stare zdjęcie z ramką na starej kartce. Kliknięcie numeru wybiera, które efekty zmieniasz,
+**Zamień kolejność** przestawia oba numery, a krzyżyk zdejmuje jeden z nich. Więcej niż dwóch poziomów nie ma.
+
+### Tło
+
+**Tło** kładzie zdjęcie, razem z jego ramką i efektami, na kartce: białej, kremowej, z zeszytu, z kartonu albo z czarnego
+albumu. Ostatni kafelek, **Moja kartka**, dodaje Twój obrazek, na przykład zdjęcie papieru albo stołu. Program zapisuje
+jego kopię u siebie, a krzyżyk na kafelku usuwa ją do Kosza.
+
+Kartka ma kształt zdjęcia, kwadratu albo 4:5. Suwaki ustawiają wielkość zdjęcia na kartce, obrót i cień.
+**Stan kartki** to **Czysta** albo **Z wadami**, czyli z własnym pożółknięciem, plamami i zagięciami. Nie zależy od efektów
+zdjęcia, więc czyste zdjęcie może leżeć na starej kartce i odwrotnie. Gotowy preset nie zmienia tła.
+
 **Preset** łączy styl z efektami. Gotowych jest siedem: Album 1974, Natychmiastówka, Slajd z wakacji, Jasny portret,
 Z szuflady prababci, Znalezione na strychu i Fotoreportaż. **Siła presetu** osłabia wszystko naraz oprócz ramki, a każdy składnik
 można potem zmienić osobno.
 
-**Zapisz efekt** tworzy plik `.psfx`, a **Zapisz preset** plik `.pspreset`, w którym jest też użyty LUT. Takie pliki można
-wysłać komuś innemu. Zapisane efekty i presety są na końcu paska, w „Bez folderu”, a krzyżyk usuwa je tak samo jak wczytany styl.
+**Zapisz efekt** tworzy plik `.psfx`, a **Zapisz preset** plik `.pspreset`, w którym są też użyte LUT-y. Takie pliki można
+wysłać komuś innemu. Własnego obrazka z tła w presecie nie ma, więc u innej osoby zastąpi go biała kartka. Zapisane efekty i presety są na końcu paska, w „Bez folderu”, a krzyżyk usuwa je tak samo jak wczytany styl.
 
 **Auto** cofa tylko wyraźne zabarwienie i dodaje kontrastu mglistym zdjęciom. Dobrych zdjęć nie zmienia.
 
@@ -435,8 +449,11 @@ zdjęciu zmienisz go przyciskiem **Drugi znak** na kafelku.
 Zapisane kadry, korekty i kopie ze znakiem leżą obok swojego oryginału we wspólnej ramce, w selekcji i w bibliotece. Przy kopii widać,
 o ile punktów różni się od oryginału. Białe **ogniwo** zwija wersje w jeden kafelek z przełącznikiem
 „Oryginał | Kadr | Korekta | Ze znakiem”, a przycisk „2 wersje” rozkłada je z powrotem. Program pamięta, co jest zwinięte
-i która wersja leży na wierzchu. Wszystko naraz zwiniesz i rozwiniesz w selekcji na stronie „Wszystkie”,
-a w bibliotece pod przyciskiem „Wersje”. Dotyczy to wszystkich sesji.
+i która wersja leży na wierzchu. Wszystko naraz zwiniesz i rozwiniesz pod przyciskiem **Wersje**:
+w bibliotece i w selekcji na stronie „Wszystkie”. Dotyczy to wszystkich sesji.
+
+W tym samym miejscu wybierzesz **Tylko oryginały** albo **Tylko korekty**. Korekty to zapisane kopie i zdjęcia z zapisanymi
+ustawieniami, czyli z oznaczeniem „Z poprawką”. Wybór dotyczy tylko tego, co widać, i niczego nie zmienia w plikach.
 
 Zwinięcie niczego nie usuwa. **Odrzuć** i **Zostaw** dotyczą tylko wersji, którą widać, a biały przycisk nie
 odrzuca wersji schowanych pod spodem. Czerwony przycisk odrzuca całą serię, także schowane wersje. Zaznaczenie
@@ -509,7 +526,7 @@ Przy pierwszym uruchomieniu nowej wersji okienko **Co nowego** krótko pokazuje 
 
 ## Kopia danych
 
-**Zapisz kopię** w ustawieniach tworzy jeden plik z ustawieniami, oznaczeniami, ulubionymi, historią, wczytanymi stylami LUT, efektami, presetami,
+**Zapisz kopię** w ustawieniach tworzy jeden plik z ustawieniami, oznaczeniami, ulubionymi, historią, wczytanymi stylami LUT, efektami, presetami, własnymi tłami,
 znakami wodnymi, ustawieniami zdjęć i listą folderów. Zdjęć w nim nie ma, są za to ścieżki do nich i nazwy plików. **Wczytaj kopię** zastępuje obecne dane tymi z pliku.
 Dotychczasowe dane program najpierw zapisuje do `%LOCALAPPDATA%\pl.photoselector.app\backup\przed-wczytaniem-kopii.json`,
 a ten plik też da się wczytać.

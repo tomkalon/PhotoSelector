@@ -37,6 +37,9 @@ pub struct Color {
     /// Siła drugiego stylu, a w mieszance jego udział. Siłą całej mieszanki jest `power`.
     #[serde(skip_serializing_if = "whole")]
     pub share: f32,
+    /// Trzeci i następne style, każdy na zdjęcie zmienione już przez poprzednie.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<Layer>,
     /// Chłodniej albo cieplej.
     pub warm: f32,
     /// Bardziej zielono albo bardziej różowo.
@@ -53,6 +56,15 @@ pub struct Color {
     pub vignette: f32,
 }
 
+/// Następny styl i jego siła.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Layer {
+    pub style: String,
+    pub power: f32,
+}
+/// Najwięcej stylów naraz. Przy większej liczbie kolory i tak się już tylko rozjeżdżają.
+pub const STACK: usize = 5;
+
 #[allow(clippy::trivially_copy_pass_by_ref)] // tak woła to serde
 fn whole(v: &f32) -> bool {
     *v == 1.0
@@ -66,6 +78,7 @@ impl Default for Color {
             second: String::new(),
             mix: false,
             share: 1.0,
+            more: Vec::new(),
             warm: 0.0,
             tint: 0.0,
             red: 0.0,
@@ -81,17 +94,29 @@ impl Default for Color {
 impl Color {
     pub fn valid(&self) -> bool {
         [self.power, self.share].iter().all(|v| (0.0..=1.0).contains(v))
+            && self.more.len() <= STACK - 2
+            && (self.more.is_empty() || !self.second.is_empty())
+            && self.more.iter().all(|l| !l.style.is_empty() && (0.0..=1.0).contains(&l.power))
             && [self.red, self.blue].iter().all(|v| v.abs() <= SHIFT)
             && [self.warm, self.tint, self.contrast, self.saturation, self.clarity, self.vignette].iter().all(|v| v.abs() <= 1.0)
     }
 
-    /// Kolor punktu po obu stylach.
-    fn styled(&self, c: [f32; 3], luts: Option<&Pair>) -> [f32; 3] {
+    /// Wszystkie style po kolei, zawsze najpierw pierwszy i drugi, choćby puste.
+    pub fn styles(&self) -> impl Iterator<Item = &String> {
+        [&self.style, &self.second].into_iter().chain(self.more.iter().map(|l| &l.style))
+    }
+    pub fn styles_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        [&mut self.style, &mut self.second].into_iter().chain(self.more.iter_mut().map(|l| &mut l.style))
+    }
+
+    /// Kolor punktu po wszystkich stylach.
+    fn styled(&self, c: [f32; 3], luts: Option<&Cubes>) -> [f32; 3] {
         let one = |id: &str, lut: Option<&Arc<Cube>>, c| lut.map_or_else(|| style(id, c), |l| l.at(c));
-        let (first, second) = luts.map_or((None, None), |l| (l.0.as_ref(), l.1.as_ref()));
+        let own = |n: usize| luts.and_then(|l| l.0.get(n)).and_then(Option::as_ref);
+        let (first, second) = (own(0), own(1));
         let between = |a: [f32; 3], b: [f32; 3], k: f32| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k);
         let s = one(&self.style, first, c);
-        if self.second.is_empty() {
+        let two = if self.second.is_empty() {
             between(c, s, self.power)
         } else if self.mix {
             between(c, between(s, one(&self.second, second, c), self.share), self.power)
@@ -99,13 +124,17 @@ impl Color {
             // tak samo jak drugi styl na zdjęciu zapisanym z pierwszym
             let c = between(c, s, self.power).map(|v| v.clamp(0.0, 1.0));
             between(c, one(&self.second, second, c), self.share)
-        }
+        };
+        self.more.iter().enumerate().fold(two, |c, (n, l)| {
+            let c = c.map(|v| v.clamp(0.0, 1.0));
+            between(c, one(&l.style, own(n + 2), c), l.power)
+        })
     }
 
     /// Składa ustawienia w coś, co da się szybko nałożyć na zdjęcie. `luts` to pliki wskazane w stylach.
-    pub fn grade(&self, luts: Option<&Pair>) -> Grade {
+    pub fn grade(&self, luts: Option<&Cubes>) -> Grade {
         let (first, second) = (!self.style.is_empty(), !self.second.is_empty());
-        let styled = (first || second && self.mix) && self.power > 0.0 || second && !self.mix && self.share > 0.0;
+        let styled = (first || second && self.mix) && self.power > 0.0 || second && !self.mix && self.share > 0.0 || self.more.iter().any(|l| l.power > 0.0);
         let toned = [self.warm, self.tint, self.red, self.blue].iter().any(|v| *v != 0.0);
         let plain = !toned && [self.contrast, self.saturation].iter().all(|v| *v == 0.0);
         let cube = (styled || !plain).then(|| {
@@ -456,9 +485,9 @@ impl Cube {
     }
 }
 
-/// Wczytane pliki pierwszego i drugiego stylu. Przy stylach wbudowanych puste.
+/// Wczytane pliki kolejnych stylów, tak jak w `Color::styles`. Przy stylach wbudowanych puste.
 #[derive(Clone, Default)]
-pub struct Pair(pub Option<Arc<Cube>>, pub Option<Arc<Cube>>);
+pub struct Cubes(pub Vec<Option<Arc<Cube>>>);
 
 /// Największy plik, który warto w ogóle czytać.
 const FILE: u64 = 24_000_000;
@@ -507,9 +536,9 @@ impl Luts {
             None => Err("Nieznany styl".into()),
         }
     }
-    /// Oba style z ustawień.
-    pub fn of(&self, color: &Color) -> Result<Pair, String> {
-        Ok(Pair(self.one(&color.style)?, self.one(&color.second)?))
+    /// Wszystkie style z ustawień.
+    pub fn of(&self, color: &Color) -> Result<Cubes, String> {
+        color.styles().map(|s| self.one(s)).collect::<Result<_, _>>().map(Cubes)
     }
 
     /// Sprawdza plik i kopiuje go do danych programu. Ten sam plik wczytany drugi raz nie tworzy drugiego stylu.
@@ -562,15 +591,15 @@ mod tests {
             })
         })
     }
-    fn done(c: &Color, lut: Option<&Pair>) -> RgbImage {
+    fn done(c: &Color, lut: Option<&Cubes>) -> RgbImage {
         over(wheel(), c, lut)
     }
-    fn over(mut img: RgbImage, c: &Color, lut: Option<&Pair>) -> RgbImage {
+    fn over(mut img: RgbImage, c: &Color, lut: Option<&Cubes>) -> RgbImage {
         develop(&mut img, &Light::default(), &c.grade(lut));
         img
     }
-    fn file(text: &str) -> Pair {
-        Pair(Some(Arc::new(Cube::parse(text).unwrap())), None)
+    fn file(text: &str) -> Cubes {
+        Cubes(vec![Some(Arc::new(Cube::parse(text).unwrap()))])
     }
     fn far(a: &RgbImage, b: &RgbImage) -> u8 {
         a.as_raw().iter().zip(b.as_raw()).map(|(a, b)| a.abs_diff(*b)).max().unwrap()
@@ -619,11 +648,22 @@ mod tests {
         assert!(!Color { share: 1.1, ..stack.clone() }.valid());
         // plik LUT działa też jako drugi
         let own = Color { second: "lut:x".into(), ..one("film", 1.0) };
-        let dark = Pair(None, file("LUT_1D_SIZE 2\n0 0 0\n0.5 0.5 0.5\n").0);
+        let dark = Cubes([None].into_iter().chain(file("LUT_1D_SIZE 2\n0 0 0\n0.5 0.5 0.5\n").0).collect());
         assert!(done(&own, Some(&dark)).pixels().all(|p| p.0.iter().all(|v| *v <= 128)));
+        // trzeci i następny liczą się ze zdjęcia po poprzednich, a plik LUT może być na każdym miejscu
+        let layer = |style: &str, power| Layer { style: style.into(), power };
+        let three = Color { more: vec![layer("faded", 0.5)], ..stack.clone() };
+        assert!(three.valid() && far(&done(&three, None), &over(done(&stack, None), &one("faded", 0.5), None)) <= 3);
+        assert_eq!(done(&Color { more: vec![layer("faded", 0.0)], ..stack.clone() }, None), done(&stack, None));
+        let last = Color { more: vec![layer("faded", 0.5), layer("lut:x", 1.0)], ..stack.clone() };
+        let dark = Cubes(vec![None, None, None, file("LUT_1D_SIZE 2\n0 0 0\n0.5 0.5 0.5\n").0[0].clone()]);
+        assert!(done(&last, Some(&dark)).pixels().all(|p| p.0.iter().all(|v| *v <= 128)));
+        assert_eq!(serde_json::from_str::<Color>(&serde_json::to_string(&last).unwrap()).unwrap(), last);
+        let many = |n: usize| Color { more: vec![layer("faded", 0.5); n], ..stack.clone() };
+        assert!(many(STACK - 2).valid() && !many(STACK - 1).valid() && !Color { more: vec![layer("", 0.5)], ..stack.clone() }.valid());
         // jeden styl zapisuje się tak jak dawniej
         let text = serde_json::to_string(&one("film", 0.7)).unwrap();
-        assert!(!text.contains("second") && !text.contains("mix") && !text.contains("share"), "{text}");
+        assert!(!text.contains("second") && !text.contains("mix") && !text.contains("share") && !text.contains("more"), "{text}");
         assert_eq!(serde_json::from_str::<Color>(&serde_json::to_string(&stack).unwrap()).unwrap(), stack);
     }
 
@@ -755,7 +795,7 @@ mod tests {
         let again = Luts::new(&store);
         assert_eq!(again.get("klisza (2)").unwrap().n, 3);
         let of = |s: &str| again.one(s);
-        assert!(again.of(&Color { style: "mono".into(), second: "lut:Klisza".into(), ..Color::default() }).unwrap().1.is_some());
+        assert!(again.of(&Color { style: "mono".into(), second: "lut:Klisza".into(), ..Color::default() }).unwrap().0[1].is_some());
         assert!(again.of(&Color { second: "lut:brak".into(), ..Color::default() }).is_err());
         assert!(of("lut:Klisza").unwrap().is_some() && of("mono").unwrap().is_none() && of("").unwrap().is_none());
         assert!(of("lut:..\\Klisza").is_err() && of("lut:brak").is_err() && of("obcy").is_err());

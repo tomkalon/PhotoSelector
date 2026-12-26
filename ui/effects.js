@@ -25,39 +25,54 @@ const PRESETS = Object.fromEntries(/** @type {[string, string, string, object, o
   ['report', 'Fotoreportaż', 'Czerń i biel z grubym ziarnem, jak z forsowanego filmu.', { style: 'mono', contrast: .3, vignette: .35 }, { grain: { kind: 'coarse', amount: .55, size: .3 } }],
 ]).map(([id, name, about, color, fx]) => [id, { name, about, color: { ...DULL, ...color }, effects: fx }]));
 Object.assign(ICONS, { fx: 'M11 4l1.800 5.200L18 11l-5.200 1.800L11 18l-1.800-5.200L4 11l5.200-1.800zM18.500 16v4M16.500 18h4', layers: 'M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4' });
-const SHELVES = { lut: ['LUT-y', 'color', 'Style kolorów'], fx: ['Efekty', 'fx', 'Ziarno, ramki, stara kartka i inne'], preset: ['Presety', 'layers', 'Gotowe połączenia stylu i efektów'] };
-const WHAT = { lut: ['Styl', 'styl'], effect: ['Efekt', 'efekt'], preset: ['Preset', 'preset'], folder: ['Folder', 'folder'] };
+const SHELVES = { lut: ['LUT-y', 'color', 'Style kolorów'], preset: ['Presety', 'layers', 'Gotowe połączenia stylu i efektów'], fx: ['Efekty', 'fx', 'Ziarno, ramki, stara kartka i inne'], back: ['Tło', 'page', 'Kartka, na której leży zdjęcie'] };
+const WHAT = { lut: ['Styl', 'styl'], effect: ['Efekt', 'efekt'], preset: ['Preset', 'preset'], card: ['Tło', 'tło'], folder: ['Folder', 'folder'] };
 
 const near = v => Math.round(v * 100) / 100;
 const fxOf = e => Object.keys(e?.effects ?? {}).filter(k => k in FX);
 /** Numer zdjęcia: zawsze ten sam dla tego samego pliku, więc układ zagięć i kurzu się nie zmienia. */
 function seedOf(id) { let h = 0x811c9dc5; for (const c of key(id)) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0; return h; }
 /** Efekty wzoru albo presetu z własnym układem zdjęcia. Bez efektów nic, żeby nie rósł zapis. */
-const fxFor = (id, effects) => { const all = fxOf({ effects }); return all.length ? { effects: { seed: seedOf(id), ...Object.fromEntries(all.map(k => [k, effects[k]])) } } : { effects: undefined }; };
+const fxFor = (id, effects) => ({ effects: anyFx(effects) ? { ...effects, seed: seedOf(id) } : undefined });
+/** Czy zapis zawiera jakikolwiek efekt, na obu poziomach, albo tło. */
+const anyFx = effects => fxOf({ effects }).length > 0 || fxOf({ effects: effects?.over }).length > 0 || !!effects?.back;
 /** Efekty z zapisu jako stan okna: każdy z pełnymi ustawieniami i włączony. */
 const fxState = effects => Object.fromEntries(fxOf({ effects }).map(k => [k, { on: true, ...FX[k].start, ...effects[k] }]));
+/** Cały wygląd odbitki z zapisu: oba poziomy efektów i tło. Do zmiany otwiera się ten na wierzchu. */
+const lookState = effects => ({ ...(fxOf({ effects: effects?.over }).length ? { fx: fxState(effects.over), rest: fxState(effects), level: 1 } : { fx: fxState(effects), rest: null, level: 0 }), card: cardState(effects?.back) });
 /** Czy wybrany efekt ma dokładnie takie ustawienia jak ten zapisany. */
 function wears(k, e) { const is = { layout: 0, ...L.fx[k] }; return L.pick === k && !!is.on && Object.entries({ layout: 0, ...FX[k].start, ...e }).every(([n, v]) => is[n] === v); }
-const active = () => Object.keys(FX).filter(k => L.fx[k]?.on);
+/** Włączone efekty z obu poziomów. */
+const active = () => levelsOf(L).flatMap(onIn);
 
 /** Kolor i efekty takie, jakie widać. Siła presetu osłabia wszystko naraz oprócz ramki. */
 const looked = () => lookOf(L);
-function lookOf({ strength: k, c: color, fx: all, seed }) {
-  const c = { ...color }, fx = {};
-  if (k < 1) for (const n in DULL) if (n !== 'style' && (n !== 'power' || c.style) && (!(n in ONE) || n === 'share' && c.second && !c.mix)) c[n] = isShift(n) ? Math.round(c[n] * k) : near(c[n] * k);
-  if (k > 0) for (const n of Object.keys(FX).filter(n => all[n]?.on)) {
-    const { on: _, ...e } = all[n];
-    if (k < 1 && n !== 'frame') for (const a of n === 'stain' ? ['power'] : ['amount', 'yellow', 'texture', 'wear', 'dark']) if (a in e) e[a] = near(e[a] * k);
-    fx[n] = e;
-  }
-  return { color: c, effects: Object.keys(fx).length ? { seed, ...fx } : undefined };
+function lookOf(s) {
+  const { c, card } = s, w = weaken(s), effects = fxJson(s.seed, levelsOf(w));
+  return { color: s.strength === 1 ? { ...c } : w.c, effects: card?.on ? { ...effects ?? { seed: s.seed }, back: cardJson(card) } : effects };
+}
+/** Włączone efekty z podanych poziomów tak, jak rozumie je silnik. Bez nich nic. */
+function fxJson(seed, levels) {
+  const [a, b] = levels.map(fx => Object.fromEntries(onIn(fx).map(k => { const { on: _, ...e } = fx[k]; return [k, e]; }))), over = b && Object.keys(b).length > 0;
+  return over || Object.keys(a).length ? { seed, ...a, ...(over && { over: b }) } : undefined;
+}
+/** Ten sam stan z siłą presetu wpisaną w ustawienia. */
+function weaken(s) {
+  const k = s.strength;
+  if (k === 1) return s;
+  const c = { ...s.c };
+  for (const n in DULL) if (n !== 'style' && !(n in ONE) && (n !== 'power' || c.style)) c[n] = isShift(n) ? Math.round(c[n] * k) : near(c[n] * k);
+  if (c.second && !c.mix) c.share = near(c.share * k);
+  c.more = (c.more ?? []).map(l => ({ ...l, power: near(l.power * k) }));
+  const soft = fx => fx && Object.fromEntries(Object.entries(fx).filter(([, e]) => k > 0 || !e.on).map(([n, all]) => {
+    const e = { ...all };
+    if (e.on && n !== 'frame') for (const a of n === 'stain' ? ['power'] : ['amount', 'yellow', 'texture', 'wear', 'dark']) if (a in e) e[a] = near(e[a] * k);
+    return [n, e];
+  }));
+  return { ...s, strength: 1, c, fx: soft(s.fx), rest: soft(s.rest) };
 }
 /** Zmiana czegoś w środku presetu: jego siła wchodzi w ustawienia, żeby zdjęcie nie skoczyło. */
-function bake() {
-  if (L.strength === 1) return;
-  const { color, effects } = looked(), off = Object.fromEntries(Object.entries(L.fx).filter(e => !e[1].on));
-  L.c = color; L.fx = { ...off, ...fxState(effects) }; L.strength = 1;
-}
+function bake() { const { c, fx, rest } = weaken(L); Object.assign(L, { c, fx, rest, strength: 1 }); }
 
 /** Kolejność ułożona przez użytkownika. Nowy kafelek z programu staje za swoim sąsiadem, a wczytany na końcu. */
 function ordered(all, saved) {
@@ -66,16 +81,19 @@ function ordered(all, saved) {
   all.forEach((t, i) => { if (!out.includes(t)) out.splice(t.own ? out.length : i ? out.indexOf(all[i - 1]) + 1 : 0, 0, t); });
   return out;
 }
-/** Kafelki tego, co jest wybrane po prawej, w kolejności użytkownika. „Bez stylu” zawsze jest pierwszy. */
+/** Kafelki tego, co jest wybrane po prawej, w kolejności użytkownika. „Bez stylu” i „Bez tła” zawsze są pierwsze. */
 function lookTiles() {
   const [first, ...rest] = rawTiles();
-  return L.kind === 'lut' ? [first, ...ordered(rest, S.order.lut)] : ordered([first, ...rest], S.order[L.kind]);
+  return first.id ? ordered([first, ...rest], S.order[L.kind]) : [first, ...ordered(rest, S.order[L.kind])];
 }
 function rawTiles() {
   if (L.kind === 'lut') return lutTiles();
+  if (L.kind === 'back') return backTiles();
   if (L.kind === 'fx') {
-    const color = looked().color, tile = (k, e) => { const { on: _, ...s } = { ...FX[k].start, ...e }; return { color, effects: { seed: L.seed, [k]: s }, zoom: FX[k].zoom ?? 1 }; };
-    return [...Object.keys(FX).map(k => ({ id: 'fx:' + k, data: 'fx', name: FX[k].name, on: L.pick === k && !!L.fx[k]?.on, tick: k, tile: tile(k, L.fx[k]) })),
+    // na drugim poziomie widać efekt na tym, co jest w numerze 1, a powiększony ma pokazać samą fakturę
+    const color = looked().color, low = L.level ? fxJson(L.seed, [weaken(L).rest]) : null;
+    const tile = (k, e) => { const { on: _, ...s } = { ...FX[k].start, ...e }, zoom = FX[k].zoom ?? 1; return { color, effects: low && zoom === 1 ? { ...low, over: { [k]: s } } : { seed: L.seed, [k]: s }, zoom }; };
+    return [...Object.keys(FX).map(k => ({ id: 'fx:' + k, data: 'fx', name: FX[k].name, on: L.pick === k && !!L.fx[k]?.on, tick: k, nth: L.rest && L.fx[k]?.on ? L.level + 1 : '', tile: tile(k, L.fx[k]) })),
       ...L.own.effects.map(({ name, effects }) => { const [k] = fxOf({ effects }); return { id: 'own-fx:' + name, data: 'fx', name, on: wears(k, effects[k]), own: ['effect', name], tile: tile(k, effects[k]) }; })];
   }
   return [...Object.entries(PRESETS).map(([k, p]) => ({ id: 'preset:' + k, data: 'preset', name: p.name, on: L.preset === 'preset:' + k, tile: { color: p.color, effects: { seed: L.seed, ...p.effects }, zoom: 1 } })),
@@ -86,12 +104,13 @@ function drawTiles() {
   drawView();
   strip.style.setProperty('--q', photoAspect(L.id).toFixed(4));
   put(strip, stripHtml(all));
-  const n = active().length;
-  put($('lookKinds'), `<button id="lookLoad" title="Wczytaj pliki .cube, .psfx albo .pspreset">${icon('plus')}<span>Wczytaj</span></button>` + Object.entries(SHELVES).map(([k, [t, i, tip]]) => `<button data-kind="${k}" title="${tip}">${icon(i)}<span>${t}</span>${k === 'lut' && L.c.style ? `<i title="${L.c.second ? 'Włączone są dwa LUT-y' : 'Styl jest włączony'}">${L.c.second ? 2 : 1}</i>` : k === 'fx' && n ? `<i title="Włączone efekty: ${n}">${n}</i>` : ''}</button>`).join(''));
+  const n = active().length, luts = lutsOf(L.c).length, count = { lut: luts && [luts, luts > 1 ? 'Włączone LUT-y: ' + luts : 'Styl jest włączony'], fx: n && [n, 'Włączone efekty: ' + n], back: L.card.on && [1, 'Tło: ' + cardName(L.card)] };
+  put($('lookKinds'), `<button id="lookLoad" title="Wczytaj pliki .cube, .psfx albo .pspreset">${icon('plus')}<span>Wczytaj</span></button>` + Object.entries(SHELVES).map(([k, [t, i, tip]]) => `<button data-kind="${k}" title="${tip}">${icon(i)}<span>${t}</span>${count[k] ? `<i title="${count[k][1]}">${count[k][0]}</i>` : ''}</button>`).join(''));
   for (const b of $('lookKinds').querySelectorAll('[data-kind]')) b.setAttribute('aria-pressed', b.dataset.kind === L.kind);
   const by = new Map(all.map(t => [t.id, t]));
   for (const el of strip.querySelectorAll('.cell')) {
     const t = by.get(el.dataset.cell);
+    if (el.classList.contains('add')) continue;
     el.firstElementChild.setAttribute('aria-pressed', t.on);
     el.dataset.nth = t.nth ?? '';
     if (t.tick) el.querySelector('.tick').setAttribute('aria-checked', lit(t));
@@ -107,14 +126,17 @@ function drawPanel() {
   const box = $('lookPanel'), lut = L.kind === 'lut';
   box.hidden = lut; $('colorLut').hidden = !lut;
   $('lightAuto').hidden = L.tab === 'color' && !lut;
-  $('lightZero').title = L.tab === 'color' ? 'Usuń styl, wszystkie efekty i ustawienia koloru' : '';
+  $('lightZero').title = L.tab === 'color' ? 'Usuń style, wszystkie efekty, tło i ustawienia koloru' : '';
+  drawLayers();
   if (lut) return;
+  if (L.kind === 'back') return backPanel(box);
   const fx = L.kind === 'fx' && L.pick && FX[L.pick], e = L.fx[L.pick], set = (id, v) => { $(id).value = v; $(id + '-text').textContent = Math.round(v * 100) + '%'; };
   if (L.kind === 'fx') {
     $('colorPick').textContent = fx ? fx.name : 'Efekty';
-    $('colorAbout').textContent = L.said || (fx ? fx.about : 'Kliknij efekt, żeby go włączyć i ustawić, a drugi raz, żeby go wyłączyć. Można łączyć kilka, a wyłączony pamięta swoje ustawienia.');
-    if (!fx) return put(box, '');
-    put(box, `<label class="fxOn"><span>Włączony</span><input id="fxOn" type="checkbox"></label><div id="fxAll">${fx.kinds ? fxChoice('fxkind', fx.kinds, 'Rodzaj') : ''}${fx.colors ? fxChoice('fxcolor', fx.colors, 'Kolor ramki') : ''}${fx.sliders.map(([k, t]) => fxSlider('fx-' + k, t)).join('')}<div class="${fx.random ? 'twin' : 'only'}">${fx.random ? '<button id="fxRandom" class="soft" title="Wylosuj inny układ. Każde zdjęcie i tak ma własny.">Inny układ</button>' : ''}<button id="fxSave" class="soft" title="Zapisz te ustawienia do pliku .psfx i dodaj do swoich efektów">Zapisz efekt</button></div></div>`);
+    $('colorAbout').textContent = L.said || (fx ? L.level && L.pick === 'frame' ? 'Otacza wszystko, co jest w numerze 1.' : fx.about : L.level ? 'Wybierz na pasku efekty, które mają leżeć na numerze 1.' : 'Kliknij efekt, żeby go włączyć i ustawić, a drugi raz, żeby go wyłączyć. Można łączyć kilka, a wyłączony pamięta swoje ustawienia.');
+    const next = L.rest || !active().length ? '' : `<hr><div class="only"><button id="levelNew" class="soft next">${icon('plus')}Nałóż kolejny</button></div><p class="dim">Zostawia to, co widać, i pozwala nałożyć na wierzch następne efekty, od nowa.</p>`;
+    if (!fx) return put(box, next);
+    put(box, `<label class="fxOn"><span>Włączony</span><input id="fxOn" type="checkbox"></label><div id="fxAll">${fx.kinds ? fxChoice('fxkind', fx.kinds, 'Rodzaj') : ''}${fx.colors ? fxChoice('fxcolor', fx.colors, 'Kolor ramki') : ''}${fx.sliders.map(([k, t]) => fxSlider('fx-' + k, t)).join('')}<div class="${fx.random ? 'twin' : 'only'}">${fx.random ? '<button id="fxRandom" class="soft" title="Wylosuj inny układ. Każde zdjęcie i tak ma własny.">Inny układ</button>' : ''}<button id="fxSave" class="soft" title="Zapisz te ustawienia do pliku .psfx i dodaj do swoich efektów">Zapisz efekt</button></div></div>${next}`);
     $('fxOn').checked = e.on; $('fxAll').inert = !e.on;
     for (const [k] of fx.sliders) set('fx-' + k, e[k]);
     for (const b of box.querySelectorAll('[data-fxkind]')) b.setAttribute('aria-pressed', b.dataset.fxkind === e.kind);
@@ -123,9 +145,10 @@ function drawPanel() {
   }
   const p = presetOf(L.preset);
   $('colorPick').textContent = p ? p.name : 'Presety';
-  $('colorAbout').textContent = L.said || (p ? p.about ?? 'Twój preset.' : 'Gotowe połączenia stylu i efektów. Kliknij jeden, a potem zmień w nim, co chcesz.');
-  const any = L.c.style || active().length;
-  put(box, `${p ? fxSlider('preset-strength', 'Siła presetu', 'Osłabia styl i efekty naraz, a ramka zostaje') : ''}${any ? `<p class="dim">Z czego się składa. Kliknij, żeby zmienić:</p><div class="partsOf">${L.c.style ? `<button data-go="lut">LUT: ${esc(lookNames(L.c))}</button>` : ''}${active().map(k => `<button data-go="${k}" title="${FX[k].kinds?.[L.fx[k].kind] ?? FX[k].name}">${FX[k].name}</button>`).join('')}</div>` : ''}
+  $('colorAbout').textContent = L.said || (p ? p.about ?? 'Twój preset.' : 'Gotowe połączenia stylu i efektów. Kliknij jeden, a potem zmień w nim, co chcesz. Tło zostaje.');
+  const luts = lutsOf(L.c), any = luts.length || active().length || L.card.on;
+  const part = (k, i) => `<button data-go="${k}" data-level="${i}" title="${FX[k].kinds?.[levelsOf(L)[i][k].kind] ?? FX[k].name}">${L.rest ? `${i + 1}. ` : ''}${FX[k].name}</button>`;
+  put(box, `${p ? fxSlider('preset-strength', 'Siła presetu', 'Osłabia styl i efekty naraz, a ramka i tło zostają') : ''}${any ? `<p class="dim">Z czego się składa. Kliknij, żeby zmienić:</p><div class="partsOf">${luts.length ? `<button data-go="lut">LUT: ${esc(lookNames(L.c))}</button>` : ''}${levelsOf(L).flatMap((fx, i) => onIn(fx).map(k => part(k, i))).join('')}${L.card.on ? `<button data-go="back">Tło: ${cardName(L.card)}</button>` : ''}</div>` : ''}
     <div class="only"><button id="presetSave" class="soft" title="Zapisz obecny styl i efekty do pliku .pspreset i dodaj do swoich presetów"${any || !dull(L.c) ? '' : ' disabled'}>Zapisz preset</button></div>`);
   if (p) set('preset-strength', L.strength);
 }
@@ -159,7 +182,7 @@ function changeFx(change) { bake(); Object.assign(L.fx[L.pick], change); L.said 
 async function pickPreset(id) {
   const mine = L;
   if (L.preset === id) {
-    Object.assign(L, { c: { ...DULL }, fx: {} }, structuredClone(L.under), { preset: null, under: null, strength: 1, pick: null, why: 'Bez presetu' });
+    Object.assign(L, { c: { ...DULL }, fx: {}, rest: null, level: 0 }, structuredClone(L.under), { preset: null, under: null, strength: 1, pick: null, why: 'Bez presetu' });
     return relook();
   }
   let p = presetOf(id);
@@ -172,7 +195,12 @@ async function pickPreset(id) {
     L.wait = false;
   }
   bake();
-  Object.assign(L, { under: L.preset ? L.under : structuredClone({ c: L.c, fx: L.fx }), preset: id, strength: 1, arm: '', c: { ...DULL, ...p.color }, fx: fxState(p.effects), pick: null });
+  // preset bez tła zostawia kartkę, na której leży zdjęcie
+  const { card, ...look } = lookState(p.effects), { c, fx, rest, level } = L, back = !!p.effects.back;
+  // preset od kogoś innego nie ma w sobie jego obrazka
+  if (card.kind === 'own' && !L.own.cards.some(x => x.id === card.own)) Object.assign(card, { kind: 'white', own: 0 });
+  const was = { c, fx, rest, level, ...(back && { card: L.card }) };
+  Object.assign(L, { under: L.preset ? { ...(back && { card: L.card }), ...L.under } : structuredClone(was), preset: id, strength: 1, arm: '', slot: 0, c: { ...DULL, ...p.color }, ...look, ...(back && { card }), pick: null });
   relook();
 }
 /** Wczytuje pliki użytkownika i od razu używa ostatniego. */
@@ -188,15 +216,15 @@ async function loadLook() {
     if (L !== mine) return;
     if (r.presets.length) { showKind('preset'); await pickPreset('own-preset:' + r.presets.at(-1)); }
     else if (r.effects.length) { showKind('fx'); pickFx('own-fx:' + r.effects.at(-1)); }
-    else if (r.styles.length) { showKind('lut'); bake(); L.c = { ...L.c, ...(lutSlot() ? withSecond(r.styles.at(-1)) : { style: r.styles.at(-1), power: 1 }) }; relook(); }
+    else if (r.styles.length) { showKind('lut'); const list = lutsWith(r.styles.at(-1)), mix = lutMix(); L.slot = lutSlot(); L.arm = ''; setLuts(list, mix); relook(); }
     if (L === mine) { L.said ||= said; drawLight(); showPicked(); }
   } catch (e) { if (L !== mine) return; L.wait = false; L.said = String(e); drawLight(); }
 }
 /** Własne efekty i presety z danych programu. */
 async function readOwn(mine = L) {
   try {
-    const r = await invoke('preset_list');
-    if (L === mine) L.own = { effects: r.effects.filter(e => fxOf(e).length), presets: r.presets };
+    const [r, cards] = await Promise.all([invoke('preset_list'), invoke('card_list')]);
+    if (L === mine) L.own = { effects: r.effects.filter(e => fxOf(e).length), presets: r.presets, cards };
   } catch (e) { report('lista presetów: ' + e); }
 }
 /** `kind`: „effect” zapisuje sam wybrany efekt, a „preset” styl i wszystkie włączone. */
@@ -218,12 +246,12 @@ async function saveLook(kind) {
 /** Kliknięcia w pasku i w panelu efektów. Zwraca prawdę, gdy to było coś stąd. */
 function clickLook(b) {
   const d = b.dataset;
-  if (clickStrip(b)) return true;
+  if (clickStrip(b) || clickLayers(b) || clickBack(b)) return true;
   if (d.kind) pickKind(d.kind);
   else if (d.fx) pickFx(d.fx);
   else if (d.tick) tickFx(d.tick);
   else if (d.preset) pickPreset(d.preset);
-  else if (d.go) { bake(); showKind(d.go === 'lut' ? 'lut' : 'fx'); if (d.go !== 'lut') L.pick = d.go; L.said = ''; drawLight(); drawSheet(); showPicked(); }
+  else if (d.go) { bake(); showKind(d.go in SHELVES ? d.go : 'fx'); if (d.go in FX) { pickLevel(+d.level); L.pick = d.go; } L.said = ''; drawLight(); drawSheet(); showPicked(); }
   else if (d.fxkind) { changeFx({ kind: d.fxkind }); drawSheet(); }
   else if (d.fxcolor) { changeFx({ color: d.fxcolor }); drawSheet(); }
   else if (b.id === 'fxRandom') { changeFx({ layout: (L.fx[L.pick].layout ?? 0) + 1 }); drawSheet(); }
