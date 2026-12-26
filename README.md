@@ -1,4 +1,4 @@
-# PhotoSelector
+# Gemma PhotoSelector
 
 Biblioteka i selekcja zdjęć JPG + RAW (RAF, NEF, ARW) na Windows. Łączy pliki w pary, układa podobne zdjęcia
 w serie od najlepszego do najsłabszego i przenosi odrzucone pary do Kosza.
@@ -152,8 +152,10 @@ Okno otwiera się zmaksymalizowane. Przycisk obok ustawień lub **F11** włącza
 | Ekspozycja | 100 punktów, gdy korekta światła nie zmieniłaby ekspozycji. Każdy brakujący albo nadmiarowy 1 EV to 20 punktów mniej, a przepalenia i czernie odejmują dalsze. Gdy są twarze, liczy się głównie ich jasność. Panel pokazuje też, jaki procent obrazu stanowią te obszary. |
 | Szum σ | Szacunkowe wahania jasności na gładkich powierzchniach w skali 0–255. Mniejsza wartość oznacza mniej widocznego szumu. |
 | Kadr | Zaczyna od 100 punktów i odejmuje je za przechył (5 za stopień, najwyżej 25) oraz za twarze ucięte, zbyt blisko brzegu lub przy samym dole. Przechył da się zmierzyć tylko wtedy, gdy w kadrze są wyraźne piony lub horyzont. |
-| Kompozycja | Jak blisko linii wybranego wzorca leży główny temat: trójpodział, złoty podział, centralna albo automatycznie lepsza z dwóch: trójpodziału i centralnej. Temat to twarze, a bez nich najbardziej wyrazisty fragment. |
+| Kompozycja | Jak blisko linii wybranego wzorca leży główny temat: trójpodział, złoty podział, centralna albo automatycznie lepsza z dwóch: trójpodziału i centralnej. Temat to twarze, a bez nich najbardziej wyrazisty fragment. Korekta o tych samych wymiarach co oryginał ma ten sam kadr, więc dostaje tyle samo punktów. |
 | Czystość | Ten sam pomiar szumu przeliczony na punkty według wzoru `600 / (6 + σ)`. Dla σ = 0 to 100 punktów, dla σ = 6 to 50. |
+
+Pytajnik przy każdej mierze w panelu oceny otwiera krótkie wyjaśnienie, a przy kompozycji także to, gdzie leży temat tego zdjęcia.
 
 Każdą składową oceny można włączyć i wyłączyć osobno. Wagi włączonych są przeliczane tak, by dawały 100%:
 
@@ -266,8 +268,12 @@ zostawia w spokoju.
 
 ### Kolor
 
-Pod zdjęciem jest pasek stylów, każdy pokazany na tym właśnie zdjęciu: Ciepły, Klisza, Wyblakły, Chłodny, Wyrazisty
-i Czarno-biały. **Wczytaj LUT** dodaje własne style z plików `.cube`, takich jak w DaVinci Resolve, Photoshopie
+Pod zdjęciem jest pasek kafelków, każdy pokazany na tym właśnie zdjęciu. Przyciski obok paska wybierają, co na nim jest:
+**LUT-y** (style kolorów), **Efekty** albo **Presety**. Plus (**Wczytaj**) dodaje pliki wszystkich trzech rodzajów.
+Podobne barwy są obok siebie, a kafelki można ułożyć po swojemu przeciąganiem. **Przywróć domyślne** w ustawieniach wraca do
+początkowej kolejności.
+
+Gotowe style to Ciepły, Retro, Klisza, Portret, Wyblakły, Wyrazisty, Chłodny i Czarno-biały. **Wczytaj** dodaje własne style z plików `.cube`, takich jak w DaVinci Resolve, Photoshopie
 czy LightCraft. Program kopiuje je do swoich danych, więc plik źródłowy nie musi zostać na miejscu, a kopia danych
 z ustawień też je obejmuje. Krzyżyk na kafelku usuwa wczytany styl do Kosza, a **Cofnij**
 u góry zdjęcia (Ctrl+Z) przez kilka sekund pozwala go przywrócić. Wybieraj LUT-y do zwykłych zdjęć
@@ -278,6 +284,30 @@ u góry zdjęcia (Ctrl+Z) przez kilka sekund pozwala go przywrócić. Wybieraj L
 - **Kontrast** nie obcina czerni ani bieli, a **Nasycenie** słabiej zmienia kolory, które już są mocne.
 - Pod **Więcej** są jeszcze **Klarowność** (wyraźniejsze albo miększe szczegóły) i **Winieta** (ciemniejsze albo
   jaśniejsze rogi). Winieta układa się do gotowego kadru.
+
+### Efekty i presety
+
+Kliknięty efekt od razu widać na zdjęciu, a jego suwaki są po prawej stronie. Efekty można łączyć, a ptaszek na kafelku
+wyłącza efekt bez utraty ustawień.
+
+| Efekt | Co robi |
+|---|---|
+| Ziarno | Drobne, klasyczne, grube, kolorowe albo popękana emulsja, z ilością i wielkością |
+| Stara kartka | Pożółknięcie, plamy i faktura papieru, zagięcia i przetarcia |
+| Wykruszone brzegi | Odpadająca przy brzegach emulsja i ciemne rogi |
+| Ramka | Odbitka, natychmiastowa, ząbkowana albo klisza. Dokłada się na zewnątrz, więc plik robi się większy |
+| Zacieki światła | Światło, które wpadło do aparatu |
+| Poświata | Rozlane jasne miejsca: filmowa z czerwoną obwódką albo miękka mgiełka |
+| Kurz i rysy | Pyłki, włoski i rysy z negatywu |
+
+Układ zagięć, wykruszeń, plam i kurzu jest losowy: każde zdjęcie ma własny i zawsze ten sam, a **Inny układ** losuje następny.
+
+**Preset** łączy styl z efektami. Gotowych jest siedem: Album 1974, Natychmiastówka, Slajd z wakacji, Jasny portret,
+Z szuflady prababci, Znalezione na strychu i Fotoreportaż. **Siła presetu** osłabia wszystko naraz oprócz ramki, a każdy składnik
+można potem zmienić osobno.
+
+**Zapisz efekt** tworzy plik `.psfx`, a **Zapisz preset** plik `.pspreset`, w którym jest też użyty LUT. Takie pliki można
+wysłać komuś innemu. Zapisane efekty i presety są na końcu paska, a krzyżyk usuwa je tak samo jak wczytany styl.
 
 **Auto** cofa tylko wyraźne zabarwienie i dodaje kontrastu mglistym zdjęciom. Dobrych zdjęć nie zmienia.
 
@@ -420,7 +450,7 @@ Repozytorium z wydaniami wskazuje `REPO` w `app/src/update.rs`. Musi być public
 
 ## Kopia danych
 
-**Zapisz kopię** w ustawieniach tworzy jeden plik z ustawieniami, oznaczeniami, ulubionymi, historią, wczytanymi stylami LUT,
+**Zapisz kopię** w ustawieniach tworzy jeden plik z ustawieniami, oznaczeniami, ulubionymi, historią, wczytanymi stylami LUT, efektami, presetami,
 znakami wodnymi, ustawieniami zdjęć i listą folderów. Zdjęć w nim nie ma, są za to ścieżki do nich i nazwy plików. **Wczytaj kopię** zastępuje obecne dane tymi z pliku.
 Dotychczasowe dane program najpierw zapisuje do `%LOCALAPPDATA%\pl.photoselector.app\backup\przed-wczytaniem-kopii.json`,
 a ten plik też da się wczytać.
@@ -452,7 +482,7 @@ przerwany. Dziennik zawiera ścieżki do zdjęć i nie jest nigdzie wysyłany.
 
 Copyright (C) 2026 tomkalon86
 
-PhotoSelector jest wolnym oprogramowaniem na licencji [GNU GPL w wersji 3](LICENSE). Możesz go używać, zmieniać
+Gemma PhotoSelector jest wolnym oprogramowaniem na licencji [GNU GPL w wersji 3](LICENSE). Możesz go używać, zmieniać
 i rozpowszechniać, a kto rozpowszechnia zmienioną wersję, musi udostępnić jej kod na tej samej licencji.
 Program jest udostępniany **bez żadnej gwarancji**.
 

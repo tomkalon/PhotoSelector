@@ -18,12 +18,47 @@ const HELP = `<details id="help"><summary>Jak czytać oceny?</summary>
   <p>Kadr traci punkty za twarze ucięte lub przy samym brzegu, twarze bardzo nisko i za przechył. Kompozycja mierzy, jak blisko linii wzorca leży temat: główne osoby, a bez nich miejsce skupiające szczegóły. To podpowiedź, nie zasada.</p>
   <p>Analizujemy JPG lub podgląd z RAW-a. Kompresja, odszumianie, faktura i ziarno wpływają na wynik.</p>
 </details>`;
+/** Pytajnik przy każdej ocenie: [tytuł, zdania]. */
+const TELL = {
+  total: ['Ocena łączna', 'Średnia z miar, które wybierzesz w ustawieniach. Nie wszystkie ważą tyle samo: najwięcej znaczy ostrość, a na zdjęciach z ludźmi ostrość twarzy.', 'Ocena pomaga porównać podobne zdjęcia z jednej serii. Nie mówi, czy zdjęcie jest ładne ani ważne.'],
+  sharp: ['Ostrość', 'Ile drobnych, wyraźnych detali jest w kontrastowych miejscach kadru: na krawędziach, włosach, fakturach. Program odejmuje przy tym to, co wygląda na ziarno.', 'Liczy się najostrzejsza część zdjęcia, więc rozmyte tło nie szkodzi. Uwaga: ostre tło za nieostrym człowiekiem też podnosi wynik, dlatego twarze mają osobną ocenę.'],
+  face: ['Twarze', 'Średnia ostrość twarzy głównych osób, najwyżej dwunastu. Małe twarze w tle się nie liczą.', 'Ta ocena pojawia się tylko wtedy, gdy program znajdzie dość duże twarze. Zamknięte oczy są osobnym ostrzeżeniem i nie odejmują punktów.'],
+  expo: ['Ekspozycja', 'Czy zdjęcie jest dobrze naświetlone. 100 punktów oznacza, że nie trzeba go ani rozjaśniać, ani przyciemniać, a każde 1 EV za ciemno albo za jasno, czyli dwa razy mniej lub więcej światła, to 20 punktów mniej.', 'Dalsze punkty odejmują miejsca całkiem białe i całkiem czarne, bo nie da się z nich nic odzyskać. Gdy na zdjęciu są ludzie, liczy się głównie jasność twarzy.'],
+  clarity: ['Czystość', 'Jak mało jest szumu, czyli drobnego ziarna widocznego na gładkich powierzchniach, na przykład na niebie albo ścianie. Szum rośnie przy wysokim ISO.', 'Program mierzy go tylko w jednolitych miejscach. Gdy ich nie ma, ta ocena się nie pojawia.'],
+  noise: ['Szum σ', 'Przybliżona wielkość przypadkowych wahań jasności na gładkich powierzchniach, w skali od 0 do 255. Im mniej, tym lepiej.', 'To ten sam pomiar co czystość: szum 0 daje 100 punktów, a szum 6 daje 50.'],
+  frame: ['Kadr', 'Czy w kadrze nie ma technicznych błędów. Zaczyna od 100 punktów i odejmuje je za przechył (5 za każdy stopień, najwyżej 25) oraz za twarze ucięte, przy samym brzegu albo bardzo nisko.', 'Przechył da się zmierzyć tylko wtedy, gdy na zdjęciu są wyraźne piony albo horyzont.'],
+  comp: ['Kompozycja', 'Jak blisko linii wzorca leży główny temat, na przykład w trójpodziale w jednej trzeciej kadru. 100 punktów daje przecięcie dwóch linii, a leżenie na jednej z nich do 80. Temat to twarze, a gdy ich nie ma, miejsce, w którym skupiają się szczegóły.', 'Punkty spadają szybko: przesunięcie tematu o kilka procent szerokości potrafi zabrać kilkanaście punktów. To podpowiedź, a nie zasada, bo dobre zdjęcie może ją świadomie łamać.'],
+  blown: ['Prześwietlenia', 'Jaka część zdjęcia jest całkiem biała. W tych miejscach nie ma już szczegółów i nie da się ich odzyskać z JPG.', 'Słońce, lampy i odbicia bywają białe zawsze, więc mały wynik nie jest błędem.'],
+  crushed: ['Głęboka czerń', 'Jaka część zdjęcia jest całkiem czarna, czyli bez szczegółów w cieniach.', 'Przy zdjęciach nocnych i czarnym tle to normalne.'],
+};
+/** Dopowiedzenie o tym zdjęciu: z czego powstała ocena łączna i gdzie leży temat. */
+function told(by, id) {
+  const a = S.info[id], v = score(id, by);
+  if (!a) return '';
+  if (by === 'total') return formula(id) && `Tutaj liczy się: ${formula(id)}.`;
+  if (by === 'frame' && a.tilt) return `Przechył: ${decimal(Math.abs(a.tilt))}°.`;
+  if (by !== 'comp' || !a.spot) return '';
+  const p = S.pattern === 'auto' ? composition(a, 'thirds') >= composition(a, 'center') ? 'thirds' : 'center' : S.pattern, at = v => Math.round(v * 100) + '%';
+  return `Temat leży w ${at(a.spot[0])} szerokości i ${at(a.spot[1])} wysokości, a linie wzorca „${PATTERNS[p]}” w ${GUIDES[p].map(at).join(' i ')}. To daje ${Math.round(v)} punktów.`;
+}
+function tell(by) {
+  const [title, ...text] = TELL[by], two = S.view === 'two' && S.other != null, now = (two ? [S.cur, S.other] : [S.cur]).map((id, i) => [two ? 'AB'[i] + '. ' : '', told(by, id)]).filter(x => x[1]);
+  $('tellTitle').textContent = title;
+  $('tellText').innerHTML = text.map(t => `<p>${t}</p>`).join('') + now.map(([l, t]) => `<p class="now">${l}${esc(t)}</p>`).join('');
+  $('tell').showModal();
+}
+$('tellClose').onclick = () => $('tell').close();
+// klik obok okna też je zamyka
+$('tell').addEventListener('click', e => { if (e.target === $('tell')) $('tell').close(); });
+const what = (by, t = '') => `<button class="what" data-tell="${by}" title="Co to znaczy?" aria-label="${t || 'Ocena łączna'}: co to znaczy?">${t}<em></em></button>`;
+const total = id => ring(id).replace(/<\/div>$/, what('total') + '</div>');
+
 /** Pomiary, których nie ma wśród pasków oceny. */
 /** @returns {any[][]} */
 function readings(ids) {
   const seen = scales(ids).map(x => x[1]), faces = ids.some(i => S.info[i]?.face != null);
-  return [...[['Ostrość', 'sharp'], ['Twarze', 'face'], ['Ekspozycja', 'expo'], ['Czystość', 'clarity'], ['Kadr', 'frame'], ['Kompozycja', 'comp']].filter(([, by]) => !seen.includes(by) && (by !== 'face' || faces)).map(([t, by]) => [t, id => metric(id, by)]),
-    ['Szum σ ↓', id => metric(id, 'noise')], ['Prześwietlenia', id => share(S.info[id]?.blown)], ['Głęboka czerń', id => share(S.info[id]?.crushed)]];
+  return [...[['Ostrość', 'sharp'], ['Twarze', 'face'], ['Ekspozycja', 'expo'], ['Czystość', 'clarity'], ['Kadr', 'frame'], ['Kompozycja', 'comp']].filter(([, by]) => !seen.includes(by) && (by !== 'face' || faces)).map(([t, by]) => [what(by, t), id => metric(id, by)]),
+    [what('noise', 'Szum σ ↓'), id => metric(id, 'noise')], [what('blown', 'Prześwietlenia'), id => share(S.info[id]?.blown)], [what('crushed', 'Głęboka czerń'), id => share(S.info[id]?.crushed)]];
 }
 const FORMULA = { sharp: 'ostrość', face: 'twarze', expo: 'ekspozycja', clarity: 'czystość', frame: 'kadr', comp: 'kompozycja' };
 const formula = id => { const p = S.info[id] ? parts(S.info[id]) : []; return p.map(x => `${FORMULA[x[0]]} ${Math.round(x[1] / weigh(p) * 100)}%`).join(', '); };
@@ -37,7 +72,7 @@ const showButton = (id, t) => `<button class="soft" data-show="${id}" title="Otw
 /** Jedno zdjęcie: ocena, a niżej dane, pliki i pozostałe pomiary. */
 function sheetOne(id, list) {
   const x = S.shots[id], h = S.charts.get(id)?.hist, f = formula(id);
-  return `<div class="rate"><div class="top">${ring(id)}<div class="bars">${scales([id]).map(([t, by]) => `<div><span>${t}</span>${well(id, by)}<b>${metric(id, by)}</b></div>`).join('')}</div></div>
+  return `<div class="rate"><div class="top">${total(id)}<div class="bars">${scales([id]).map(([t, by]) => `<div>${what(by, t)}${well(id, by)}<b>${metric(id, by)}</b></div>`).join('')}</div></div>
     <div class="why"><p title="${esc(why(id, list))}">${esc(why(id, list))}</p>${h?.length ? `<svg role="img" aria-label="Histogram jasności" viewBox="0 0 252 100" preserveAspectRatio="none"><defs><linearGradient id="hist"><stop stop-color="#7d8490"/><stop offset="1" stop-color="#fff"/></linearGradient></defs><path fill="url(#hist)" d="M0 100${h.map((v, i) => `L${i * 4} ${100 - v}`).join('')}L252 100Z"/></svg>` : ''}</div></div>
   <div class="extra"><div class="facts"><h2>Zdjęcie</h2>${lines(facts(id).filter(r => r[1]).map(([t, v]) => [t, esc(v)]))}</div>
     <div class="files"><h2>Pliki</h2>${placesOf(id).map(([dir, all]) => `<p class="where">${esc(dir)}</p>${lines(all.map(f => [esc(f.name), mb(f.size)]))}`).join('')}${showButton(id, 'Pokaż w folderze')}
@@ -50,8 +85,8 @@ function sheetTwo(ids, list) {
   const [a, b] = ids, size = (id, k) => S.shots[id][k] ? mb(S.shots[id][k].size) : '', where = id => placesOf(id).map(p => p[0]).join('\n');
   const all = [...facts(a).map(([t, v], i) => [t, v, facts(b)[i][1]]), ['Folder', where(a), where(b)], ['JPG', size(a, 'jpg'), size(b, 'jpg')], ['RAW', size(a, 'raw'), size(b, 'raw')], ...readings(ids).map(([t, v]) => [t, v(a), v(b)])];
   const same = all.filter(r => r[1] && r[1] === r[2] && r[1] !== '–'), diff = all.filter(r => r[1] !== r[2]);
-  const pic = (id, l) => `<div class="duo">${ring(id)}<span>${l}</span></div>`;
-  return `<div class="versus">${pic(a, 'A')}${pic(b, 'B')}<div class="bars">${scales(ids).map(([t, by]) => `<div><b>${metric(a, by)}</b>${well(a, by)}<span>${t}</span>${well(b, by)}<b>${metric(b, by)}</b></div>`).join('')}</div><div class="both"><p><b>A.</b> ${esc(why(a, list))}</p><p><b>B.</b> ${esc(why(b, list))}</p></div></div>
+  const pic = (id, l) => `<div class="duo">${total(id)}<span>${l}</span></div>`;
+  return `<div class="versus">${pic(a, 'A')}${pic(b, 'B')}<div class="bars">${scales(ids).map(([t, by]) => `<div><b>${metric(a, by)}</b>${well(a, by)}${what(by, t)}${well(b, by)}<b>${metric(b, by)}</b></div>`).join('')}</div><div class="both"><p><b>A.</b> ${esc(why(a, list))}</p><p><b>B.</b> ${esc(why(b, list))}</p></div></div>
   <div class="extra">${same.length ? `<div class="same"><h2>Wspólne</h2><div class="trio">${same.map(([t, v]) => `<span>${t}</span><span class="wide">${esc(v)}</span>`).join('')}</div></div>` : ''}
     <div class="diff"><h2>Różnice</h2><div class="trio"><span></span><b>A</b><b>B</b>${diff.map(([t, v, w]) => `<span>${t}</span><span>${esc(v || '–')}</span><span>${esc(w || '–')}</span>`).join('')}</div></div>
     <div class="files">${ids.map((id, i) => S.shots[id].warning ? `<p class="note">${'AB'[i]}. ${esc(S.shots[id].warning)}</p>` : '').join('')}<div class="twin">${showButton(a, 'Folder A')}${showButton(b, 'Folder B')}</div></div>

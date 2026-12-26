@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="pl">
-<head><meta charset="utf-8"><title>PhotoSelector</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="versions.css"><link rel="stylesheet" href="library.css"><link rel="stylesheet" href="import.css"><link rel="stylesheet" href="many.css"></head>
+<head><meta charset="utf-8"><title>Gemma PhotoSelector</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="versions.css"><link rel="stylesheet" href="library.css"><link rel="stylesheet" href="import.css"><link rel="stylesheet" href="many.css"></head>
 <body class="lib">
 <canvas id="backdrop" width="96" height="64" aria-hidden="true"></canvas>
 <header>
   <div class="brand">
-    <span class="logo"><svg aria-hidden="true" viewBox="48 48 416 416"><path d="M275.0 345.2L232.0 451.5A197 197 0 0 1 95.7 370.4Z M188.2 317.0L74.7 333.0A197 197 0 0 1 76.7 174.4Z M169.2 227.8L98.7 137.5A197 197 0 0 1 237.1 59.9Z M237.0 166.8L280.0 60.5A197 197 0 0 1 416.3 141.6Z M342.8 284.2L413.3 374.5A197 197 0 0 1 274.9 452.1Z"/><path class="pick" d="M323.8 195.0L437.3 179.0A197 197 0 0 1 435.3 337.6Z"/></svg></span>
+    <span class="logo"><img src="logo.png" alt=""></span>
     <button id="pick"><span class="folder"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg><b id="folder"></b></span><span id="counts"></span></button>
   </div>
   <nav id="tabs" class="bar" aria-label="Widok"></nav>
@@ -108,7 +108,7 @@
 <div id="light" role="dialog" tabindex="-1" aria-modal="true" aria-label="Korekta" hidden>
   <div id="lightLeft"><div id="lightArea"><img id="lightPhoto" alt="Podgląd poprawionego zdjęcia" draggable="false"><span id="lightTag" class="tag" hidden>Oryginał</span>
     <div id="lutGone" role="status"><div class="panel" hidden><span></span><button id="lutUndo" class="soft" title="Ctrl+Z">Cofnij</button></div></div></div>
-  <div id="looks" class="panel" role="group" aria-label="Style" hidden></div></div>
+  <div id="looks" class="panel" role="group" aria-label="Style, efekty i presety" hidden></div></div>
   <aside class="panel">
     <div><h2>Korekta</h2><p id="lightName" class="dim"></p></div>
     <div id="lightTabs" class="seg" role="group" aria-label="Co poprawiasz"><button data-tab="light">Światło</button><button data-tab="color">Kolor</button></div>
@@ -126,8 +126,8 @@
       <div class="modes" role="group" aria-labelledby="tone-shadows" data-tone="shadows"></div>
       <div class="slide"><label for="light-shadows"><span>Cienie, siła</span><b id="light-shadows-text"></b></label>
         <input id="light-shadows" type="range" min="-1" max="1" step="0.01" title="Dwa kliknięcia wracają do zera"></div></div></div>
-    <div data-part="color"><div id="colorSlides"></div>
-      <button id="colorMore" class="soft" aria-controls="colorRest"></button><div id="colorRest"></div></div>
+    <div data-part="color"><div id="lookPanel" hidden></div><div id="colorLut"><div id="colorSlides"></div>
+      <button id="colorMore" class="soft" aria-controls="colorRest"></button><div id="colorRest"></div></div></div>
     <div class="twin"><button id="lightPattern" class="soft" title="Inne zdjęcia sesji dopasujesz potem do tego">Ustaw jako wzór</button><button id="lightMatch" class="soft"></button></div>
     <button id="lightHold" class="soft" title="Przytrzymaj przycisk albo spację">Przytrzymaj, aby zobaczyć oryginał</button>
     <div class="last"><p id="lightNote" class="dim">„Zapisz ustawienia” zapamiętuje korektę przy zdjęciu i nie zmienia pliku. Kopię lub nadpisanie możesz zrobić później w „Poprawki”.</p>
@@ -146,6 +146,11 @@
   <h2 id="askTitle"></h2>
   <div id="askText"></div>
   <div class="actions"><button id="askNo" class="soft" autofocus>Anuluj</button><button id="askYes"></button></div>
+</dialog>
+<dialog id="tell" aria-labelledby="tellTitle">
+  <h2 id="tellTitle"></h2>
+  <div id="tellText"></div>
+  <div class="actions"><button id="tellClose" class="main" autofocus>Rozumiem</button></div>
 </dialog>
 <dialog id="look" tabindex="-1" aria-label="Zdjęcie">
   <div class="view"></div>
@@ -184,6 +189,7 @@
 <script src="panel.js"></script>
 <script src="crop.js"></script>
 <script src="light.js"></script>
+<script src="effects.js"></script>
 <script src="edits.js"></script>
 <script src="many.js"></script>
 <script src="import.js"></script>

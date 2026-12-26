@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// Style wbudowane, w kolejności na pasku. Pusty napis to zdjęcie bez stylu.
-pub const STYLES: [&str; 6] = ["warm", "film", "faded", "cool", "bold", "mono"];
+pub const STYLES: [&str; 8] = ["warm", "retro", "film", "portrait", "faded", "bold", "cool", "mono"];
 /// Początek nazwy stylu z pliku wczytanego przez użytkownika.
 pub const OWN: &str = "lut:";
 
@@ -149,6 +149,32 @@ fn style(id: &str, c: [f32; 3]) -> [f32; 3] {
             // więcej czerwieni niż widzi oko: skóra jest jaśniejsza i gładsza
             let x = c.map(linear);
             [curve(encoded(0.34 * x[0] + 0.56 * x[1] + 0.1 * x[2]), 0.4); 3]
+        }
+        "retro" => {
+            // bursztynowe światła, brązowe cienie, a zieleń w stronę oliwki
+            let g = (c[1] - c[0].max(c[2])).max(0.0) * 0.7;
+            let c = [c[0] + g, c[1] - 0.35 * g, c[2] - 0.3 * g].map(|v| curve(v, 0.14));
+            print(saturated(gains(c, [0.17, 0.0, -0.34]), -0.13), [0.082, 0.056, 0.05], [1.0, 0.962, 0.868])
+        }
+        "portrait" => {
+            // skóra jaśniejsza, równiejsza i mniej czerwona, a reszta spokojniejsza, żeby nie odciągała wzroku
+            let (low, y) = (c[0].min(c[1]).min(c[2]), luma3(c));
+            let top = c[0].max(c[1]).max(c[2]);
+            let ch = (top - low) / top.max(0.02);
+            let hue = (c[1] - c[2]) / (c[0] - c[1].min(c[2])).max(0.02);
+            let band = |a: f32, b: f32, v: f32| step(a, b, v);
+            let skin = band(0.0, 0.06, c[0] - c[1])
+                * band(-0.05, 0.12, hue)
+                * (1.0 - band(0.75, 1.0, hue))
+                * band(0.08, 0.2, ch)
+                * (1.0 - band(0.62, 0.85, ch))
+                * band(0.12, 0.32, y);
+            let rest = saturated(c.map(|v| curve(v, 0.12)), -0.2);
+            let mut s = gains(c.map(|v| curve(v, -0.06)), [0.1, 0.17, 0.12]);
+            let y = luma3(s);
+            s = s.map(|v| y + (v - y) * 0.9);
+            s[1] += 0.175 * (0.36 - hue).max(0.0) * (s[0] - s[1]);
+            print(std::array::from_fn(|i| rest[i] + (s[i] - rest[i]) * skin), [0.022, 0.021, 0.027], [1.0, 0.988, 0.968])
         }
         _ => c,
     }
@@ -404,9 +430,16 @@ impl Luts {
 
     /// Sprawdza plik i kopiuje go do danych programu. Ten sam plik wczytany drugi raz nie tworzy drugiego stylu.
     pub fn add(&self, path: &Path) -> Result<String, String> {
-        let text = text(path)?;
-        Cube::parse(&text)?;
-        self.shelf.add(&path.file_stem().unwrap_or_default().to_string_lossy(), "LUT", text.as_bytes())
+        self.put(&path.file_stem().unwrap_or_default().to_string_lossy(), &text(path)?)
+    }
+    /// To samo z treści, na przykład z presetu.
+    pub fn put(&self, name: &str, text: &str) -> Result<String, String> {
+        Cube::parse(text)?;
+        self.shelf.add(name, "LUT", text.as_bytes())
+    }
+    /// Treść wczytanego pliku.
+    pub fn text(&self, name: &str) -> Result<String, String> {
+        text(&self.shelf.path(name)?)
     }
 
     /// Przenosi plik stylu do Kosza Windows. Do zamknięcia programu ostatnie usunięcie da się cofnąć.
@@ -513,8 +546,8 @@ mod tests {
             }
             seen.push(out);
         }
-        assert!(seen[6].pixels().all(|p| p[0] == p[1] && p[1] == p[2]));
-        assert_eq!(STYLES[5], "mono");
+        assert!(seen[STYLES.len()].pixels().all(|p| p[0] == p[1] && p[1] == p[2]));
+        assert_eq!(STYLES.last(), Some(&"mono"));
     }
 
     /// Tablica zamiast dokładnego wzoru może się pomylić najwyżej o tyle, ile nie widać.

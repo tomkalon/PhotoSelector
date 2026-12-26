@@ -352,13 +352,14 @@ impl Library {
                     });
                     // zdjęcie z zapisanymi ustawieniami wygląda tu tak samo jak w selekcji
                     let edit = if edited { app.store.edit(&s.root, f).filter(|e| e.valid() && !e.is_none()) } else { None };
-                    let shape = edit.as_ref().and_then(|e| e.crop).map_or(1.0, |c| c.w / c.h);
+                    let ratio = shot.ratio.unwrap_or(1.5);
+                    let shape = edit.as_ref().map_or(ratio, |e| e.effects.shape(ratio * e.crop.map_or(1.0, |c| c.w / c.h)));
                     v.data.shots.push((
                         id,
                         shot.name.clone(),
                         at,
                         shot.time.unwrap_or(f.mtime as i64 / 1000),
-                        (shot.ratio.unwrap_or(1.5) * shape).clamp(0.3, 4.0),
+                        shape.clamp(0.3, 4.0),
                         number(0, &shot.camera),
                         number(1, &shot.lens),
                         known.get(&f.rel).copied(),

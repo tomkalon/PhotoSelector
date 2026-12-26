@@ -4,9 +4,10 @@ use crate::library::{Index, Saved};
 use crate::moves::Lost;
 use crate::shelf;
 use crate::store::{self, History, Marks, Store};
-use crate::{color, sign};
+use crate::{color, preset, sign};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
 pub const SAVED: &str = "library.json";
@@ -53,6 +54,11 @@ pub struct Backup {
     /// Znaki wodne: pliki PNG zapisane szesnastkowo. Starsze kopie ich nie mają.
     #[serde(default)]
     signs: BTreeMap<String, String>,
+    /// Własne efekty i presety, czyli pliki tekstowe. Starsze kopie ich nie mają.
+    #[serde(default)]
+    effects: BTreeMap<String, String>,
+    #[serde(default)]
+    presets: BTreeMap<String, String>,
     /// Niezatwierdzone poprawki. Starsze kopie ich nie mają.
     #[serde(default)]
     edits: Kepts,
@@ -76,6 +82,17 @@ fn hex(data: &[u8]) -> String {
 fn unhex(text: &str) -> Option<Vec<u8>> {
     let d = text.chars().map(|c| c.to_digit(16)).collect::<Option<Vec<_>>>()?;
     d.len().is_multiple_of(2).then(|| d.as_chunks::<2>().0.iter().map(|[a, b]| (a << 4 | b) as u8).collect())
+}
+
+/// Pliki tekstowe z katalogu, według nazw.
+fn texts(dir: &Path, ext: &str, noun: &str) -> Result<BTreeMap<String, String>, String> {
+    shelf::files(dir, ext)
+        .into_iter()
+        .map(|(n, p)| {
+            let text = std::fs::read(p).map_err(|e| format!("Nie udało się odczytać {noun} „{n}”: {e}"))?;
+            Ok((n, String::from_utf8_lossy(&text).into_owned()))
+        })
+        .collect()
 }
 
 impl Backup {
@@ -110,13 +127,9 @@ impl Backup {
                     Ok((n, hex(&data)))
                 })
                 .collect::<Result<_, String>>()?,
-            luts: shelf::files(&store.luts_dir(), color::EXT)
-                .into_iter()
-                .map(|(n, p)| {
-                    let text = std::fs::read(p).map_err(|e| format!("Nie udało się odczytać stylu „{n}”: {e}"))?;
-                    Ok((n, String::from_utf8_lossy(&text).into_owned()))
-                })
-                .collect::<Result<_, String>>()?,
+            luts: texts(&store.luts_dir(), color::EXT, "stylu")?,
+            effects: texts(&store.effects_dir(), preset::EFFECT, "efektu")?,
+            presets: texts(&store.presets_dir(), preset::PRESET, "presetu")?,
         })
     }
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
@@ -133,7 +146,7 @@ impl Backup {
         }
         let b: Self = serde_json::from_slice(data).map_err(|e| format!("Plik z kopią jest uszkodzony: {e}"))?;
         if !b.pages.keys().all(|n| is_page(n))
-            || !b.luts.keys().chain(b.signs.keys()).all(|n| shelf::is_name(n))
+            || !b.luts.keys().chain(b.signs.keys()).chain(b.effects.keys()).chain(b.presets.keys()).all(|n| shelf::is_name(n))
             || !b.signs.values().all(|s| unhex(s).is_some())
         {
             return Err("Plik z kopią jest uszkodzony.".into());
@@ -181,9 +194,12 @@ impl Backup {
         for (id, p) in &self.pages {
             files.push((page(id), json(&p.marks)?));
         }
-        // stylów i znaków, których nie ma w kopii, nie usuwamy: nikomu nie przeszkadzają, a drugi raz można ich nie znaleźć
+        // stylów, znaków i presetów, których nie ma w kopii, nie usuwamy: nikomu nie przeszkadzają, a drugi raz można ich nie znaleźć
         files.extend(self.luts.iter().map(|(n, t)| (store.luts_dir().join(format!("{n}.cube")), t.clone().into_bytes())));
         files.extend(self.signs.iter().map(|(n, t)| (store.signs_dir().join(format!("{n}.png")), unhex(t).unwrap_or_default())));
+        for (dir, ext, all) in [(store.effects_dir(), preset::EFFECT, &self.effects), (store.presets_dir(), preset::PRESET, &self.presets)] {
+            files.extend(all.iter().map(|(n, t)| (dir.join(format!("{n}.{ext}")), t.clone().into_bytes())));
+        }
         store.commit(files)?;
         store.forget_edits();
         for p in extra {
@@ -203,7 +219,7 @@ impl Backup {
 mod tests {
     use super::*;
     use crate::store::{Fate, Mark, SavedMark};
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     fn fresh(name: &str) -> (PathBuf, Store) {
         let dir = std::env::temp_dir().join(format!("photoselector-{name}-{}", std::process::id()));
@@ -229,6 +245,8 @@ mod tests {
         .unwrap();
         std::fs::write(from.luts_dir().join("Klisza.cube"), "LUT").unwrap();
         std::fs::write(from.signs_dir().join("Logo.png"), [0u8, 7, 255]).unwrap();
+        std::fs::write(from.effects_dir().join("Moje.psfx"), "{}").unwrap();
+        std::fs::write(from.presets_dir().join("Lato.pspreset"), "{ }").unwrap();
         std::fs::write(to.luts_dir().join("Własny.cube"), "X").unwrap();
         let library = Saved { places: vec![wide.into()], main: Some(wide.into()), ..Default::default() };
         let settings = BTreeMap::from([("settings".to_string(), "{\"level\":2}".to_string())]);
@@ -244,6 +262,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(to.luts_dir().join("Klisza.cube")).unwrap(), "LUT");
         assert!(to.luts_dir().join("Własny.cube").exists());
         assert_eq!(std::fs::read(to.signs_dir().join("Logo.png")).unwrap(), [0, 7, 255]);
+        assert_eq!(std::fs::read(to.effects_dir().join("Moje.psfx")).unwrap(), b"{}");
+        assert_eq!(std::fs::read(to.presets_dir().join("Lato.pspreset")).unwrap(), b"{ }");
         assert!(to.marks(Path::new("D:\\inne")).unwrap().is_empty() && !to.marks_path(Path::new("D:\\inne")).exists());
         assert!(matches!(to.marks(narrow).unwrap()["1.jpg"], SavedMark::Legacy(Mark::Keep)));
         assert_eq!(std::fs::metadata(to.marks_path(wide)).unwrap().modified().unwrap(), old);
@@ -266,6 +286,7 @@ mod tests {
         // zwykłe skopiowanie plików, gdy dane są uszkodzone, też obejmuje style
         let raw = from.backup_all("próba").unwrap();
         assert_eq!(std::fs::read_to_string(raw.join("luts").join("Klisza.cube")).unwrap(), "LUT");
+        assert!(raw.join("presets").join("Lato.pspreset").exists() && raw.join("effects").join("Moje.psfx").exists());
         // uszkodzonych oznaczeń nie pomijamy po cichu
         std::fs::write(from.marks_path(wide), "{").unwrap();
         assert!(Backup::collect(&from, Saved::default(), BTreeMap::new(), "", 0).is_err());

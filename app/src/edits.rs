@@ -4,6 +4,7 @@ use photoselector_core::{
     analyze,
     color::Color,
     edit::{Edit, Kit},
+    effect::Effects,
     light::Light,
     lock,
     pattern::{self, Look, Measure, Parts},
@@ -261,13 +262,18 @@ pub fn approve_check(turn: u64, ids: Vec<usize>, app: Shared) -> Result<bool, St
     trashing::crowded(root, files.iter().map(|f| f.1.size).sum())
 }
 
-/// Które części poprawki pokazać przy danym rodzaju obrazu: „o” żadnej, „c” sam kadr, „t” same tony i kolor, „m” wszystko oprócz znaku.
+/// Samo zdjęcie, na którym stawia się znak: ramka i znak są poza nim.
+pub fn unframed(e: Edit) -> Edit {
+    Edit { effects: Effects { frame: None, ..e.effects }, sign: None, ..e }
+}
+
+/// Które części poprawki pokazać przy danym rodzaju obrazu: „o” żadnej, „c” sam kadr, „t” same tony i kolor, „m” wszystko oprócz znaku i ramki.
 pub fn part(kind: &str, e: Option<Edit>) -> (&str, Option<Edit>) {
     let (kind, e) = match kind {
         "oview" | "othumb" => (&kind[1..], None),
-        "cview" => (&kind[1..], e.map(|e| Edit { light: Light::default(), color: Color::default(), sign: None, ..e })),
-        "tview" | "tthumb" => (&kind[1..], e.map(|e| Edit { crop: None, sign: None, ..e })),
-        "mview" | "mthumb" => (&kind[1..], e.map(|e| Edit { sign: None, ..e })),
+        "cview" => (&kind[1..], e.map(|e| Edit { light: Light::default(), color: Color::default(), effects: Effects::default(), sign: None, ..e })),
+        "tview" | "tthumb" => (&kind[1..], e.map(|e| Edit { crop: None, effects: Effects::default(), sign: None, ..e })),
+        "mview" | "mthumb" => (&kind[1..], e.map(unframed)),
         _ => (kind, e),
     };
     (kind, e.filter(|e| !e.is_none()))

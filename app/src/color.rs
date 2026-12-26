@@ -9,7 +9,7 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 /// Sprawdza ustawienia i przygotowuje je do nałożenia.
-pub fn grade(app: &App, light: &Light, color: &Color) -> Result<Grade, String> {
+fn grade(app: &App, light: &Light, color: &Color) -> Result<Grade, String> {
     if !light.valid() || !color.valid() {
         return Err("Nieprawidłowe ustawienia korekty".into());
     }
@@ -27,7 +27,7 @@ pub fn color_styles(app: Shared) -> Vec<String> {
 }
 
 /// Wielkość miniatury stylu. Boki dzielą się przez 16, żeby sąsiednie miniatury w jednym JPG się nie mieszały.
-fn tile(w: u32, h: u32) -> (u32, u32) {
+pub fn tile(w: u32, h: u32) -> (u32, u32) {
     let k = 320.0 / w.max(h) as f32;
     let side = |v: u32| (((v as f32 * k) / 16.0).round() as u32).max(1) * 16;
     (side(w), side(h))
@@ -76,30 +76,12 @@ pub fn color_plan(turn: u64, id: usize, light: Light, app: Shared) -> Result<Col
 
 #[derive(Serialize, Default)]
 pub struct Loaded {
-    /// Style gotowe do użycia.
-    styles: Vec<String>,
+    /// Style, efekty i presety gotowe do użycia.
+    pub styles: Vec<String>,
+    pub effects: Vec<String>,
+    pub presets: Vec<String>,
     /// Czego nie udało się wczytać i dlaczego.
-    errors: Vec<String>,
-}
-
-/// Pyta o pliki `.cube` i kopiuje je do danych programu. Bez wyboru nic się nie dzieje.
-#[tauri::command(async)]
-pub fn lut_load(app: Shared) -> Loaded {
-    let paths = rfd::FileDialog::new().set_title("Wczytaj styl (LUT)").add_filter("Style LUT (.cube)", &["cube"]).pick_files().unwrap_or_default();
-    let mut done = Loaded::default();
-    for p in paths {
-        match app.luts.add(&p) {
-            Ok(name) => {
-                log::write("STYL", &format!("wczytano {name}"));
-                done.styles.push(format!("{OWN}{name}"));
-            }
-            Err(e) => {
-                log::write("BŁĄD", &format!("styl {}: {e}", p.display()));
-                done.errors.push(format!("{}: {e}", p.file_name().unwrap_or_default().to_string_lossy()));
-            }
-        }
-    }
-    done
+    pub errors: Vec<String>,
 }
 
 /// Usuwa wczytany styl. Plik trafia do Kosza Windows.

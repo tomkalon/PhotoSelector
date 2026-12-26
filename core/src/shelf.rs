@@ -1,4 +1,4 @@
-//! Pliki użytkownika skopiowane do danych programu: style LUT i znaki wodne. Oryginał można potem przenieść albo usunąć.
+//! Pliki użytkownika skopiowane do danych programu: style LUT, znaki wodne, efekty i presety. Oryginał można potem przenieść albo usunąć.
 use crate::{lock, store};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -43,7 +43,7 @@ impl Shelf {
     pub(crate) fn path(&self, name: &str) -> Result<PathBuf, String> {
         self.files().remove(name).ok_or_else(|| format!("Nie ma już {} „{name}”.", self.noun))
     }
-    fn write(&self, name: &str, data: &[u8]) -> Result<(), String> {
+    pub(crate) fn write(&self, name: &str, data: &[u8]) -> Result<(), String> {
         store::write(&self.dir.join(format!("{name}.{}", self.ext)), data).map_err(|e| format!("Nie udało się zapisać {}: {e}", self.noun))
     }
     /// Zapisuje plik pod podaną nazwą i zwraca nazwę, którą dostał. Ten sam plik dodany drugi raz nie tworzy drugiego.

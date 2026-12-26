@@ -5,7 +5,7 @@
  */
 const flatLight = l => !l || Object.values(l).every(v => !v);
 /** Które rzeczy zmienia poprawka. */
-const hasCrop = e => !!e?.crop, hasLook = e => !!e && !(flatLight(e.light) && (!e.color || dull(e.color)));
+const hasCrop = e => !!e?.crop, hasLook = e => !!e && (!flatLight(e.light) || !!e.color && !dull(e.color) || fxOf(e).length > 0);
 const emptyEdit = e => !hasCrop(e) && !hasLook(e) && !e?.sign;
 const fixed = () => Object.keys(S.edits).map(Number);
 /** Znak wodny czeka w poprawkach albo jest już na stałe w pliku. Pliki z wersji 0.8.0 poznajemy po nazwie. */
@@ -25,7 +25,7 @@ function lookWords({ light: l, color: c }) {
 function fixWords(e) {
   const c = e.color ?? {}, hue = !dull({ ...DULL, ...c, style: '' });
   return [hasCrop(e) && 'kadr', !flatLight(e.light) && 'światło' + (Math.abs(e.light.exposure) >= .05 ? ` ${sign(e.light.exposure)}${decimal(Math.abs(e.light.exposure))} EV` : ''),
-    c.style && c.power && `styl „${lookName(c.style)}”`, hue && 'kolor', e.sign && 'znak wodny'].filter(Boolean).join(', ').replace(/^./, x => x.toUpperCase());
+    c.style && c.power && `styl „${lookName(c.style)}”`, hue && 'kolor', fxOf(e).length && `efekty: ${fxOf(e).map(k => FX[k].name.toLowerCase()).join(', ')}`, e.sign && 'znak wodny'].filter(Boolean).join(', ').replace(/^./, x => x.toUpperCase());
 }
 
 /** Obrazy zdjęcia mają nowy adres po każdej zmianie, inaczej przeglądarka pokazałaby stare. */

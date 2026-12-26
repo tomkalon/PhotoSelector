@@ -8,9 +8,17 @@ const TONES = {
 const FLAT = { exposure: 0, highlights: 0, shadows: 0 };
 /** Kolor bez zmian. */
 const DULL = { style: '', power: 1, warm: 0, tint: 0, contrast: 0, saturation: 0, clarity: 0, vignette: 0 };
+/** Style od ciepłych, przez neutralne i chłodne, do czarno-białego, żeby podobne były obok siebie. */
 const LOOKS = {
-  '': ['Bez stylu', 'Kolory tak, jak zapisał je aparat.'], warm: ['Ciepły', 'Złote światło. Dobry na wieczór i wnętrza.'], film: ['Klisza', 'Lekko przygaszone barwy i cieplejsze światła, jak na odbitce.'],
-  faded: ['Wyblakły', 'Jasne cienie i delikatne kolory.'], cool: ['Chłodny', 'Czyste, chłodne światło. Dobry na zimę i miasto.'], bold: ['Wyrazisty', 'Mocniejszy kontrast i pełniejsze kolory.'], mono: ['Czarno-biały', 'Bez koloru, z jasną skórą i wyraźnym światłem.'],
+  '': ['Bez stylu', 'Kolory tak, jak zapisał je aparat.'],
+  warm: ['Ciepły', 'Złote światło. Dobry na wieczór i wnętrza.'],
+  retro: ['Retro', 'Bursztynowe światła, brązowe cienie i oliwkowa zieleń.'],
+  film: ['Klisza', 'Lekko przygaszone barwy i cieplejsze światła, jak na odbitce.'],
+  portrait: ['Portret', 'Jaśniejsza, równa skóra i spokojniejsze tło.'],
+  faded: ['Wyblakły', 'Jasne cienie i delikatne kolory.'],
+  bold: ['Wyrazisty', 'Mocniejszy kontrast i pełniejsze kolory.'],
+  cool: ['Chłodny', 'Czyste, chłodne światło. Dobry na zimę i miasto.'],
+  mono: ['Czarno-biały', 'Bez koloru, z jasną skórą i wyraźnym światłem.'],
 };
 /** Suwaki koloru: [nazwa, podpowiedź, czy pod „Więcej”]. */
 const HUES = {
@@ -26,12 +34,12 @@ const percent = v => sign(v) + Math.round(Math.abs(v) * 100);
 const lookName = id => LOOKS[id]?.[0] ?? id.slice(4);
 /** Styl z siłą zero i zerowe suwaki to zdjęcie bez zmian. */
 const dull = c => (!c.style || !c.power) && Object.keys(DULL).every(k => k === 'style' || k === 'power' || !c[k]);
-const untouched = () => Object.values(L.v).every(v => !v) && dull(L.c);
-const tones = () => Object.fromEntries(Object.keys(TONES).map(k => [k, L.tones[k] === 'own' ? { own: L.own[k] } : L.tones[k]]));
+const untouched = () => { const { color, effects } = looked(); return Object.values(L.v).every(v => !v) && dull(color) && !effects; };
+const tones = () => Object.fromEntries(Object.keys(TONES).map(k => [k, L.tones[k] === 'own' ? { own: L.hand[k] } : L.tones[k]]));
 /** Poprawka z tym, co jest teraz w oknie. Kadr i znak wodny zdjęcia zostają. */
 function lightEdit() {
-  const old = S.edits[L.id], same = old && JSON.stringify([L.v, L.c]) === L.start;
-  return { ...old, light: { ...L.v }, color: { ...L.c }, auto_look: same ? !!old.auto_look : false };
+  const { effects: _, ...old } = S.edits[L.id] ?? {}, now = looked(), same = JSON.stringify([L.v, now]) === L.start;
+  return { ...old, light: { ...L.v }, color: now.color, ...(now.effects && { effects: now.effects }), auto_look: same ? !!old.auto_look : false };
 }
 function drawLight() {
   $('light-exposure').value = L.ev;
@@ -42,8 +50,8 @@ function drawLight() {
   drawColor();
   for (const k in TONES) {
     put(document.querySelector(`[data-tone=${k}]`), Object.entries(TONES[k]).map(([m, [name, tip]]) => `<button class="h" data-mode="${m}" aria-pressed="${L.tones[k] === m}" title="${tip}">${name}</button>`).join(''));
-    $('light-' + k).value = L.own[k];
-    $('light-' + k + '-text').textContent = percent(L.own[k]);
+    $('light-' + k).value = L.hand[k];
+    $('light-' + k + '-text').textContent = percent(L.hand[k]);
     $('light-' + k).closest('.slide').hidden = L.tones[k] !== 'own';
   }
   $('lightPhoto').src = L.hold || !L.src ? L.original : L.src;
@@ -73,36 +81,31 @@ function drawColor() {
   put($('colorMore'), (S.more ? 'Mniej' : 'Więcej') + icon('chevron'));
   $('colorMore').setAttribute('aria-expanded', S.more);
   $('colorRest').hidden = !S.more;
-  const all = L.looks ?? Object.keys(LOOKS), q = `style="--q:${aspect(L.id).toFixed(4)}"`;
-  put($('looks'), all.map((id, i) => `<span ${q}><button data-look="${esc(id)}" title="${esc(lookName(id))}"><span class="shot" data-at="${i}"></span><span class="name">${esc(lookName(id))}</span></button>${id in LOOKS ? '' : `<button data-forget="${esc(id)}" title="Usuń ten styl z programu" aria-label="Usuń styl ${esc(lookName(id))}">${icon('drop')}</button>`}</span>`).join('')
-    + `<span ${q}><button id="lutLoad" title="Wczytaj style z plików .cube"><span class="shot">${icon('plus')}</span><span class="name">Wczytaj LUT</span></button></span>`);
-  for (const b of $('looks').querySelectorAll('[data-look]')) b.setAttribute('aria-pressed', b.dataset.look === L.c.style);
-  for (const s of $('looks').querySelectorAll('[data-at]')) {
-    // nowe style dostają obrazek dopiero z następnym arkuszem
-    const t = L.tiles.get(all[s.dataset.at]);
-    s.style.background = t ? `0 ${t.n > 1 ? t.i / (t.n - 1) * 100 : 0}%/100% ${t.n * 100}% no-repeat url(${t.src})` : '';
-  }
+  drawTiles();
+  drawPanel();
 }
 /** Tyle stylów mieści jeden arkusz miniatur. Przy dużej kolekcji następne dochodzą po chwili. */
 const SHEET = 24;
-/** Miniatury stylów na tym zdjęciu, z obecnym światłem. */
+/** Miniatury stylów, efektów albo presetów na tym zdjęciu, z obecnym światłem. */
 async function drawSheet() {
-  const mine = L, light = { ...L.v }, seq = ++L.sheets, now = JSON.stringify(light);
+  const mine = L, light = { ...L.v }, seq = ++L.sheets, now = t => JSON.stringify([light, t.tile]);
   try {
-    const styles = await invoke('color_styles');
-    if (L !== mine || seq !== L.sheets) return;
-    L.looks = styles;
+    if (L.kind === 'lut') {
+      const styles = await invoke('color_styles');
+      if (L !== mine || seq !== L.sheets) return;
+      L.looks = styles;
+    }
     drawLight();
     // miniatury z tym samym światłem są nadal dobre
-    const need = styles.filter(id => L.tiles.get(id)?.now !== now);
+    const need = lookTiles().filter(t => L.tiles.get(t.id)?.now !== now(t));
     for (let at = 0; at < need.length; at += SHEET) {
-      const part = need.slice(at, at + SHEET), b = await invoke('color_sheet', { turn: S.turn, id: mine.id, light, styles: part });
+      const part = need.slice(at, at + SHEET), b = await (part[0].tile ? invoke('look_sheet', { turn: S.turn, id: mine.id, light, tiles: part.map(t => ({ preset: null, ...t.tile })) }) : invoke('color_sheet', { turn: S.turn, id: mine.id, light, styles: part.map(t => t.id) }));
       if (L !== mine || seq !== L.sheets) return;
       const src = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })), img = new Image();
       img.src = src; await img.decode().catch(() => {});
       if (L !== mine || seq !== L.sheets) return URL.revokeObjectURL(src);
       const old = new Set([...L.tiles.values()].map(t => t.src));
-      part.forEach((id, i) => L.tiles.set(id, { src, i, n: part.length, now }));
+      part.forEach((t, i) => L.tiles.set(t.id, { src, i, n: part.length, now: now(t) }));
       drawLight();
       for (const t of L.tiles.values()) old.delete(t.src);
       old.forEach(u => URL.revokeObjectURL(u));
@@ -114,6 +117,7 @@ async function drawSheet() {
 }
 /** Zmienia kolor i od razu pokazuje go na zdjęciu. */
 function tint(change, said = '') {
+  bake();
   Object.assign(L.c, change);
   L.said = said;
   drawLight();
@@ -134,28 +138,22 @@ async function planColor() {
     drawLight();
   }
 }
-async function loadLut() {
-  const mine = L;
-  L.wait = true; drawLight();
-  try {
-    const r = await invoke('lut_load');
-    if (L !== mine) return;
-    L.wait = false;
-    if (r.styles.length) { tint({ style: r.styles.at(-1), power: 1 }, r.errors.join(' ')); drawSheet(); }
-    else { L.said = r.errors.join(' '); drawLight(); }
-  } catch (e) { L.wait = false; L.said = String(e); drawLight(); }
-}
-async function forgetLut(style) {
+/** Usuwa z programu styl, efekt albo preset użytkownika. */
+async function forgetOwn(what, name) {
   const mine = L;
   // do odpowiedzi nic więcej nie da się kliknąć, więc „Cofnij” zawsze dotyczy tego stylu, którego nazwę widać
   L.wait = true;
   try {
-    await invoke('lut_remove', { style });
+    await (what === 'lut' ? invoke('lut_remove', { style: name }) : invoke('preset_remove', { kind: what, name }));
     if (L !== mine) return;
     L.wait = false;
-    L.tiles.delete(style);
-    L.gone = { style, on: L.c.style === style };
+    L.tiles.delete({ lut: '', effect: 'own-fx:', preset: 'own-preset:' }[what] + name);
+    L.gone = { what, name, on: what === 'lut' && L.c.style === name };
     keepGone();
+    if (what !== 'lut') await readOwn(mine);
+    if (L !== mine) return;
+    // preset zniknął z paska, ale zdjęcie zostaje takie, jakie jest
+    if (L.preset === 'own-preset:' + name) L.preset = null;
     if (L.gone.on) tint({ style: '' });
     drawGone();
     drawSheet();
@@ -165,7 +163,7 @@ async function forgetLut(style) {
 function drawGone() {
   const box = $('lutGone').firstElementChild;
   box.hidden = !L?.gone;
-  if (L?.gone) box.firstElementChild.textContent = `Styl „${lookName(L.gone.style)}” jest w Koszu`;
+  if (L?.gone) box.firstElementChild.textContent = `${WHAT[L.gone.what][0]} „${L.gone.what === 'lut' ? lookName(L.gone.name) : L.gone.name}” jest w Koszu`;
 }
 /** Napis znika sam po kilku sekundach. */
 function keepGone() {
@@ -175,11 +173,12 @@ function keepGone() {
 }
 function hideGone() { clearTimeout(L.fade); L.gone = null; drawGone(); }
 async function undoLut() {
-  const mine = L, { on } = L.gone;
+  const mine = L, { what, name, on } = L.gone;
   clearTimeout(L.fade);
   L.wait = true;
   try {
-    const style = await invoke('lut_undo', { style: L.gone.style });
+    const style = await (what === 'lut' ? invoke('lut_undo', { style: name }) : invoke('preset_undo', { kind: what, name }));
+    if (what !== 'lut') await readOwn(mine);
     if (L !== mine) return;
     L.wait = false;
     hideGone();
@@ -205,8 +204,8 @@ async function previewLight() {
     try {
       mine.again = false;
       const quick = !!mine.quick; mine.quick = false;
-      const flat = untouched();
-      const b = flat ? null : await invoke('light_view', { turn: S.turn, id: mine.id, light: { ...mine.v }, color: { ...mine.c }, quick });
+      const flat = untouched(), { color, effects } = looked();
+      const b = flat ? null : await invoke('light_view', { turn: S.turn, id: mine.id, light: { ...mine.v }, color, effects: effects ?? null, quick });
       if (L !== mine) return;
       if (quick && !mine.again) mine.full = setTimeout(() => { if (L === mine) previewLight(); }, 150);
       const old = mine.src;
@@ -259,7 +258,9 @@ function openLight(id, tab = 'light', look = S.edits[id]) {
   // zdjęcie, które ma już poprawkę, otwiera się z jej ustawieniami
   const old = hasLook(look) ? look : null, v = { ...FLAT, ...old?.light }, c = { ...DULL, ...old?.color };
   const own = k => v[k] ? 'own' : 'plain';
-  L = { id, tab, v, c, start: JSON.stringify([v, c]), tones: old ? { highlights: own('highlights'), shadows: own('shadows') } : { ...S.tones }, hues: 0, sheets: 0, tiles: new Map(), ev: v.exposure, own: { highlights: v.highlights, shadows: v.shadows }, said: '', seq: 0, src: null, original: url('cview', id) };
+  L = { id, tab, v, c, fx: fxState(old?.effects), seed: old?.effects?.seed ?? seedOf(id), kind: 'lut', pick: null, preset: null, strength: 1, own: { effects: [], presets: [] }, start: '', tones: old ? { highlights: own('highlights'), shadows: own('shadows') } : { ...S.tones }, hues: 0, sheets: 0, tiles: new Map(), ev: v.exposure, hand: { highlights: v.highlights, shadows: v.shadows }, said: '', seq: 0, src: null, original: url('cview', id) };
+  L.start = JSON.stringify([v, looked()]);
+  readOwn().then(() => L?.id === id && L.kind !== 'lut' && drawSheet());
   S.zoom = null;
   $('lightName').textContent = x.name;
   $('light').hidden = false;
@@ -302,7 +303,7 @@ async function makePattern() {
   const { id } = L;
   await L.planned;
   if (L?.id !== id) return;
-  const look = { light: { ...L.v }, color: { ...L.c } };
+  const look = { light: { ...L.v }, ...looked() };
   if (!$('lightKeep').disabled) { if (!await saveLight('keep')) return; } else closeLight();
   setPattern(id, look);
   openMany('match', id);
@@ -310,20 +311,21 @@ async function makePattern() {
 /** Ustawia suwaki tak, żeby zdjęcie wyglądało jak wzór, a drugie kliknięcie wraca do poprzednich. */
 async function matchOne() {
   const mine = L, m = patternOf(), from = m && idOf(m.key);
-  const put2 = (v, c, tones) => { L.seq++; L.hues++; Object.assign(L, { v, c, tones, ev: v.exposure, own: { highlights: v.highlights, shadows: v.shadows } }); drawLight(); previewLight(); if (L.tab === 'color') drawSheet(); };
-  if (L.back) { const b = L.back; L.back = null; L.said = ''; return put2(b.v, b.c, b.tones); }
+  const put2 = (v, c, fx, tones) => { L.seq++; L.hues++; Object.assign(L, { v, c, fx, strength: 1, preset: null, tones, ev: v.exposure, hand: { highlights: v.highlights, shadows: v.shadows } }); drawLight(); previewLight(); if (L.tab === 'color') drawSheet(); };
+  if (L.back) { const b = L.back; L.back = null; L.said = ''; return put2(b.v, b.c, b.fx, b.tones); }
   if (from == null) return;
   L.said = 'Dopasowuję…'; drawLight();
   try {
-    const [look] = await invoke('match_plan', { turn: S.turn, id: from, look: { light: m.light, color: m.color }, ids: [L.id], parts: { light: true, warm: true, contrast: true, style: true }, power: 1 });
+    const [look] = await invoke('match_plan', { turn: S.turn, id: from, look: { light: m.light, color: m.color, effects: m.effects ?? { seed: 0 } }, ids: [L.id], parts: { light: true, warm: true, contrast: true, style: true }, power: 1 });
     if (L !== mine) return;
     if (!look) throw new Error('Nie udało się odczytać zdjęcia.');
-    L.back = { v: L.v, c: L.c, tones: L.tones };
+    bake();
+    L.back = { v: L.v, c: L.c, fx: L.fx, tones: L.tones };
     L.said = `Dopasowano do wzoru ${m.name}.`;
-    put2({ ...FLAT, ...look.light }, { ...DULL, ...look.color }, { highlights: look.light.highlights ? 'own' : 'plain', shadows: look.light.shadows ? 'own' : 'plain' });
+    put2({ ...FLAT, ...look.light }, { ...DULL, ...look.color }, fxState(look.effects), { highlights: look.light.highlights ? 'own' : 'plain', shadows: look.light.shadows ? 'own' : 'plain' });
   } catch (e) { if (L !== mine) return; report('dopasowanie: ' + e); L.said = 'Nie udało się dopasować. ' + e; drawLight(); }
 }
-const autoLight = () => L.tab === 'color' ? planColor() : planLight(null);
+const autoLight = () => L.tab === 'light' ? planLight(null) : L.kind === 'lut' ? planColor() : undefined;
 const holdLight = on => { if (L && !!L.hold !== on) { L.hold = on; drawLight(); } };
 
 for (const rest of [false, true]) {
@@ -335,12 +337,18 @@ $('light').addEventListener('input', e => {
   const [part, k] = e.target.id.split('-');
   L.quick = true;
   if (part === 'color') { L.hues++; tint({ [k]: +e.target.value }); }
+  else if (part === 'fx') changeFx({ [k]: +e.target.value });
+  else if (part === 'preset') { L.strength = +e.target.value; drawLight(); previewLight(); }
+  else if (e.target.id === 'fxOn') tickFx(L.pick, e.target.checked);
   else if (k === 'exposure') planLight(+e.target.value);
-  else if (k) { L.own[k] = +e.target.value; planLight(L.ev); }
+  else if (k) { L.hand[k] = +e.target.value; planLight(L.ev); }
 });
+// miniatury efektów pokazują nowe ustawienia dopiero po puszczeniu suwaka
+$('light').addEventListener('change', e => { if (L && !L.wait && L.kind === 'fx' && e.target.id.startsWith('fx-')) drawSheet(); });
 $('light').addEventListener('dblclick', e => {
   if (!L || L.wait || e.target.type !== 'range') return;
-  e.target.value = e.target.id === 'color-power' ? 1 : 0;
+  const [part, k] = e.target.id.split('-');
+  e.target.value = part === 'fx' ? FX[L.pick].start[k] : part === 'preset' || k === 'power' ? 1 : 0;
   e.target.dispatchEvent(new Event('input', { bubbles: true }));
 });
 $('light').addEventListener('click', e => {
@@ -351,20 +359,20 @@ $('light').addEventListener('click', e => {
   if ('mode' in b.dataset) {
     const k = b.parentNode.dataset.tone;
     // suwak zaczyna od tego, co widać, więc przejście na „Ręcznie” nie zmienia zdjęcia
-    if (b.dataset.mode === 'own' && L.tones[k] !== 'own') L.own[k] = L.v[k];
+    if (b.dataset.mode === 'own' && L.tones[k] !== 'own') L.hand[k] = L.v[k];
     L.tones = { ...L.tones, [k]: b.dataset.mode };
     S.tones = { ...S.tones, [k]: b.dataset.mode };
     remember(); planLight(L.ev);
   }
   else if (b.dataset.tab) showTab(b.dataset.tab);
+  else if (clickLook(b)) return;
   else if ('look' in b.dataset) { L.hues++; tint({ style: b.dataset.look }); }
-  else if (b.dataset.forget) forgetLut(b.dataset.forget);
-  else if (b.id === 'lutLoad') loadLut();
+  else if (b.dataset.forget) forgetOwn(b.dataset.what, b.dataset.forget);
   else if (b.id === 'lutUndo') undoLut();
   else if (b.id === 'colorMore') { S.more = !S.more; remember(); drawLight(); }
   else if (b.id === 'lightAuto') autoLight();
-  else if (b.id === 'lightZero' && L.tab === 'color') { L.hues++; tint({ ...DULL }); }
-  else if (b.id === 'lightZero') { L.seq++; Object.assign(L, { v: { ...FLAT }, own: { highlights: 0, shadows: 0 } }); L.tones = { highlights: 'plain', shadows: 'plain' }; S.tones = { ...L.tones }; remember(); planLight(0); }
+  else if (b.id === 'lightZero' && L.tab === 'color') { Object.assign(L, { fx: {}, pick: null, preset: null, strength: 1 }); L.hues++; tint({ ...DULL }); drawSheet(); }
+  else if (b.id === 'lightZero') { L.seq++; Object.assign(L, { v: { ...FLAT }, hand: { highlights: 0, shadows: 0 } }); L.tones = { highlights: 'plain', shadows: 'plain' }; S.tones = { ...L.tones }; remember(); planLight(0); }
   else if (b.id === 'lightKeep') saveLight('keep');
   else if (b.id === 'lightPattern') makePattern();
   else if (b.id === 'lightMatch') matchOne();

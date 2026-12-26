@@ -230,7 +230,7 @@ impl Around {
 }
 
 /// Średnia z kwadratu o boku 2r+1, przy brzegu z tego, co jest.
-fn blur(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+pub(crate) fn blur(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
     let (mut t, mut o) = (vec![0.0; v.len()], vec![0.0; v.len()]);
     for (src, out) in v.chunks_exact(w).zip(t.chunks_exact_mut(w)) {
         let mut sum: f64 = src[..r.min(w)].iter().map(|v| f64::from(*v)).sum();

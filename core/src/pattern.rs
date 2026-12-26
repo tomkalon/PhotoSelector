@@ -4,6 +4,7 @@
 //! ponownego oglądania obrazu, więc zmiana ustawień w oknie działa od razu.
 use crate::analyze::shrink_rgb;
 use crate::color::{Color, cast, curve};
+use crate::effect::Effects;
 use crate::faces;
 use crate::light::{Light, Scene, after, luma, step};
 use image::RgbImage;
@@ -38,6 +39,8 @@ pub struct Parts {
 pub struct Look {
     pub light: Light,
     pub color: Color,
+    #[serde(default)]
+    pub effects: Effects,
 }
 
 impl Measure {
@@ -133,7 +136,9 @@ pub fn fit(m: &Measure, look: &Look, x: &Measure, parts: &Parts, power: f32) -> 
     // drobnej różnicy nikt nie zobaczy, a zdjęcie nie potrzebuje wtedy kopii
     let exposure = if (own.exposure * k).abs() < 0.04 { 0.0 } else { round(own.exposure) };
     let style = if parts.style { color.clone() } else { Color::default() };
+    let effects = if parts.style { look.effects.scaled(k) } else { Effects::default() };
     Look {
+        effects,
         light: Light { exposure, highlights: round(own.highlights), shadows: round(own.shadows) },
         color: Color {
             power: if style.style.is_empty() { 1.0 } else { round(style.power) },
@@ -151,6 +156,7 @@ pub fn fit(m: &Measure, look: &Look, x: &Measure, parts: &Parts, power: f32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effect::{Frame, Grain};
     use crate::light::{develop, linear};
 
     const ALL: Parts = Parts { light: true, warm: true, contrast: true, style: true };
@@ -178,6 +184,7 @@ mod tests {
         let look = Look {
             light: Light { exposure: 0.4, highlights: -0.3, shadows: 0.2 },
             color: Color { style: "warm".into(), power: 0.8, warm: 0.1, tint: -0.05, contrast: 0.15, vignette: 0.2, ..Color::default() },
+            effects: Effects { grain: Some(Grain::default()), frame: Some(Frame::default()), ..Effects::default() },
         };
         let same = fit(&m, &look, &m, &ALL, 1.0);
         assert!((same.light.exposure - 0.4).abs() < 0.02 && (same.color.contrast - 0.15).abs() < 0.02, "{same:?}");
@@ -187,14 +194,16 @@ mod tests {
         );
         // bez siły nic się nie zmienia, a wzór bez ustawień nie zmienia samego siebie
         let none = fit(&m, &look, &m, &ALL, 0.0);
-        assert_eq!((none.light, none.color.grade(None).is_none()), (Light::default(), true));
-        let plain = fit(&m, &Look { light: Light::default(), color: Color::default() }, &m, &ALL, 1.0);
+        assert_eq!((none.light, none.color.grade(None).is_none(), none.effects), (Light::default(), true, Effects::default()));
+        assert_eq!((same.effects, fit(&m, &look, &m, &ALL, 0.5).effects.grain.map(|g| g.amount)), (look.effects, Some(0.25)));
+        let plain = fit(&m, &Look { light: Light::default(), color: Color::default(), effects: Effects::default() }, &m, &ALL, 1.0);
         assert_eq!((plain.light, plain.color), (Light::default(), Color::default()));
     }
 
     #[test]
     fn different_exposure_and_light_end_up_looking_alike() {
-        let look = Look { light: Light { exposure: 0.3, ..Light::default() }, color: Color { style: "film".into(), ..Color::default() } };
+        let look =
+            Look { light: Light { exposure: 0.3, ..Light::default() }, color: Color { style: "film".into(), ..Color::default() }, effects: Effects::default() };
         let goal = changed(look.light, &look.color);
         let m = Measure::new(&scene());
         for (e, warm, tint) in [(-0.8, 0.0, 0.0), (0.5, 0.4, 0.0), (-0.4, -0.35, 0.2), (0.0, 0.3, -0.2)] {
@@ -218,11 +227,12 @@ mod tests {
         let look = Look {
             light: Light { exposure: 0.6, shadows: 0.4, ..Light::default() },
             color: Color { style: "mono".into(), warm: 0.3, contrast: 0.3, saturation: 0.2, ..Color::default() },
+            effects: Effects { grain: Some(Grain::default()), ..Effects::default() },
         };
         let (m, x) = (Measure::new(&scene()), Measure::new(&changed(Light { exposure: -0.7, ..Light::default() }, &Color::default())));
         let only = |light, warm, contrast, style| fit(&m, &look, &x, &Parts { light, warm, contrast, style }, 1.0);
         let l = only(true, false, false, false);
-        assert!(l.light.exposure > 0.6 && l.light.shadows == 0.4 && l.color == Color::default(), "{l:?}");
+        assert!(l.light.exposure > 0.6 && l.light.shadows == 0.4 && l.color == Color::default() && l.effects.is_none(), "{l:?}");
         let l = only(false, false, false, true);
         assert_eq!((l.light, l.color), (Light::default(), Color { style: "mono".into(), saturation: 0.2, ..Color::default() }));
         let l = only(false, true, false, false);
@@ -233,7 +243,7 @@ mod tests {
     fn faces_decide_and_a_different_scene_changes_less() {
         let with =
             |face: Option<f32>, lift: f32| Measure { tones: (0..TONES).map(|i| (i as f32 / TONES as f32 * 0.6 + lift).min(1.0)).collect(), face, cast: None };
-        let plain = Look { light: Light::default(), color: Color::default() };
+        let plain = Look { light: Light::default(), color: Color::default(), effects: Effects::default() };
         // tło jest takie samo, a twarz za ciemna
         let l = fit(&with(Some(0.6), 0.2), &plain, &with(Some(0.45), 0.2), &ALL, 1.0);
         assert!((after(&l.light, 0.45) - 0.6).abs() < 0.03, "{l:?}");

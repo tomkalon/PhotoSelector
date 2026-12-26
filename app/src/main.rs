@@ -8,6 +8,7 @@ mod edits;
 mod library;
 mod log;
 mod phone;
+mod preset;
 mod shell;
 mod sign;
 mod update;
@@ -17,8 +18,10 @@ use photoselector_core::{
     color::{Color, Luts},
     crop::{self, Crop},
     edit::Edit,
+    effect::Effects,
     light::{self, Light, Scene, Tones},
     lock,
+    preset::Presets,
     scan::{self, FileRef, Shot},
     series,
     sign::Signs,
@@ -69,6 +72,7 @@ struct App {
     /// Zdjęcie otwarte w poprawianiu światła, już zdekodowane.
     lit: Mutex<Option<Arc<Lit>>>,
     luts: Luts,
+    presets: Presets,
     signs: Signs,
     edits: edits::Edits,
     /// Wybrana i sprawdzona kopia danych, która czeka na zgodę.
@@ -95,6 +99,7 @@ impl App {
             session,
             library: library::Library::new(&store),
             luts: Luts::new(&store),
+            presets: Presets::new(&store),
             signs: Signs::new(&store),
             edits: Default::default(),
             camera: Default::default(),
@@ -599,11 +604,14 @@ fn light_plan(turn: u64, id: usize, exposure: Option<f32>, tones: Tones, app: Sh
 }
 
 #[tauri::command(async)]
-fn light_view(turn: u64, id: usize, light: Light, color: Color, quick: bool, app: Shared) -> Result<tauri::ipc::Response, String> {
-    let grade = color::grade(&app, &light, &color)?;
+fn light_view(turn: u64, id: usize, light: Light, color: Color, effects: Option<Effects>, quick: bool, app: Shared) -> Result<tauri::ipc::Response, String> {
+    let e = Edit { light, color, effects: effects.unwrap_or_default(), ..Edit::default() };
+    if !e.valid() {
+        return Err("Nieprawidłowe ustawienia korekty".into());
+    }
+    let lut = app.luts.of(&e.color)?;
     let l = lit(&app, turn, id)?;
-    let mut img = if quick { &l.small } else { &l.img }.clone();
-    light::develop_with(&mut img, &light, &grade, Some(&l.around));
+    let img = e.look(if quick { &l.small } else { &l.img }.clone(), lut.as_deref(), Some(&l.around), 1.0);
     Ok(tauri::ipc::Response::new(analyze::encode_live(&img, l.icc.as_deref())?))
 }
 
@@ -747,7 +755,8 @@ fn fatal(e: &str) -> ! {
     let log = log::dir().map_or_else(String::new, |d| format!("\n\nDziennik: {}", d.join("photoselector.log").display()));
     let text = format!("Nie udało się uruchomić programu.\n\n{e}{log}");
     // osobny wątek: nieudane okno zostawia w kolejce głównego sygnał końca, który od razu zamyka komunikat
-    let _ = std::thread::spawn(|| rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("PhotoSelector").set_description(text).show()).join();
+    let _ = std::thread::spawn(|| rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("Gemma PhotoSelector").set_description(text).show())
+        .join();
     std::process::exit(1)
 }
 
@@ -854,7 +863,13 @@ fn main() {
             color::color_styles,
             color::color_sheet,
             color::color_plan,
-            color::lut_load,
+            preset::look_load,
+            preset::look_sheet,
+            preset::preset_list,
+            preset::preset_use,
+            preset::preset_save,
+            preset::preset_remove,
+            preset::preset_undo,
             color::lut_remove,
             color::lut_undo,
             fullscreen,
@@ -921,7 +936,7 @@ fn main() {
                     && let Err(e) = std::process::Command::new(exe).spawn()
                 {
                     rfd::MessageDialog::new()
-                        .set_title("PhotoSelector")
+                        .set_title("Gemma PhotoSelector")
                         .set_description(format!("Aktualizacja jest gotowa, ale program nie uruchomił się sam. Otwórz go ponownie.\n\n{e}"))
                         .show();
                 }

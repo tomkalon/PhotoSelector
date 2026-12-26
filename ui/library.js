@@ -161,7 +161,7 @@ const act = (name, label, more = '') => `data-a="${name}" aria-label="${esc(labe
 const starLabel = s => s.star ? 'Usuń sesję z ulubionych' : 'Dodaj sesję do ulubionych';
 const starButton = (s, cls) => `<button class="${cls}${s.star ? ' on' : ''}" ${act('star:' + s.id, starLabel(s), `aria-pressed="${s.star}"`)}>${icon('fav')}</button>`;
 const smallStar = s => s.star ? `<svg class="sm" role="img" aria-label="Ulubiona" viewBox="0 0 24 24"><path d="${ICONS.fav}"/></svg>` : '';
-const brand = () => `<span class="logo">${document.querySelector('header .logo').innerHTML}</span><b>PhotoSelector</b>${S.version ? `<small class="ver" title="Wersja programu">${esc(S.version)}</small>` : ''}${scanNote()}`;
+const brand = () => `<span class="logo">${document.querySelector('header .logo').innerHTML}</span><b class="pname"><small>Gemma</small><span>PhotoSelector${S.version ? `<small class="ver" title="Wersja programu">${esc(S.version)}</small>` : ''}</span></b>${scanNote()}`;
 const scanNote = () => B.scan?.[1] ? `<span class="scan" role="status">Wczytuję ${B.scan[0]} z ${B.scan[1]}</span>` : '';
 const option = (a, label, on) => `<button class="opt" data-a="${esc(a)}" aria-pressed="${on}">${esc(label)}</button>`;
 function sorter() {

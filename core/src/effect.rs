@@ -1,0 +1,1008 @@
+//! Efekty na zdjęciu: ziarno, stara kartka, wykruszone brzegi, ramka, zacieki światła, poświata, kurz i rysy.
+//!
+//! Wszystko liczy się z ustawień i z numeru układu, bez żadnych obrazków. Wymiary są względne, więc podgląd i pełny
+//! plik wyglądają tak samo, a ten sam numer zawsze daje ten sam układ.
+use crate::analyze::shrink_rgb_fast;
+use crate::light::{blur, luma, step};
+use image::RgbImage;
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
+
+/// Rodzaj z krótką nazwą w pliku.
+macro_rules! kinds {
+    ($($name:ident { $first:ident $(, $other:ident)* })*) => {$(
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        pub enum $name { #[default] $first $(, $other)* }
+    )*};
+}
+kinds! {
+    GrainKind { Classic, Fine, Coarse, Colour, Emulsion }
+    FrameKind { Print, Instant, Deckle, Film }
+    FrameColor { White, Cream, Black }
+    LeakKind { Orange, Red, Gold }
+    GlowKind { Film, Soft }
+    DustKind { Both, Dust, Scratch }
+}
+
+/// Ustawienia efektu. Wszystkie suwaki od 0 do 1, a `layout` to kolejny losowy układ.
+macro_rules! effects {
+    ($($name:ident { $($field:ident : $kind:ty = $start:expr),* $(,)? })*) => {$(
+        #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+        #[serde(default)]
+        pub struct $name { $(pub $field: $kind),* }
+        impl Default for $name { fn default() -> Self { Self { $($field: $start),* } } }
+    )*};
+}
+effects! {
+    Grain { kind: GrainKind = GrainKind::Classic, amount: f32 = 0.5, size: f32 = 0.4 }
+    Paper { yellow: f32 = 0.6, texture: f32 = 0.5, wear: f32 = 0.45, layout: u32 = 0 }
+    Chips { amount: f32 = 0.55, size: f32 = 0.4, dark: f32 = 0.5, layout: u32 = 0 }
+    Frame { kind: FrameKind = FrameKind::Print, color: FrameColor = FrameColor::White, width: f32 = 0.45 }
+    Leak { kind: LeakKind = LeakKind::Orange, amount: f32 = 0.6, size: f32 = 0.5, layout: u32 = 0 }
+    Glow { kind: GlowKind = GlowKind::Film, amount: f32 = 0.55, size: f32 = 0.4 }
+    Dust { kind: DustKind = DustKind::Both, amount: f32 = 0.45, layout: u32 = 0 }
+}
+
+/// Włączone efekty. Kolejność nakładania jest stała: poświata, kolor, zacieki, kurz, ziarno, ramka, kartka, brzegi.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Effects {
+    /// Numer zdjęcia. Dzięki niemu każde dostaje własny układ zagięć, zacieków i kurzu.
+    pub seed: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grain: Option<Grain>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paper: Option<Paper>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chips: Option<Chips>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<Frame>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leak: Option<Leak>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glow: Option<Glow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dust: Option<Dust>,
+}
+
+/// Nazwy efektów w plikach.
+pub const NAMES: [&str; 7] = ["grain", "paper", "chips", "frame", "leak", "glow", "dust"];
+
+fn hash(x: i32, y: i32, seed: u32) -> u32 {
+    let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ seed.wrapping_mul(0xC2B2_AE3D);
+    h = (h ^ h >> 15).wrapping_mul(0x2C1B_3C6D);
+    h = (h ^ h >> 12).wrapping_mul(0x297A_2D39);
+    h ^ h >> 15
+}
+/// Liczba losowa od 0 do 1.
+fn random(x: i32, y: i32, seed: u32) -> f32 {
+    (hash(x, y, seed) & 0xff_ffff) as f32 / 16_777_215.0
+}
+/// Liczba losowa o rozkładzie zbliżonym do normalnego, od −1,7 do 1,7.
+#[inline(always)]
+fn normal(x: i32, y: i32, seed: u32) -> f32 {
+    let h = hash(x, y, seed);
+    ((h & 0x3ff) + (h >> 10 & 0x3ff) + (h >> 20 & 0x3ff)) as f32 * (1.15 / 1023.0) - 1.725
+}
+
+/// Gotowe liczby losowe. Odczyt jest kilka razy szybszy niż liczenie, a to się dzieje miliony razy na zdjęcie.
+const SIDE: usize = 512;
+static TABLE: LazyLock<Vec<f32>> = LazyLock::new(|| (0..SIDE * SIDE).map(|n| normal((n % SIDE) as i32, (n / SIDE) as i32, 0x5EED)).collect());
+
+/// Losowe wartości na obróconej siatce, z gładkim przejściem między nimi. Bez obrotu widać by było kratkę.
+#[derive(Clone, Copy)]
+struct Wave {
+    c: [f32; 2],
+    s: [f32; 2],
+    at: [f32; 2],
+    gain: f32,
+    table: &'static [f32],
+}
+
+impl Wave {
+    /// `freq` to liczba pól na punkt obrazu, osobno w każdą stronę.
+    fn wide(freq: [f32; 2], angle: f32, seed: u32, gain: f32) -> Self {
+        let (s, c) = angle.sin_cos();
+        // miejsce w tablicy, inne dla każdego układu
+        let at = [random(1, 7, seed) * SIDE as f32, random(2, 7, seed) * SIDE as f32];
+        // pola mniejsze od punktu uśredniają się, tak jak w pełnym zdjęciu oglądanym z daleka
+        let gain = gain / (1.0 + (freq[0].max(freq[1]) * 1.25).powi(2)).sqrt();
+        Self { c: [c * freq[0], c * freq[1]], s: [s * freq[0], s * freq[1]], at, gain, table: &TABLE }
+    }
+    fn new(freq: f32, angle: f32, seed: u32, gain: f32) -> Self {
+        Self::wide([freq; 2], angle, seed, gain)
+    }
+    #[inline(always)]
+    fn at(&self, x: f32, y: f32) -> f32 {
+        let (px, py) = (x * self.c[0] - y * self.s[0] + self.at[0], x * self.s[1] + y * self.c[1] + self.at[1]);
+        // zaokrąglenie w dół bez wywołania funkcji, bo to się dzieje miliony razy na zdjęcie
+        let down = |v: f32| v as i32 - i32::from(v < 0.0);
+        let (i, j) = (down(px), down(py));
+        let (fx, fy) = (px - i as f32, py - j as f32);
+        let (fx, fy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+        let n = |i: i32, j: i32| self.table[(j as usize % SIDE) * SIDE + i as usize % SIDE];
+        let (a, b, c, d) = (n(i, j), n(i + 1, j), n(i, j + 1), n(i + 1, j + 1));
+        let (top, low) = (a + (b - a) * fx, c + (d - c) * fx);
+        (top + (low - top) * fy) * self.gain
+    }
+}
+
+/// Kilka fal o coraz drobniejszych polach, jak chmury.
+#[derive(Clone, Copy)]
+struct Cloud([Wave; 4]);
+impl Cloud {
+    fn new(freq: f32, seed: u32) -> Self {
+        Self(std::array::from_fn(|i| {
+            Wave::new(freq * [1.0, 2.1, 4.3, 8.9][i], [0.0, 0.6, 1.3, 0.3][i], seed.wrapping_add(i as u32), [0.5, 0.27, 0.15, 0.08][i])
+        }))
+    }
+    fn at(&self, x: f32, y: f32) -> f32 {
+        self.0.iter().map(|w| w.at(x, y)).sum()
+    }
+}
+
+/// Łagodne plamy policzone raz na kilka punktów. Między nimi wystarczy przejście, bo i tak nie mają drobnych szczegółów.
+struct Field {
+    per: f32,
+    w: usize,
+    v: Vec<f32>,
+}
+impl Field {
+    /// `freq` to największa liczba pól na punkt obrazu w `f`.
+    fn new(w: f32, h: f32, freq: f32, f: impl Fn(f32, f32) -> f32 + Sync) -> Self {
+        let step = (0.125 / freq).max(1.0);
+        let (cols, rows) = ((w / step) as usize + 2, (h / step) as usize + 2);
+        let mut v = vec![0.0; cols * rows];
+        v.par_chunks_exact_mut(cols).enumerate().for_each(|(j, row)| {
+            for (i, v) in row.iter_mut().enumerate() {
+                *v = f(i as f32 * step, j as f32 * step);
+            }
+        });
+        Self { per: 1.0 / step, w: cols, v }
+    }
+    fn wave(w: f32, h: f32, freq: f32, wave: Wave) -> Self {
+        Self::new(w, h, freq, |x, y| wave.at(x, y))
+    }
+    fn cloud(w: f32, h: f32, freq: f32, seed: u32) -> Self {
+        let c = Cloud::new(freq, seed);
+        Self::new(w, h, freq * 8.9, |x, y| c.at(x, y))
+    }
+    #[inline(always)]
+    fn at(&self, x: f32, y: f32) -> f32 {
+        let (x, y) = ((x * self.per).max(0.0), (y * self.per).max(0.0));
+        let i = (x as usize).min(self.w - 2);
+        let j = (y as usize).min(self.v.len() / self.w - 2);
+        let (fx, fy) = (x - i as f32, y - j as f32);
+        let (top, low) = (&self.v[j * self.w + i..][..2], &self.v[(j + 1) * self.w + i..][..2]);
+        mix(mix(top[0], top[1], fx), mix(low[0], low[1], fx), fy)
+    }
+}
+
+fn mix(a: f32, b: f32, k: f32) -> f32 {
+    a + (b - a) * k
+}
+fn blend(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
+    std::array::from_fn(|i| mix(a[i], b[i], k))
+}
+/// Rozjaśnia o `v`, ale nigdy ponad biel.
+fn screen(c: [f32; 3], v: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| 1.0 - (1.0 - c[i].clamp(0.0, 1.0)) * (1.0 - v[i].clamp(0.0, 1.0)))
+}
+fn bright(c: [f32; 3]) -> f32 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+/// Rozmiar zdjęcia bez ramki.
+#[derive(Clone, Copy)]
+struct Size {
+    w: f32,
+    h: f32,
+    short: f32,
+    long: f32,
+}
+
+/// Ziarno gotowe do nałożenia.
+struct Grains {
+    kind: GrainKind,
+    amount: f32,
+    fine: Vec<Wave>,
+    colour: [Wave; 3],
+}
+impl Grains {
+    fn new(g: &Grain, long: f32, seed: u32) -> Self {
+        let rough = match g.kind {
+            GrainKind::Fine => 0.72,
+            GrainKind::Coarse => 1.45,
+            _ => 1.0,
+        };
+        let u = 1050.0 / mix(0.75, 2.3, g.size) / rough / long;
+        let wave = |freq: f32, angle: f32, n: u32, gain: f32| Wave::new(u * freq, angle, seed.wrapping_add(n), gain);
+        let mut fine = vec![wave(1.0, 0.41, 0, 0.68), wave(1.13, 1.13, 1, 0.68), wave(0.87, 0.79, 2, 0.68)];
+        match g.kind {
+            GrainKind::Fine => {}
+            // emulsja pęka w kręte nitki, więc liczy się bliskość zera, a nie sama wartość
+            GrainKind::Emulsion => fine = vec![wave(0.42, 0.41, 3, 1.0), wave(0.55, 1.13, 4, 0.8), wave(1.1, 0.79, 5, 0.45)],
+            k => {
+                let gain = if k == GrainKind::Coarse { 0.5 } else { 0.27 };
+                fine.extend([wave(0.47, 0.23, 3, gain), wave(0.41, 1.01, 4, gain), wave(0.53, 0.62, 5, gain)]);
+            }
+        }
+        Self { kind: g.kind, amount: g.amount, fine, colour: std::array::from_fn(|i| wave(0.74, [0.57, 0.97, 1.37][i], 20 + i as u32, 1.0)) }
+    }
+    fn put(&self, c: &mut [f32; 3], x: f32, y: f32) {
+        let v = bright(*c).clamp(0.0, 1.0);
+        let mid = (4.0 * v * (1.0 - v)).sqrt();
+        let coarse = self.kind == GrainKind::Coarse;
+        // najmocniejsze w średnich tonach, a przy grubym także w cieniach
+        let k = if coarse { 0.3 + 0.7 * (1.0 - v).powf(0.6) * (mid * 1.6).min(1.0) } else { 0.22 + 0.78 * mid };
+        let k = k * self.amount * if coarse { 0.105 } else { 0.082 };
+        let n = if self.kind == GrainKind::Emulsion {
+            let v = self.fine[0].at(x, y) + self.fine[1].at(x, y);
+            // jasne nitki z ciemnym brzegiem na lekko ziarnistym tle
+            let gain = self.fine[0].gain;
+            ((-(v * v) * 14.0).exp() * 2.6 - (-(v * v) * 3.0).exp() * 1.35) * gain + self.fine[2].at(x, y)
+        } else {
+            self.fine.iter().map(|w| w.at(x, y)).sum()
+        };
+        // czarno-białe zdjęcie zostaje bez koloru
+        let gray = c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+        let tint = step(0.0, 0.03, gray) * if self.kind == GrainKind::Colour { 1.25 } else { 0.22 };
+        let n = if self.kind == GrainKind::Colour { n * mix(1.0, 0.45, step(0.0, 0.03, gray)) } else { n };
+        for (v, w) in c.iter_mut().zip(&self.colour) {
+            *v += k * (n + if tint > 0.0 { tint * w.at(x, y) } else { 0.0 });
+        }
+    }
+}
+
+/// Jedna smuga światła.
+struct Spot {
+    at: [f32; 2],
+    /// Sinus i cosinus obrotu.
+    turn: [f32; 2],
+    /// Odwrotności długości i szerokości.
+    per: [f32; 2],
+    power: f32,
+}
+struct Leaks {
+    amount: f32,
+    clouds: [Field; 3],
+    rough: Field,
+    spots: [Spot; 3],
+    tint: [f32; 3],
+}
+impl Leaks {
+    fn new(l: &Leak, s: Size, seed: u32) -> Self {
+        let wave = |f: f32, n: u32, gain: f32| Field::wave(s.w, s.h, f / s.long, Wave::new(f / s.long, 0.3, seed.wrapping_add(n), gain));
+        let spots = std::array::from_fn(|i| {
+            let r = |n: i32| random(i as i32, n, seed);
+            let (at, angle) = match i {
+                0 => ([if r(1) < 0.5 { -0.03 } else { 1.03 }, 0.12 + 0.76 * r(2)], (r(3) - 0.5) * 0.7),
+                1 => ([0.1 + 0.8 * r(2), if r(1) < 0.6 { -0.04 } else { 1.04 }], std::f32::consts::FRAC_PI_2 + (r(3) - 0.5) * 0.9),
+                _ => ([if r(1) < 0.5 { 1.02 } else { -0.02 }, r(2)], (r(3) - 0.5) * 0.7),
+            };
+            let far = if i == 0 { 0.6 } else { 0.36 } * (0.8 + 0.6 * r(4));
+            let wide = (0.09 + 0.11 * r(5)) * (0.7 + l.size * 0.9);
+            Spot { at, turn: angle.sin_cos().into(), per: [1.0 / far, 1.0 / wide], power: if i == 0 { 1.0 } else { 0.5 } }
+        });
+        let tint = match l.kind {
+            LeakKind::Orange => [1.0, 0.42, 0.08],
+            LeakKind::Red => [1.0, 0.16, 0.12],
+            LeakKind::Gold => [1.0, 0.72, 0.28],
+        };
+        Self { amount: l.amount, clouds: [wave(2.3, 9, 0.03), wave(1.7, 10, 0.012), wave(2.0, 11, -0.03)], rough: wave(3.0, 20, 0.15), spots, tint }
+    }
+    fn put(&self, c: &mut [f32; 3], x: f32, y: f32, q: [f32; 2]) {
+        // cały kadr lekko zmienia barwę, nierówno
+        for (v, w) in c.iter_mut().zip(&self.clouds) {
+            *v += w.at(x, y) * self.amount;
+        }
+        let rough = 0.85 + self.rough.at(x, y);
+        for Spot { at, turn: [sin, cos], per: [far, wide], power } in &self.spots {
+            let (dx, dy) = (q[0] - at[0], q[1] - at[1]);
+            let (a, b) = ((dx * cos + dy * sin) * far, (dy * cos - dx * sin) * wide);
+            let d = a * a + b * b;
+            if d < 5.0 {
+                let g = (-1.6 * d).exp() * power * rough * self.amount;
+                let hot = [self.tint[0], mix(self.tint[1], 0.86, (g * 0.7).min(1.0)), self.tint[2] + 0.35 * g * g];
+                *c = screen(*c, hot.map(|v| v * g * 0.92));
+            }
+        }
+    }
+}
+
+/// Jeden pyłek albo włosek: pole, w którym się mieści, i to, z czego powstaje.
+struct Speck {
+    from: [f32; 2],
+    to: [f32; 2],
+    at: [f32; 2],
+    r: f32,
+    /// Dla włoska: obrót, wygięcie i połowa długości.
+    hair: Option<([f32; 2], f32, f32)>,
+    /// Jasny z podaną siłą albo ciemny.
+    light: Option<f32>,
+}
+/// Rysa wzdłuż dłuższego boku.
+struct Scratch {
+    at: f32,
+    from: f32,
+    to: f32,
+    w: f32,
+    drift: Wave,
+    gaps: Wave,
+}
+struct Dirt {
+    specks: Vec<Speck>,
+    scratches: Vec<Scratch>,
+    rough: [Wave; 2],
+    tall: bool,
+}
+impl Dirt {
+    fn new(d: &Dust, s: Size, seed: u32) -> Self {
+        let mut specks = Vec::new();
+        if d.kind != DustKind::Scratch {
+            for (l, n) in [26.0f32, 11.0].into_iter().enumerate() {
+                let (cell, chance) = (s.long / n, d.amount * if l == 0 { 0.5 } else { 0.42 });
+                for j in -1..=(s.h / cell) as i32 + 1 {
+                    for i in -1..=(s.w / cell) as i32 + 1 {
+                        let r = |n: u32| random(i, j, seed.wrapping_add(30 + 40 * l as u32 + n));
+                        if r(0) > chance {
+                            continue;
+                        }
+                        let at = [(i as f32 + r(2)) * cell, (j as f32 + r(3)) * cell];
+                        let size = if l == 0 { 0.028 } else { 0.012 } * (0.4 + 1.4 * r(4) * r(5)) * cell;
+                        let hair = (l == 1).then(|| ((r(8) * std::f32::consts::TAU).sin_cos().into(), (r(9) - 0.5) * 3.5 / cell, (0.12 + 0.24 * r(10)) * cell));
+                        let room = hair.map_or(size + 0.05 * cell, |(_, _, half)| half * 1.4) + 2.0;
+                        specks.push(Speck {
+                            from: at.map(|v| v - room),
+                            to: at.map(|v| v + room),
+                            at,
+                            r: size,
+                            hair,
+                            light: (r(11) >= 0.18).then(|| 0.55 + 0.45 * r(12)),
+                        });
+                    }
+                }
+            }
+        }
+        let tall = s.h >= s.w;
+        let scratches = (0..7)
+            .filter(|i| d.kind != DustKind::Dust && random(*i, 50, seed) <= d.amount * 1.15)
+            .map(|i| {
+                let r = |n: i32| random(i, n, seed);
+                let from = r(53) * 0.7;
+                let n = seed.wrapping_add(200 + i as u32);
+                Scratch {
+                    at: r(51) * s.short,
+                    from: from * s.long,
+                    to: (from + 0.25 + 0.75 * r(54)) * s.long,
+                    w: (0.000_35 + 0.0007 * r(55)) * s.short,
+                    drift: Wave::new(3.0 / s.long, 0.0, n, 0.004 * s.short),
+                    gaps: Wave::new(60.0 / s.long, 0.0, n + 20, 1.0),
+                }
+            })
+            .collect();
+        let rough = [36, 37].map(|n| Wave::new(26.0 * 24.0 / s.long, 0.5, seed.wrapping_add(n), 0.02 * s.long / 26.0));
+        Self { specks, scratches, rough, tall }
+    }
+    /// Pyłki z tego wiersza, żeby nie sprawdzać wszystkich w każdym punkcie.
+    fn row(&self, y: f32) -> Vec<&Speck> {
+        self.specks.iter().filter(|s| (s.from[1]..s.to[1]).contains(&y)).collect()
+    }
+    fn put(&self, c: &mut [f32; 3], row: &[&Speck], x: f32, y: f32) {
+        let (mut hit, mut dark) = (0.0f32, 0.0f32);
+        for s in row {
+            if !(s.from[0]..s.to[0]).contains(&x) {
+                continue;
+            }
+            let (dx, dy) = (x - s.at[0], y - s.at[1]);
+            let v = if let Some(([sin, cos], bend, half)) = s.hair {
+                let (a, b) = (dx * cos - dy * sin, dx * sin + dy * cos);
+                (b - bend * a * a - 0.03 * half * (a * 2.2 / half).sin()).abs().max(a.abs() - half + s.r) - s.r * 0.45
+            } else {
+                (dx + self.rough[0].at(x, y)).hypot(dy + self.rough[1].at(x, y)) - s.r
+            };
+            let m = 1.0 - step(0.0, 1.3, v);
+            match s.light {
+                Some(k) => hit = hit.max(m * k),
+                None => dark = dark.max(m),
+            }
+        }
+        let (u, t) = if self.tall { (x, y) } else { (y, x) };
+        for s in &self.scratches {
+            // rysa odchyla się od prostej najwyżej o kilka punktów
+            if t < s.from || t > s.to || (u - s.at).abs() > s.w + 1.2 + 2.0 * s.drift.gain.abs() {
+                continue;
+            }
+            let d = (u - s.at - s.drift.at(t, 0.0)).abs();
+            let ends = (s.to - s.from) * 0.1;
+            let m = (1.0 - step(s.w, s.w + 1.2, d)) * step(s.from, s.from + ends, t) * (1.0 - step(s.to - ends, s.to, t)) * step(-0.9, 0.5, s.gaps.at(t, 0.0));
+            hit = hit.max(m * 0.62);
+        }
+        if hit > 0.0 {
+            *c = blend(*c, [0.98, 0.96, 0.92], hit * 0.85);
+        }
+        if dark > 0.0 {
+            *c = blend(*c, [0.05, 0.04, 0.035], dark * 0.7);
+        }
+    }
+}
+
+/// Odległość od brzegu prostokąta o zaokrąglonych rogach, w środku na minusie.
+fn rounded(dx: f32, dy: f32, w: f32, h: f32, r: f32) -> f32 {
+    let (x, y) = (dx.abs() - w + r, dy.abs() - h + r);
+    x.max(0.0).hypot(y.max(0.0)) + x.max(y).min(0.0) - r
+}
+
+/// Odbitka razem z ramką: papier, zagięcia i wykruszone brzegi.
+struct Sheet {
+    w: f32,
+    h: f32,
+    short: f32,
+    paper: Option<Aged>,
+    chips: Option<Crumbs>,
+}
+struct Aged {
+    p: Paper,
+    edge: Field,
+    blot: Field,
+    fibre: [Wave; 2],
+    cloud: Field,
+    /// Ślady po kubku: środek i promień.
+    rings: Vec<[f32; 3]>,
+    ring: Field,
+    /// Punkt na zgięciu i kierunek w poprzek niego.
+    folds: Vec<([f32; 2], [f32; 2])>,
+    shake: [Field; 2],
+    crack: [Wave; 2],
+    worn: [Wave; 3],
+}
+/// Kruszenie emulsji od brzegu do środka.
+struct Crumbs {
+    p: Chips,
+    /// Na jaką głębokość sięga, w punktach obrazu.
+    deep: f32,
+    /// Gdzie sięga dalej, a gdzie bliżej.
+    reach: Field,
+    bits: [Wave; 3],
+    /// Drobne okruchy, które sypią się dalej niż same ubytki.
+    grit: Wave,
+    heaps: Field,
+    burn: Field,
+    corner: f32,
+}
+
+/// Kierunek prostopadły do odcinka, o długości 1.
+fn across(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let long = dx.hypot(dy).max(f32::EPSILON);
+    [-dy / long, dx / long]
+}
+
+impl Sheet {
+    fn new(e: &Effects, w: f32, h: f32) -> Self {
+        let short = w.min(h);
+        let paper = e.paper.filter(|p| p.yellow + p.texture + p.wear > 0.0).map(|p| {
+            let seed = mixed(e.seed, p.layout, 3);
+            let n = |n: u32| seed.wrapping_add(n);
+            let r = |a: i32, b: i32| random(a, b, seed);
+            let wave = |f: f32, i: u32, gain: f32| Wave::new(f / short, 0.4 + i as f32, n(i), gain);
+            let rings = (0..3).filter(|i| r(*i, 74) < p.texture).map(|i| [r(i, 70) * w, r(i, 71) * h, (0.05 + 0.09 * r(i, 72)) * short]).collect();
+            let mut folds = Vec::new();
+            if p.wear > 0.0 {
+                // zagięty róg, a przy większym zużyciu także zgięcie w poprzek
+                let (right, low) = (r(1, 80) >= 0.5, r(1, 81) >= 0.5);
+                let at = |x: f32, y: f32| [if right { w - x } else { x }, if low { h - y } else { y }];
+                let far = (0.2 + 0.2 * r(1, 82)) * short;
+                folds.push((at(far, -0.02 * short), at(-0.02 * short, far * (0.7 + 0.6 * r(1, 83)))));
+                if p.wear >= 0.45 {
+                    let (t, slip) = (0.36 + 0.28 * r(2, 83), (r(2, 84) - 0.5) * 0.06 * short);
+                    folds.push(if h > w { ([-9.0, h * t], [w + 9.0, h * t + slip]) } else { ([w * t, -9.0], [w * t + slip, h + 9.0]) });
+                }
+            }
+            Aged {
+                p,
+                edge: Field::cloud(w, h, 4.0 / short, n(60)),
+                blot: Field::cloud(w, h, 2.2 / short, n(64)),
+                fibre: [Wave::wide([380.0 / short, 130.0 / short], 0.5, n(68), 0.5), Wave::wide([150.0 / short, 330.0 / short], -0.7, n(69), 0.5)],
+                cloud: Field::cloud(w, h, 7.0 / short, n(70)),
+                rings,
+                ring: Field::wave(w, h, 9.0 / short, wave(9.0, 74, 0.08)),
+                folds: folds.into_iter().map(|(a, b)| (a, across(a, b))).collect(),
+                shake: [84, 85].map(|i| Field::wave(w, h, 16.0 / short, wave(16.0, i, 0.0035 * short))),
+                crack: [wave(70.0, 86, 0.0016 * short), wave(22.0, 87, 1.0)],
+                worn: [wave(14.0, 88, 1.0), wave(46.0, 89, 0.7), wave(30.0, 90, 0.012)],
+            }
+        });
+        let chips = e.chips.filter(|p| p.amount + p.dark > 0.0).map(|p| {
+            let seed = mixed(e.seed, p.layout, 5);
+            let n = |n: u32| seed.wrapping_add(n);
+            Crumbs {
+                p,
+                deep: (0.018 + 0.1 * p.size) * short,
+                reach: Field::cloud(w, h, 3.4 / short, n(0)),
+                bits: [Wave::new(38.0 / short, 0.4, n(10), 0.6), Wave::new(105.0 / short, 1.1, n(11), 0.8), Wave::new(260.0 / short, 0.8, n(12), 0.85)],
+                grit: Wave::new(210.0 / short, 0.5, n(13), 1.0),
+                heaps: Field::wave(w, h, 17.0 / short, Wave::new(17.0 / short, 1.2, n(14), 0.8)),
+                burn: Field::cloud(w, h, 5.0 / short, n(20)),
+                corner: (0.02 + 0.05 * p.amount) * short,
+            }
+        });
+        Self { w, h, short, paper, chips }
+    }
+
+    fn put(&self, c: &mut [f32; 3], x: f32, y: f32) {
+        let (ex, ey) = (x.min(self.w - x), y.min(self.h - y));
+        if let Some(a) = &self.paper {
+            a.put(c, x, y, ex, ey, self.short);
+        }
+        if let Some(k) = &self.chips {
+            k.put(c, x, y, ex, ey);
+        }
+    }
+}
+
+const BARE: [f32; 3] = [0.93, 0.885, 0.79];
+
+impl Aged {
+    fn put(&self, c: &mut [f32; 3], x: f32, y: f32, ex: f32, ey: f32, short: f32) {
+        let Paper { yellow, texture, wear, .. } = self.p;
+        let edge = ex.min(ey) / short;
+        let blot = if yellow + texture > 0.0 { step(0.1, 0.75, self.blot.at(x, y)) } else { 0.0 };
+        if yellow > 0.0 {
+            // brzegi żółkną mocniej niż środek
+            let old = if edge < 0.4 { step(0.0, 0.28, 0.28 - edge - 0.05 * self.edge.at(x, y)) } else { 0.0 };
+            let k = (yellow * (0.62 + 0.5 * old + 0.3 * blot * texture)).clamp(0.0, 1.2);
+            let lift = [0.055, 0.035, 0.012];
+            *c = std::array::from_fn(|i| {
+                let v = c[i] * mix(1.0, [0.975, 0.9, 0.755][i], k);
+                v + yellow * lift[i] * (1.0 - v)
+            });
+        }
+        let fibre = if texture + wear > 0.0 { self.fibre[0].at(x, y) + self.fibre[1].at(x, y) } else { 0.0 };
+        if texture > 0.0 {
+            let k = 1.0 + texture * (0.045 * fibre + 0.05 * self.cloud.at(x, y));
+            *c = std::array::from_fn(|i| c[i] * k * (1.0 - texture * 0.2 * blot * [0.35, 0.6, 1.0][i]));
+            for [rx, ry, r] in &self.rings {
+                let far = ((x - rx).powi(2) + (y - ry).powi(2)).sqrt();
+                if far < r * 1.6 + 0.03 * short {
+                    let d = (far * (1.0 + self.ring.at(x, y)) - r) / short;
+                    let k = (-d.abs() * 170.0).exp() * 0.8 + 0.35 * step(-0.004, 0.02, -d);
+                    *c = std::array::from_fn(|i| c[i] * (1.0 - texture * [0.1, 0.17, 0.26][i] * k));
+                }
+            }
+        }
+        if wear > 0.0 {
+            let mut worn = 0.0f32;
+            for (a, n) in &self.folds {
+                let far = |x: f32, y: f32| ((x - a[0]) * n[0] + (y - a[1]) * n[1]) / short;
+                if far(x, y).abs() > 0.06 {
+                    continue;
+                }
+                let d = far(x + self.shake[0].at(x, y), y + self.shake[1].at(x, y));
+                // z jednej strony zgięcia cień, z drugiej światło
+                let k = 1.0 + wear * 0.2 * (-d.abs() * 90.0).exp() * d.signum();
+                *c = c.map(|v| v * k);
+                worn = worn.max((1.0 - step(0.0008, 0.0032, d.abs() + self.crack[0].at(x, y) / short)) * step(-0.6, 0.5, self.crack[1].at(x, y)));
+            }
+            if edge < 0.07 {
+                let near = edge - 0.006 * wear * (1.0 + self.worn[0].at(x, y) + self.worn[1].at(x, y));
+                worn = worn.max(1.0 - step(0.0, 0.0025, near));
+                let corner = (0.05 - ex / short).max(0.0).hypot((0.05 - ey / short).max(0.0)) - 0.05 + self.worn[2].at(x, y);
+                worn = worn.max(step(-0.012, 0.004, corner) * wear);
+            }
+            *c = blend(*c, BARE.map(|v| v * (1.0 + 0.03 * fibre)), (worn * wear * 1.15).clamp(0.0, 0.95));
+        }
+    }
+}
+
+impl Crumbs {
+    fn put(&self, c: &mut [f32; 3], x: f32, y: f32, ex: f32, ey: f32) {
+        // rogi kruszą się pierwsze, więc odległość liczymy od zaokrąglonego kształtu
+        let r = self.corner;
+        let near = if ex < r && ey < r { r - (r - ex).hypot(r - ey) } else { ex.min(ey) };
+        if near > self.deep * 5.0 {
+            return;
+        }
+        let d = near / self.deep;
+        if self.p.dark > 0.0 {
+            let k = self.p.dark * 0.78 * (-(d * 0.62).max(0.0) * (1.0 + 0.5 * self.burn.at(x, y))).exp();
+            let k = k.clamp(0.0, 0.9);
+            // brzeg ciemnieje w stronę brązu
+            *c = [c[0] * (1.0 - 0.91 * k), c[1] * (1.0 - k), c[2] * (1.0 - 1.07 * k)];
+        }
+        if self.p.amount == 0.0 {
+            return;
+        }
+        // okruchy leżą skupiskami i rzedną w stronę środka
+        let rare = 1.05 + 0.42 * d.max(0.0) + 0.55 * (1.0 - self.p.amount);
+        let crumb = self.grit.at(x, y);
+        if crumb + 0.75 > rare {
+            let m = step(rare, rare + 0.3, crumb + 0.55 * self.heaps.at(x, y));
+            *c = blend(*c, BARE, m * 0.8);
+        }
+        if d > 3.4 {
+            return;
+        }
+        let bits: f32 = self.bits.iter().map(|w| w.at(x, y)).sum();
+        // przy samym brzegu odpada prawie wszystko, dalej tylko pojedyncze odpryski
+        let far = d - 0.75 * self.reach.at(x, y);
+        let hold = mix(3.6, 0.35, self.p.amount.sqrt()) + 1.25 * far.max(-0.6) + 0.25;
+        let v = bits + 2.3 * (-near.max(0.0) / (self.deep * 0.16)).exp() * self.p.amount.sqrt();
+        let m = step(hold, hold + 0.35, v);
+        // tuż przy ubytku emulsja jest przypalona
+        let rim = step(hold - 0.55, hold, v) * 0.45;
+        *c = c.map(|v| v * (1.0 - rim * (1.0 - m)));
+        if m > 0.0 {
+            *c = blend(*c, BARE.map(|v| v * (0.97 + 0.03 * bits)), m * 0.95);
+        }
+    }
+}
+
+/// Numer układu jednego efektu.
+fn mixed(seed: u32, layout: u32, salt: u32) -> u32 {
+    hash(seed as i32, layout as i32, salt)
+}
+
+impl Effects {
+    /// Włączone efekty, bez numeru zdjęcia.
+    pub fn is_none(&self) -> bool {
+        Self { seed: 0, ..*self } == Self::default()
+    }
+    pub fn valid(&self) -> bool {
+        let g = self.grain.map(|e| [e.amount, e.size, 0.0]);
+        let p = self.paper.map(|e| [e.yellow, e.texture, e.wear]);
+        let c = self.chips.map(|e| [e.amount, e.size, e.dark]);
+        let f = self.frame.map(|e| [e.width, 0.0, 0.0]);
+        let l = self.leak.map(|e| [e.amount, e.size, 0.0]);
+        let w = self.glow.map(|e| [e.amount, e.size, 0.0]);
+        let d = self.dust.map(|e| [e.amount, 0.0, 0.0]);
+        [g, p, c, f, l, w, d].into_iter().flatten().flatten().all(|v| (0.0..=1.0).contains(&v))
+    }
+    /// Te same efekty słabiej. Ramka zostaje, a przy sile zero nie zostaje nic.
+    #[must_use]
+    pub fn scaled(&self, k: f32) -> Self {
+        if k <= 0.0 {
+            return Self::default();
+        }
+        let mut e = *self;
+        e.grain.iter_mut().for_each(|e| e.amount *= k);
+        e.leak.iter_mut().for_each(|e| e.amount *= k);
+        e.glow.iter_mut().for_each(|e| e.amount *= k);
+        e.dust.iter_mut().for_each(|e| e.amount *= k);
+        if let Some(p) = &mut e.paper {
+            (p.yellow, p.texture, p.wear) = (p.yellow * k, p.texture * k, p.wear * k);
+        }
+        if let Some(c) = &mut e.chips {
+            (c.amount, c.dark) = (c.amount * k, c.dark * k);
+        }
+        e
+    }
+
+    /// Szerokość ramki z lewej, u góry, z prawej i na dole, jako część krótszego boku. Tak samo liczy ją interfejs.
+    fn edges(&self, w: u32, h: u32) -> [f32; 4] {
+        let Some(f) = self.frame else { return [0.0; 4] };
+        match f.kind {
+            FrameKind::Print => [0.015 + 0.085 * f.width; 4],
+            FrameKind::Deckle => [0.035 + 0.075 * f.width; 4],
+            FrameKind::Instant => {
+                let m = 0.035 + 0.05 * f.width;
+                [m, m, m, m * 3.6]
+            }
+            FrameKind::Film => {
+                let m = 0.075 + 0.07 * f.width;
+                if h > w { [m, 0.0, m, 0.0] } else { [0.0, m, 0.0, m] }
+            }
+        }
+    }
+    /// To samo w punktach obrazu.
+    pub fn margins(&self, w: u32, h: u32) -> [u32; 4] {
+        self.edges(w, h).map(|m| (m * w.min(h) as f32).round() as u32)
+    }
+    /// Proporcje zdjęcia o proporcjach `ratio` po dodaniu ramki.
+    pub fn shape(&self, ratio: f32) -> f32 {
+        let (w, h) = ((ratio * 10_000.0) as u32, 10_000);
+        let ([l, t, r, b], s) = (self.edges(w, h), ratio.min(1.0));
+        (ratio + (l + r) * s) / (1.0 + (t + b) * s)
+    }
+
+    /// Poświata wokół jasnych miejsc. Nakłada się przed kolorem, tak jak powstaje w aparacie.
+    pub fn glow(&self, img: &mut RgbImage) {
+        let Some(g) = self.glow.filter(|g| g.amount > 0.0) else { return };
+        let (w, h) = (img.width() as usize, img.height() as usize);
+        if w == 0 || h == 0 {
+            return;
+        }
+        // stały rozmiar mapy, żeby podgląd i pełne zdjęcie dały to samo
+        let k = (360.0 / w.max(h) as f32).min(1.0);
+        let (sw, sh) = (((w as f32 * k).round() as usize).max(1), ((h as f32 * k).round() as usize).max(1));
+        let small = shrink_rgb_fast(img, sw as u32, sh as u32);
+        let soft = |r: usize| -> [Vec<f32>; 3] {
+            std::array::from_fn(|i| {
+                let v: Vec<f32> = small.pixels().map(|p| f32::from(p.0[i]) / 255.0 * step(0.62, 0.96, luma(&p.0))).collect();
+                (0..3).fold(v, |v, _| blur(&v, sw, sh, ((r * sw.max(sh)) / 360).max(1)))
+            })
+        };
+        let (near, wide) = rayon::join(|| soft(4), || soft(19));
+        let film = g.kind == GlowKind::Film;
+        let gain = if film { [1.0, 0.36, 0.14].map(|v| v * 1.15) } else { [1.0, 0.97, 0.92].map(|v| v * 0.8) }.map(|v| v * g.amount);
+        let haze: Vec<[f32; 3]> = (0..sw * sh).map(|n| std::array::from_fn(|i| mix(near[i][n], wide[i][n], g.size) * gain[i])).collect();
+        let at = |i: usize, n: usize, max: usize| {
+            let p = ((i as f32 + 0.5) * max as f32 / n as f32 - 0.5).clamp(0.0, (max - 1) as f32);
+            (p as usize, (p as usize + 1).min(max - 1), p.fract())
+        };
+        let cols: Vec<_> = (0..w).map(|x| at(x, w, sw)).collect();
+        // mgiełka trochę rozjaśnia cienie w całym kadrze
+        let (keep, lift) = if film { (1.0, 0.0) } else { (1.0 - 0.07 * 0.6 * g.amount, 0.05 * 0.6 * g.amount) };
+        img.as_flat_samples_mut().samples.par_chunks_exact_mut(w * 3).enumerate().for_each(|(y, row)| {
+            let (y0, y1, ky) = at(y, h, sh);
+            let line: Vec<[f32; 3]> = (0..sw).map(|x| blend(haze[y0 * sw + x], haze[y1 * sw + x], ky)).collect();
+            for (px, (x0, x1, kx)) in row.as_chunks_mut::<3>().0.iter_mut().zip(&cols) {
+                let b = blend(line[*x0], line[*x1], *kx);
+                *px = std::array::from_fn(|i| {
+                    let v = 1.0 - (1.0 - f32::from(px[i]) / 255.0) * (1.0 - b[i].min(1.0));
+                    ((v * keep + lift) * 255.0 + 0.5) as u8
+                });
+            }
+        });
+    }
+
+    /// Cała reszta, po kolorze. Z ramką obraz jest większy. `zoom` większy niż 1 rysuje ziarno i kurz jak na wycinku zdjęcia.
+    pub fn finish(&self, img: RgbImage, zoom: f32) -> RgbImage {
+        let (w, h) = img.dimensions();
+        if (Self { seed: 0, glow: None, ..*self }) == Self::default() || w == 0 || h == 0 {
+            return img;
+        }
+        let [left, top, right, low] = self.margins(w, h);
+        let (fw, fh) = (w + left + right, h + top + low);
+        let s = Size { w: w as f32, h: h as f32, short: w.min(h) as f32, long: w.max(h) as f32 };
+        let near = Size { long: s.long * zoom, short: s.short * zoom, ..s };
+        let grain = self.grain.filter(|g| g.amount > 0.0).map(|g| Grains::new(&g, near.long, mixed(self.seed, 0, 1)));
+        let leak = self.leak.filter(|l| l.amount > 0.0).map(|l| Leaks::new(&l, s, mixed(self.seed, l.layout, 2)));
+        let dirt = self.dust.filter(|d| d.amount > 0.0).map(|d| Dirt::new(&d, near, mixed(self.seed, d.layout, 4)));
+        let sheet = Sheet::new(self, fw as f32, fh as f32);
+        let frame = self.frame.map(|f| Border::new(&f, [left, top, right, low], s, (fw as f32, fh as f32), mixed(self.seed, 0, 6)));
+        let mut out = RgbImage::new(fw, fh);
+        let src = img.as_raw().as_slice();
+        out.as_flat_samples_mut().samples.par_chunks_exact_mut(fw as usize * 3).enumerate().for_each(|(row, line)| {
+            let y = row as f32 + 0.5;
+            let py = y - top as f32;
+            let specks = dirt.as_ref().map(|d| d.row(py)).unwrap_or_default();
+            // pod zaokrąglonym rogiem ramki zdjęcie też musi być
+            let inside = row >= top as usize && row < (top + h) as usize;
+            let from = (row.saturating_sub(top as usize)).min(h as usize - 1) * w as usize * 3;
+            let photo = &src[from..from + w as usize * 3];
+            for (col, px) in line.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                let x = col as f32 + 0.5;
+                let at = x - left as f32;
+                let mut c = [0.0; 3];
+                if inside && col >= left as usize && col < (left + w) as usize {
+                    let n = (col - left as usize) * 3;
+                    c = [photo[n], photo[n + 1], photo[n + 2]].map(|v| f32::from(v) / 255.0);
+                    if let Some(l) = &leak {
+                        l.put(&mut c, at, py, [at / s.w, py / s.h]);
+                    }
+                    if let Some(d) = &dirt {
+                        d.put(&mut c, &specks, at, py);
+                    }
+                    if let Some(g) = &grain {
+                        g.put(&mut c, at, py);
+                    }
+                }
+                if let Some(f) = &frame {
+                    f.put(&mut c, x, y, at, py);
+                }
+                sheet.put(&mut c, x, y);
+                if let Some(f) = &frame {
+                    f.cut(&mut c, x, y);
+                }
+                *px = c.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+            }
+        });
+        out
+    }
+}
+
+struct Border {
+    kind: FrameKind,
+    board: [f32; 3],
+    /// Cień przy krawędzi zdjęcia, żeby odbitka nie wyglądała na wyciętą.
+    shade: f32,
+    round: f32,
+    /// Szerokość paska z perforacją i odstęp otworów.
+    band: f32,
+    gap: f32,
+    tooth: f32,
+    size: Size,
+    full: (f32, f32),
+    seed: u32,
+}
+impl Border {
+    fn new(f: &Frame, m: [u32; 4], size: Size, full: (f32, f32), seed: u32) -> Self {
+        let film = f.kind == FrameKind::Film;
+        let band = m[0].max(m[1]).max(1) as f32;
+        let along = full.0.max(full.1);
+        Self {
+            kind: f.kind,
+            board: match f.color {
+                _ if film => [0.035, 0.032, 0.034],
+                FrameColor::White => [0.972, 0.97, 0.962],
+                FrameColor::Cream => [0.945, 0.915, 0.84],
+                FrameColor::Black => [0.045, 0.043, 0.045],
+            },
+            shade: if film || f.color == FrameColor::Black { 0.0 } else { 0.07 },
+            round: if f.kind == FrameKind::Instant { size.short * 0.012 } else { 0.0 },
+            band,
+            // otwory mają być całe na obu końcach
+            gap: along / (along / (band * 0.92)).round().max(1.0),
+            tooth: size.short * 0.0135,
+            size,
+            full,
+            seed,
+        }
+    }
+    fn put(&self, c: &mut [f32; 3], x: f32, y: f32, px: f32, py: f32) {
+        let s = &self.size;
+        let d = -rounded(px - s.w / 2.0, py - s.h / 2.0, s.w / 2.0, s.h / 2.0, self.round);
+        // zwykły prostokąt trafia dokładnie w punkty, a zaokrąglony potrzebuje wygładzenia
+        let k = if self.round > 0.0 { step(-0.6, 0.6, d) } else { f32::from(d > 0.0) };
+        if k >= 1.0 {
+            return;
+        }
+        let mut board = self.board;
+        if self.kind == FrameKind::Film {
+            let (along, across, wide) = if self.full.1 > self.full.0 { (y, x, self.full.0) } else { (x, y, self.full.1) };
+            let u = along.rem_euclid(self.gap) - self.gap / 2.0;
+            let v = across.min(wide - across) - self.band / 2.0;
+            let hole = rounded(u, v, self.band * 0.2, self.band * 0.27, self.band * 0.07);
+            board = blend([0.93, 0.92, 0.88], board, step(-1.0, 1.0, hole));
+        } else {
+            let shade = 1.0 - self.shade * (d.min(0.0) / (s.short * 0.004)).exp();
+            board = board.map(|v| v * shade);
+        }
+        *c = blend(board, *c, k);
+    }
+    /// Ząbkowany brzeg: poza odbitką jest biel z lekkim cieniem.
+    fn cut(&self, c: &mut [f32; 3], x: f32, y: f32) {
+        if self.kind != FrameKind::Deckle {
+            return;
+        }
+        let (ex, ey, w) = (x.min(self.full.0 - x), y.min(self.full.1 - y), self.tooth);
+        if ex.min(ey) > w * 2.5 {
+            return;
+        }
+        let (along, long, side) = if ex < ey { (y, self.full.1, 1) } else { (x, self.full.0, 2) };
+        let t = along / (long / (long / (w * 2.0)).round().max(1.0));
+        let wave = (std::f32::consts::PI * t).sin().abs();
+        let d = ex.min(ey) - w * (0.75 + 0.55 * (1.0 - wave)) - w * 0.16 * normal(t as i32, side, self.seed);
+        *c = blend([1.0 - 0.32 * (d.min(0.0) / (w * 0.55)).exp(); 3], *c, step(-0.7, 0.7, d));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn photo(w: u32, h: u32) -> RgbImage {
+        RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 200 / w) as u8 + 20, (y * 200 / h) as u8 + 20, 90]))
+    }
+    fn every() -> Vec<Effects> {
+        let e = Effects { seed: 7, ..Effects::default() };
+        vec![
+            Effects { grain: Some(Grain::default()), ..e },
+            Effects { paper: Some(Paper::default()), ..e },
+            Effects { chips: Some(Chips::default()), ..e },
+            Effects { frame: Some(Frame::default()), ..e },
+            Effects { leak: Some(Leak::default()), ..e },
+            Effects { glow: Some(Glow::default()), ..e },
+            Effects { dust: Some(Dust::default()), ..e },
+        ]
+    }
+    fn done(e: &Effects, mut img: RgbImage) -> RgbImage {
+        e.glow(&mut img);
+        e.finish(img, 1.0)
+    }
+
+    #[test]
+    fn nothing_on_changes_nothing_and_each_effect_does_something() {
+        let sunny = || RgbImage::from_fn(300, 200, |x, _| image::Rgb([if x < 150 { 250 } else { 60 }; 3]));
+        assert_eq!(done(&Effects { seed: 9, ..Effects::default() }, sunny()), sunny());
+        assert!(Effects { seed: 9, ..Effects::default() }.is_none());
+        for e in every() {
+            assert!(!e.is_none() && e.valid() && done(&e, sunny()) != sunny(), "{e:?}");
+            // ten sam numer daje zawsze to samo
+            assert_eq!(done(&e, sunny()), done(&e, sunny()));
+            // siła zero to brak zmian
+            assert!(e.scaled(0.0).is_none());
+        }
+    }
+
+    #[test]
+    fn each_photo_and_each_layout_is_different() {
+        let gray = || RgbImage::from_pixel(240, 160, image::Rgb([90; 3]));
+        let mut seen = std::collections::HashSet::new();
+        for seed in 0..12 {
+            for layout in 0..12 {
+                let e = Effects { seed, chips: Some(Chips { layout, ..Chips::default() }), ..Effects::default() };
+                assert!(seen.insert(done(&e, gray()).into_raw()), "{seed} {layout}");
+            }
+        }
+    }
+
+    #[test]
+    fn frame_is_added_outside() {
+        for (w, h) in [(300, 200), (200, 300), (211, 211)] {
+            for kind in [FrameKind::Print, FrameKind::Instant, FrameKind::Film, FrameKind::Deckle] {
+                let e = Effects { frame: Some(Frame { kind, ..Frame::default() }), ..Effects::default() };
+                let [l, t, r, b] = e.margins(w, h);
+                let (src, out) = (photo(w, h), done(&e, photo(w, h)));
+                assert_eq!(out.dimensions(), (w + l + r, h + t + b));
+                assert!((e.shape(w as f32 / h as f32) - out.width() as f32 / out.height() as f32).abs() < 0.01, "{kind:?}");
+                // zdjęcie w środku jest nietknięte, poza zaokrąglonym rogiem
+                for (x, y) in [(20, 20), (w / 2, h / 2), (w - 20, h - 20)] {
+                    assert_eq!(out.get_pixel(x + l, y + t), src.get_pixel(x, y), "{kind:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn preview_looks_like_the_saved_file() {
+        let (big, small) = ((3000u32, 2000u32), (750, 500));
+        let flat = |(w, h): (u32, u32)| RgbImage::from_pixel(w, h, image::Rgb([128; 3]));
+        let stats = |i: &RgbImage| {
+            let n = i.as_raw().len() as f32;
+            let m = i.as_raw().iter().map(|v| f32::from(*v)).sum::<f32>() / n;
+            (m, (i.as_raw().iter().map(|v| (f32::from(*v) - m).powi(2)).sum::<f32>() / n).sqrt())
+        };
+        for kind in [GrainKind::Fine, GrainKind::Classic, GrainKind::Coarse, GrainKind::Colour, GrainKind::Emulsion] {
+            let e = Effects { grain: Some(Grain { kind, amount: 1.0, size: 0.4 }), ..Effects::default() };
+            let full = done(&e, flat(big));
+            let far = crate::analyze::shrink_rgb(&full, small.0, small.1);
+            let ((m1, a), (m2, b)) = (stats(&far), stats(&done(&e, flat(small))));
+            assert!((m1 - m2).abs() < 2.0 && a / b < 1.5 && b / a < 1.5, "{kind:?}: {a} {b}, {m1} {m2}");
+        }
+        // brzegi i kartka mają ten sam kształt, a nie tylko podobną siłę
+        for e in every().into_iter().filter(|e| e.grain.is_none()) {
+            let (out, small) = (done(&e, flat(big)), done(&e, flat(small)));
+            let far = crate::analyze::shrink_rgb(&out, small.width(), small.height());
+            let off = far.as_raw().iter().zip(small.as_raw()).map(|(a, b)| f32::from(a.abs_diff(*b))).sum::<f32>() / far.as_raw().len() as f32;
+            assert!(off < 3.5, "{e:?}: {off}");
+        }
+    }
+
+    #[test]
+    fn odd_sizes_and_settings_are_safe() {
+        let all = Effects {
+            seed: u32::MAX,
+            grain: Some(Grain { size: 0.0, ..Grain::default() }),
+            paper: Some(Paper { yellow: 1.0, texture: 1.0, wear: 1.0, layout: u32::MAX }),
+            chips: Some(Chips { amount: 1.0, size: 1.0, dark: 1.0, layout: 3 }),
+            frame: Some(Frame { kind: FrameKind::Deckle, width: 0.0, ..Frame::default() }),
+            leak: Some(Leak::default()),
+            glow: Some(Glow::default()),
+            dust: Some(Dust { amount: 1.0, ..Dust::default() }),
+        };
+        assert!(all.valid());
+        for (w, h) in [(1, 1), (1, 400), (400, 1), (3, 2), (640, 7)] {
+            for kind in [FrameKind::Deckle, FrameKind::Film, FrameKind::Instant] {
+                done(&Effects { frame: Some(Frame { kind, width: 0.0, ..Frame::default() }), ..all }, photo(w, h));
+            }
+        }
+        for bad in [f32::NAN, -0.1, 1.1, f32::INFINITY] {
+            assert!(!Effects { grain: Some(Grain { size: bad, ..Grain::default() }), ..all }.valid());
+        }
+        // plik z samą nazwą efektu dostaje jego ustawienia początkowe, a zapis nie zawiera wyłączonych
+        let e: Effects = serde_json::from_str(r#"{"dust":{}}"#).unwrap();
+        assert_eq!(e.dust, Some(Dust::default()));
+        assert_eq!(serde_json::to_string(&e).unwrap(), r#"{"seed":0,"dust":{"kind":"both","amount":0.45,"layout":0}}"#);
+        assert!(serde_json::to_value(all).unwrap().as_object().unwrap().keys().filter(|k| *k != "seed").all(|k| NAMES.contains(&k.as_str())));
+    }
+
+    #[test]
+    fn grey_photo_stays_grey_with_grain() {
+        let e = Effects { grain: Some(Grain { kind: GrainKind::Colour, ..Grain::default() }), ..Effects::default() };
+        assert!(done(&e, RgbImage::from_pixel(200, 100, image::Rgb([120; 3]))).pixels().all(|p| p[0] == p[1] && p[1] == p[2]));
+    }
+}

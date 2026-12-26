@@ -25,7 +25,7 @@ interface Event { shiftKey: any; deltaY: any; deltaX: any }
 /** Stan selekcji, `S`. Literówka w nazwie pola albo pole spoza listy to błąd. */
 type SelectionState = Partial<Record<
   'act' | 'asked' | 'back' | 'caps' | 'charts' | 'cur' | 'dirty' | 'edits' | 'failed' | 'front' | 'full' | 'gone' | 'groups' | 'help' | 'hist' |
-  'info' | 'keyNote' | 'keys' | 'legacy' | 'level' | 'lib' | 'marks' | 'more' | 'note' | 'only' | 'other' | 'over' | 'pairs' | 'pattern' | 'pre' |
+  'info' | 'keyNote' | 'keys' | 'legacy' | 'level' | 'lib' | 'marks' | 'more' | 'note' | 'only' | 'order' | 'other' | 'over' | 'pairs' | 'pattern' | 'pre' |
   'ratio' | 'restorable' | 'root' | 'series' | 'session' | 'shots' | 'show' | 'skip' | 'solo' | 'sort' | 'tones' | 'turn' | 'updates' | 'use' |
   'version' | 'view' | 'win' | 'zoom', any>>;
 

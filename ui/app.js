@@ -8,7 +8,7 @@ const mb = n => n >= 1e9 ? decimal(n / 1e9) + ' GB' : n >= 1e6 ? decimal(n / 1e6
 const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c);
 
 /** Zapamiętywane między uruchomieniami. Pojedyncza wartość spoza listy nie psuje pozostałych. */
-const DEFAULTS = { sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+const DEFAULTS = { order: { lut: [], fx: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
 /** @type {SelectionState} */
 const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
@@ -57,8 +57,23 @@ function overall(a) {
   const p = parts(a), w = weigh(p);
   return w ? p.reduce((s, [, k, v]) => s + k * v, 0) / w : null;
 }
+/**
+ * Temat zdjęcia bez ludzi to miejsce, wokół którego skupiają się szczegóły, a korekta koloru zmienia ich siłę.
+ * Wersja o tych samych wymiarach ma ten sam kadr, więc bierze temat z oryginału i tyle samo punktów.
+ */
+function steady(id) {
+  const a = S.info[id], x = S.shots[id];
+  if (!a?.spot || a.steady || x.raw) return a;
+  let base = x.name;
+  while ((base = COPY.exec(base)?.[1])) {
+    const o = S.shots.find(y => y.name.toLowerCase() === base.toLowerCase()), b = o && S.info[o.id];
+    if (b?.spot && b.width === a.width && b.height === a.height) a.spot = b.spot;
+  }
+  a.steady = S.info.every(Boolean);
+  return a;
+}
 const score = (id, by) => {
-  const a = S.info[id];
+  const a = steady(id);
   return a ? (by === 'total' || by === 'time' ? overall(a) : by === 'comp' ? composition(a) : a[by]) ?? null : null;
 };
 const metric = (id, by) => {
@@ -150,8 +165,29 @@ function put(el, html) { if (el._html !== html) { el._html = html; el.innerHTML 
 const thumb = id => S.info[id] ? `<img loading="lazy" decoding="async" alt="" src="${url('thumb', id)}">` : '<i></i>';
 /** Proporcje całego zdjęcia i takie, jakie widać z kadrem, który czeka na zatwierdzenie. Zmierzone `ratio` dotyczy już obrazu z ekranu. */
 const cropShape = id => { const c = S.edits[id]?.crop; return c ? c.w / c.h : 1; };
-const fullAspect = id => S.info[id] ? S.info[id].width / S.info[id].height : S.ratio[id] ? S.ratio[id] / cropShape(id) : 1.5;
-const aspect = id => fullAspect(id) * cropShape(id);
+const fullAspect = id => S.info[id] ? S.info[id].width / S.info[id].height : S.ratio[id] ? unframe(id, S.ratio[id]) / cropShape(id) : 1.5;
+const photoAspect = id => fullAspect(id) * cropShape(id);
+/** Szerokość ramki w poziomie i w pionie, w krótszych bokach zdjęcia o proporcjach `r`. Tak samo liczy ją silnik (`Effects::edges`). */
+function frameEdges(id, r) {
+  const f = S.edits[id]?.effects?.frame, w = f?.width;
+  if (!f) return [0, 0];
+  if (f.kind === 'print' || f.kind === 'deckle') { const m = 2 * (f.kind === 'print' ? .015 + .085 * w : .035 + .075 * w); return [m, m]; }
+  if (f.kind === 'instant') { const m = .035 + .05 * w; return [2 * m, 4.6 * m]; }
+  const m = 2 * (.075 + .07 * w);
+  return r < 1 ? [m, 0] : [0, m];
+}
+/** Ile razy ramka poszerza i podwyższa zdjęcie o proporcjach `r`. */
+function frameGrow(id, r) { const [a, b] = frameEdges(id, r), s = Math.min(r, 1); return [1 + a * s / r, 1 + b * s]; }
+/** Proporcje zdjęcia zmierzone razem z ramką. */
+function unframe(id, q) {
+  const [a, b] = frameEdges(id, 2), r = q * (1 + b) - a;
+  if (r >= 1) return r;
+  const [c, d] = frameEdges(id, .5);
+  return q / Math.max(.1, 1 + c - q * d);
+}
+const aspect = id => { const r = photoAspect(id), [x, y] = frameGrow(id, r); return r * x / y; };
+/** Kadr albo ramka przesuwają zdjęcie, więc znaki policzone dla całego pliku już do niego nie pasują. */
+const reshaped = id => !!(S.edits[id]?.crop || S.edits[id]?.effects?.frame);
 /** Najważniejsza uwaga do zdjęcia. O oczach ostrzegamy, nie oceniamy: spojrzenie w dół wygląda dla modelu tak samo. */
 function flag(id) {
   const a = S.info[id];
@@ -248,7 +284,7 @@ const settings = ({ focal, aperture, exposure, iso } = {}) => [focal && Math.rou
 
 /** Linie wybranego wzorca i punkt, który program uznał za temat zdjęcia. */
 function guides(id) {
-  const at = GUIDES[S.pattern] ?? GUIDES.thirds, cols = [...at, 1].map((v, i) => v - (at[i - 1] ?? 0) + 'fr').join(' '), spot = !S.edits[id]?.crop && S.info[id]?.spot;
+  const at = GUIDES[S.pattern] ?? GUIDES.thirds, cols = [...at, 1].map((v, i) => v - (at[i - 1] ?? 0) + 'fr').join(' '), spot = !reshaped(id) && S.info[id]?.spot;
   return `<div class="thirds" style="grid-template:${cols}/${cols}">${'<i></i>'.repeat((at.length + 1) ** 2)}</div>${spot ? `<div class="spot" style="left:${spot[0] * 100}%;top:${spot[1] * 100}%"></div>` : ''}`;
 }
 
@@ -266,7 +302,7 @@ function dress(stage, list) {
     + (S.shots[id].warning ? `<span class="tag note" title="${esc(S.shots[id].warning)}">Sprawdź pliki</span>` : '');
   stage.forEach((id, i) => {
     const el = box[i], x = S.shots[id], m = markOf(id), kin = kinOf(id), c = S.charts.get(id);
-    put(el.querySelector('.over'), S.over === 'grid' ? guides(id) : S.over === 'map' && c?.cols && !S.edits[id]?.crop
+    put(el.querySelector('.over'), S.over === 'grid' ? guides(id) : S.over === 'map' && c?.cols && !reshaped(id)
       ? `<div class="map" style="grid-template:repeat(${c.map.length / c.cols},1fr)/repeat(${c.cols},1fr)">${c.map.map(v => `<i style="width:${Math.round(Math.max(0, (v - 30) / 70) ** 1.6 * 62)}%"></i>`).join('')}</div>` : '');
     if (two) {
       const l = 'AB'[i], half = el.closest('.half');
@@ -597,7 +633,7 @@ function pan() {
   const k = devicePixelRatio, place = (box, img, f) => (img <= box ? (box - img) / 2 : -(img - box) * f) + 'px';
   const todo = [...document.querySelectorAll('.photo')].map(b => {
     const view = b.querySelector('.full'), exact = b.querySelector('.exact'), a = S.info[b.dataset.zoom];
-    const c = S.edits[b.dataset.zoom]?.crop, w = (exact.naturalWidth || a?.width * (c?.w ?? 1) || view.naturalWidth) / k, h = (exact.naturalHeight || a?.height * (c?.h ?? 1) || view.naturalHeight) / k;
+    const id = +b.dataset.zoom, c = S.edits[id]?.crop, [gx, gy] = frameGrow(id, photoAspect(id)), w = (exact.naturalWidth || a?.width * (c?.w ?? 1) * gx || view.naturalWidth) / k, h = (exact.naturalHeight || a?.height * (c?.h ?? 1) * gy || view.naturalHeight) / k;
     return { b, view, exact, css: { width: w + 'px', height: h + 'px', left: place(b.clientWidth, w, S.zoom.x), top: place(b.clientHeight, h, S.zoom.y) }, ready: exact.naturalWidth > 0, known: w > 0 };
   });
   for (const { b, view, exact, css, ready, known } of todo) {
@@ -755,8 +791,9 @@ function recall() {
   try { old = JSON.parse(localStorage.getItem('settings')); } catch { /* zostają domyślne */ }
   if (!old) return;
   const allowed = { show: ['jpg', 'raw', 'all'], pattern: Object.keys(PATTERNS), sort: Object.keys(labels), level: [0, 1, 2], over: ['', 'map', 'grid'] };
-  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && k !== 'win' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
+  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && k !== 'win' && k !== 'order' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
   for (const k in USES) if (typeof old.use?.[k] === 'boolean') S.use[k] = old.use[k];
+  for (const k in DEFAULTS.order) if (Array.isArray(old.order?.[k])) S.order = { ...S.order, [k]: old.order[k].filter(id => typeof id === 'string') };
   // okno panelu: zepsute liczby wracają do domyślnych
   const w = old.win, size = (v, min) => Number.isFinite(v) && v >= min && v < 1e4;
   if (w) S.win = { open: w.open === true, x: Number.isFinite(w.x) ? w.x : null, y: Number.isFinite(w.y) ? w.y : null, w: size(w.w, 300) ? w.w : DEFAULTS.win.w, h: size(w.h, 260) ? w.h : DEFAULTS.win.h };
@@ -1020,6 +1057,7 @@ document.addEventListener('click', e => {
   else if (d.open) invoke('edit', { turn: S.turn, id: +d.open }).catch(showError);
   else if (d.reveal) reveal([+d.reveal]);
   else if (d.show) reveal([+d.show], false);
+  else if (d.tell) tell(d.tell);
   else if (d.lonely) dropLonely(d.lonely);
   else if (b.id === 'revealAll') reveal(marked('edit').filter(i => S.shots[i].raw));
   else if (b.id === 'copySave') saveCopy();
@@ -1067,7 +1105,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'F11') { e.preventDefault(); if (!e.repeat) fullscreen(!S.full); return; }
   if (S.lib) { if ($('busy').hidden) (IM.open ? camKey : libKey)(e); return; }
-  if (!$('crop').hidden || !$('light').hidden || !$('many').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open || $('ask').open) return;
+  if (!$('crop').hidden || !$('light').hidden || !$('many').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open || $('ask').open || $('tell').open) return;
   const k = e.key.toLowerCase();
   wake();
   if (k === 'escape' && !$('tools').hidden) return options(false);

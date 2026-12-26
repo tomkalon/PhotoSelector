@@ -8,7 +8,7 @@ const MANY = {
   crop: { title: 'Kadruj wiele', icon: 'crop', tip: 'Program dobierze kadr każdemu zdjęciu', skip: '_kadr' },
   sign: { title: 'Znak wodny', icon: 'sign', tip: 'Dodaj logo albo podpis do wielu zdjęć', skip: '_znak' },
 };
-const PARTS = { light: ['Jasność', 'Ekspozycja, światła i cienie'], warm: ['Barwa światła', 'Cieplejsze i chłodniejsze zdjęcia będą podobne'], contrast: ['Kontrast', 'Różnica między jasnymi i ciemnymi miejscami'], style: ['Styl', 'Styl, nasycenie, klarowność i winieta wzoru'] };
+const PARTS = { light: ['Jasność', 'Ekspozycja, światła i cienie'], warm: ['Barwa światła', 'Cieplejsze i chłodniejsze zdjęcia będą podobne'], contrast: ['Kontrast', 'Różnica między jasnymi i ciemnymi miejscami'], style: ['Styl', 'Styl, nasycenie, klarowność, winieta i efekty wzoru'] };
 /** Kadry do wyboru dla wszystkich; „best” to ten, który program poleca dla danego zdjęcia. */
 const FRAMES = { best: 'Polecany', level: 'Wyprostowane', thirds: 'Trójpodział', golden: 'Złoty podział', center: 'Centralna', close: 'Bliżej', tall: 'Pion 4:5', wide: 'Szeroki 16:9' };
 const SIGN0 = { x: .97, y: .97, size: .22, power: .8, back: 'none' };
@@ -30,7 +30,7 @@ function patternOf() {
 function setPattern(id, look) {
   const all = readKept('patterns', {});
   delete all[placeKey()];
-  if (id != null) all[placeKey()] = { key: key(id), light: look?.light ?? { ...FLAT }, color: look?.color ?? { ...DULL } };
+  if (id != null) all[placeKey()] = { key: key(id), light: look?.light ?? { ...FLAT }, color: look?.color ?? { ...DULL }, ...(look?.effects && { effects: look.effects }) };
   // najdawniej używane wzory przepadają, żeby zapis nie rósł bez końca
   writeKept('patterns', Object.fromEntries(Object.entries(all).slice(-300)));
 }
@@ -145,7 +145,7 @@ function wanted(id) {
 function editFor(id) {
   const w = wanted(id), e = S.edits[id] ?? {};
   if (!w) return null;
-  if (M.mode === 'match') return { ...e, light: w.light, color: w.color, auto_look: true };
+  if (M.mode === 'match') return { ...e, light: w.light, color: w.color, ...fxFor(id, w.effects), auto_look: true };
   if (M.mode === 'crop') return { ...e, crop: w.crop, auto_crop: true };
   return { ...e, sign: w };
 }
@@ -156,7 +156,7 @@ const words = id => {
   if (t.had && !M.on.has(id)) return { match: 'ma już korektę', crop: 'ma już kadr', sign: 'ma już kopię ze znakiem' }[M.mode];
   if (own(e) && !M.on.has(id)) return M.mode === 'crop' ? 'ma już Twój kadr' : 'ma już Twoją korektę';
   if (!w) return M.mode === 'sign' ? '' : 'bez zmian';
-  if (M.mode === 'match') return lookWords(w) || (w.color.style ? 'tylko styl' : 'drobna zmiana');
+  if (M.mode === 'match') return lookWords(w) || (w.color.style ? 'tylko styl' : fxOf(w).length ? 'tylko efekty' : 'drobna zmiana');
   if (M.mode === 'crop') return [IDEAS[w.kind][0], turned2(w.crop.angle)].filter(Boolean).join(', ');
   return M.day && M.night ? toneFor(id) === 'day' ? 'znak dzienny' : 'znak nocny' : '';
 };
@@ -222,7 +222,7 @@ function drawTile(id) {
 }
 /** Miejsce znaku na zdjęciu, w częściach jego boków. Tak samo liczy je silnik (`Sign::place`). */
 function signPlace(id, pic, s = M.sign) {
-  const w = aspect(id), h = 1, k = Math.min(s.size * Math.sqrt(w * h) / pic.w, w / pic.w, h / pic.h), mw = pic.w * k, mh = pic.h * k;
+  const w = photoAspect(id), h = 1, k = Math.min(s.size * Math.sqrt(w * h) / pic.w, w / pic.w, h / pic.h), mw = pic.w * k, mh = pic.h * k;
   return { x: s.x * (w - mw) / w, y: s.y * (h - mh) / h, w: mw / w, h: mh / h };
 }
 function boxStyle(el, id, pic) {
@@ -237,7 +237,7 @@ function pump() {
     // odznaczone zdjęcie pokazuje znak, który już ma
     const kind = M.mode === 'crop' ? 'tthumb' : M.mode === 'sign' && M.on.has(id) ? 'mthumb' : 'thumb';
     const t = M.tiles.get(id), img = t.el.querySelector('img'), look = M.mode === 'match' && M.pattern && !M.old && M.on.has(id) && editFor(id);
-    if (M.mode !== 'crop') img.parentNode.style.setProperty('--q', aspect(id).toFixed(4));
+    if (M.mode !== 'crop') img.parentNode.style.setProperty('--q', (kind === 'mthumb' ? photoAspect(id) : aspect(id)).toFixed(4));
     if (!look) {
       const src = url(M.mode === 'match' && M.old ? 'othumb' : kind, id);
       t.key = '';
@@ -270,7 +270,7 @@ async function work() {
     const left = M.list.map(x => x.id).filter(i => store.get(i) === undefined).sort((a, b) => M.seen.has(b) - M.seen.has(a) || M.on.has(b) - M.on.has(a)).slice(0, size);
     if (!left.length) return;
     try {
-      const got = M.mode === 'match' ? await invoke('match_plan', { turn, id: M.pattern.id, look: { light: M.pattern.light, color: M.pattern.color }, ids: left, parts: { ...M.parts }, power: M.power })
+      const got = M.mode === 'match' ? await invoke('match_plan', { turn, id: M.pattern.id, look: { light: M.pattern.light, color: M.pattern.color, effects: M.pattern.effects ?? { seed: 0 } }, ids: left, parts: { ...M.parts }, power: M.power })
         : M.mode === 'sign' ? await invoke('sign_ground', { turn, ids: left })
         : await Promise.all(left.map(id => invoke('crop_ideas', { turn, id, pattern: S.pattern }).catch(e => { report('propozycje kadru: ' + e); return null; })));
       if (!live()) return;
@@ -299,7 +299,7 @@ async function applyMany() {
   } catch (e) { report('poprawki wielu zdjęć: ' + e); if (M) { M.wait = false; M.said = String(e); drawMany(); } }
 }
 async function clearMany() {
-  const ids = M.list.map(x => x.id).filter(i => M.on.has(i) && mine(S.edits[i])), none = { match: { light: { ...FLAT }, color: { ...DULL }, auto_look: false }, crop: { crop: null, auto_crop: false }, sign: { sign: null } }[M.mode];
+  const ids = M.list.map(x => x.id).filter(i => M.on.has(i) && mine(S.edits[i])), none = { match: { light: { ...FLAT }, color: { ...DULL }, effects: undefined, auto_look: false }, crop: { crop: null, auto_crop: false }, sign: { sign: null } }[M.mode];
   M.wait = true; drawMany();
   try {
     await applyEdits(ids.map(id => [id, { ...S.edits[id], ...none }]), `${{ match: 'Cofnięto korektę', crop: 'Usunięto kadr', sign: 'Zdjęto znak wodny' }[M.mode]}: ${pl(ids.length, 'zdjęcie', 'zdjęcia', 'zdjęć')}.`);
@@ -323,10 +323,10 @@ function resetMany() {
 /* Wzór w lewej kolumnie */
 async function drawFace() {
   const p = M.pattern, at = M;
-  put($('manyLeft'), p ? `<div id="manyFace"><img alt="Wzór" draggable="false"></div><p><b>Wzór: ${esc(p.name)}</b><br><span class="dim">${esc(hasLook(p) ? fixWords({ light: p.light, color: p.color }) : 'Bez korekty, tak jak na dysku')}</span></p><div class="twin"><button id="faceFix" class="soft" title="Otwórz wzór w Korekcie">Popraw wzór</button><button id="faceDrop" class="soft" title="Potem wskażesz inne zdjęcie">Usuń wzór</button></div>` : '<div class="why"><h3>Najpierw wskaż wzór</h3><p class="dim">To zdjęcie, które ma już taki wygląd, jaki lubisz: jasność, barwę i styl.</p></div>');
+  put($('manyLeft'), p ? `<div id="manyFace"><img alt="Wzór" draggable="false"></div><p><b>Wzór: ${esc(p.name)}</b><br><span class="dim">${esc(hasLook(p) ? fixWords({ light: p.light, color: p.color, effects: p.effects }) : 'Bez korekty, tak jak na dysku')}</span></p><div class="twin"><button id="faceFix" class="soft" title="Otwórz wzór w Korekcie">Popraw wzór</button><button id="faceDrop" class="soft" title="Potem wskażesz inne zdjęcie">Usuń wzór</button></div>` : '<div class="why"><h3>Najpierw wskaż wzór</h3><p class="dim">To zdjęcie, które ma już taki wygląd, jaki lubisz: jasność, barwę i styl.</p></div>');
   if (!p) return;
   try {
-    const b = await invoke('edit_view', { turn: S.turn, id: p.id, edit: { crop: S.edits[p.id]?.crop ?? null, light: p.light, color: p.color } });
+    const b = await invoke('edit_view', { turn: S.turn, id: p.id, edit: { crop: S.edits[p.id]?.crop ?? null, light: p.light, color: p.color, ...fxFor(p.id, p.effects) } });
     if (M !== at || M.pattern !== p) return;
     if (M.face) URL.revokeObjectURL(M.face);
     M.face = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' }));
@@ -335,7 +335,7 @@ async function drawFace() {
 }
 function choosePattern(id) {
   const e = S.edits[id];
-  setPattern(id, hasLook(e) ? { light: e.light, color: e.color } : null);
+  setPattern(id, hasLook(e) ? { light: e.light, color: e.color, effects: e.effects } : null);
   M.pattern = patternOf(); M.looks.clear(); M.said = '';
   gather();
 }
@@ -434,7 +434,7 @@ function drawSign() {
 /** Pole zdjęcia ma dokładnie jego kształt, więc położenie znaku liczy się od jego brzegów. */
 function fitSign() {
   if (M.cur == null) return;
-  const st = $('signStage'), q = aspect(M.cur), h = Math.min(st.clientHeight, st.clientWidth / q);
+  const st = $('signStage'), q = photoAspect(M.cur), h = Math.min(st.clientHeight, st.clientWidth / q);
   Object.assign($('signPhoto').style, { width: h * q + 'px', height: h + 'px' });
 }
 /** Kroje, które ma każdy Windows, i krój programu. */
@@ -605,7 +605,7 @@ $('many').addEventListener('click', e => {
   else if (b.id === 'manyClear') clearMany();
   else if (b.id === 'manyGo') applyMany();
   else if (b.id === 'manyCancel') closeMany();
-  else if (b.id === 'faceFix') { const { id } = M.pattern; const { light, color } = M.pattern; closeMany(); openLight(id, 'light', { light, color }); }
+  else if (b.id === 'faceFix') { const { id } = M.pattern; const { light, color, effects } = M.pattern; closeMany(); openLight(id, 'light', { light, color, effects }); }
   else if (b.id === 'faceDrop') { setPattern(null); M.pattern = null; M.looks.clear(); M.said = ''; gather(); }
 });
 document.addEventListener('keydown', e => {

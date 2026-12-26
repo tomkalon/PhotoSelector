@@ -1,0 +1,305 @@
+//! Pliki efektów (`.psfx`) i presetów (`.pspreset`). To zwykły JSON z ustawieniami, bez żadnego kodu.
+//!
+//! Efekt to jedno ustawienie, na przykład własne ziarno. Preset łączy kolor z efektami, a gdy używa stylu z pliku LUT,
+//! niesie go w sobie, więc działa też na innym komputerze.
+use crate::color::{Color, Cube, Luts, OWN, STYLES};
+use crate::effect::{Effects, NAMES};
+use crate::lock;
+use crate::shelf::Shelf;
+use crate::store::Store;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Effect,
+    Preset,
+}
+pub const EFFECT: &str = "psfx";
+pub const PRESET: &str = "pspreset";
+/// Podnieść, gdy starszy program nie poradzi sobie z nowym plikiem.
+const VERSION: u32 = 1;
+/// Preset może zawierać cały plik LUT.
+const MOST: u64 = 32_000_000;
+
+impl Kind {
+    pub fn ext(self) -> &'static str {
+        match self {
+            Self::Effect => EFFECT,
+            Self::Preset => PRESET,
+        }
+    }
+    fn format(self) -> &'static str {
+        match self {
+            Self::Effect => "photoselector-effect",
+            Self::Preset => "photoselector-preset",
+        }
+    }
+}
+
+/// Zawartość pliku.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Look {
+    pub color: Color,
+    pub effects: Effects,
+    /// Treść pliku LUT, którego używa kolor.
+    #[serde(skip)]
+    pub lut: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Out<'a> {
+    format: &'a str,
+    version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color: Option<&'a Color>,
+    effects: Map<String, Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lut: Option<&'a str>,
+}
+#[derive(Deserialize)]
+struct In {
+    format: String,
+    version: u32,
+    #[serde(default)]
+    color: Color,
+    #[serde(default)]
+    effects: Map<String, Value>,
+    #[serde(default)]
+    lut: Option<String>,
+}
+
+/// Ustawienia bez numeru zdjęcia i układu: każde zdjęcie ma dostać własny.
+fn plain(e: &Effects) -> Result<Map<String, Value>, String> {
+    let Value::Object(mut all) = serde_json::to_value(e).map_err(|e| e.to_string())? else { return Ok(Map::new()) };
+    all.remove("seed");
+    for v in all.values_mut().filter_map(Value::as_object_mut) {
+        v.remove("layout");
+    }
+    Ok(all)
+}
+
+impl Look {
+    pub fn to_bytes(&self, kind: Kind) -> Result<Vec<u8>, String> {
+        if !self.color.valid() || !self.effects.valid() {
+            return Err("Nieprawidłowe ustawienia korekty".into());
+        }
+        let effects = plain(&self.effects)?;
+        if kind == Kind::Effect && effects.len() != 1 {
+            return Err("Plik efektu zawiera dokładnie jeden efekt.".into());
+        }
+        let preset = kind == Kind::Preset;
+        serde_json::to_vec_pretty(&Out {
+            format: kind.format(),
+            version: VERSION,
+            color: preset.then_some(&self.color),
+            effects,
+            lut: self.lut.as_deref().filter(|_| preset && self.color.style.starts_with(OWN)),
+        })
+        .map_err(|e| e.to_string())
+    }
+    /// Czyta i sprawdza plik. Drugi wynik to nazwy efektów, których ten program nie zna albo nie rozumie.
+    pub fn read(kind: Kind, data: &[u8]) -> Result<(Self, Vec<String>), String> {
+        let other = || match kind {
+            Kind::Effect => "To nie jest plik efektu PhotoSelectora albo jest uszkodzony.".to_string(),
+            Kind::Preset => "To nie jest plik presetu PhotoSelectora albo jest uszkodzony.".to_string(),
+        };
+        // niektóre edytory dopisują na początku znak kolejności bajtów
+        let f: In = serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data)).map_err(|_| other())?;
+        if f.format != kind.format() {
+            return Err(other());
+        }
+        if f.version > VERSION {
+            return Err("Ten plik zapisała nowsza wersja programu. Najpierw zaktualizuj PhotoSelector.".into());
+        }
+        let (mut good, mut skipped) = (Map::new(), Vec::new());
+        for (name, v) in f.effects {
+            let one = Map::from_iter([(name.clone(), v.clone())]);
+            if NAMES.contains(&name.as_str()) && serde_json::from_value::<Effects>(Value::Object(one)).is_ok_and(|e| e.valid()) {
+                good.insert(name, v);
+            } else {
+                skipped.push(name.chars().take(40).collect());
+            }
+        }
+        let effects: Effects = serde_json::from_value(Value::Object(good)).map_err(|_| other())?;
+        let mut look = Self { color: f.color, effects, lut: f.lut };
+        if kind == Kind::Effect {
+            look.color = Color::default();
+            look.lut = None;
+            if plain(&look.effects)?.len() != 1 {
+                return Err(if skipped.is_empty() { other() } else { "Ten program nie zna efektu z tego pliku.".into() });
+            }
+        }
+        if !look.color.valid() {
+            return Err(other());
+        }
+        let own = look.color.style.starts_with(OWN);
+        if !own && !look.color.style.is_empty() && !STYLES.contains(&look.color.style.as_str()) {
+            return Err("Ten program nie zna stylu z tego pliku.".into());
+        }
+        if let Some(t) = look.lut.as_deref().filter(|_| own) {
+            Cube::parse(t)?;
+        }
+        if !own {
+            look.lut = None;
+        }
+        Ok((look, skipped))
+    }
+    /// Styl z pliku LUT: ten, który preset niesie w sobie, a gdy go nie ma, wczytany wcześniej do programu.
+    pub fn cube(&self, luts: &Luts) -> Result<Option<Arc<Cube>>, String> {
+        match &self.lut {
+            Some(t) => Ok(Some(Arc::new(Cube::parse(t)?))),
+            None => luts.of(&self.color),
+        }
+    }
+}
+
+/// Efekty i presety zapisane w danych programu.
+pub struct Presets {
+    effects: Shelf,
+    presets: Shelf,
+    /// Zapis i podmiana pliku o tej samej nazwie.
+    one: Mutex<()>,
+}
+
+impl Presets {
+    pub fn new(store: &Store) -> Self {
+        Self { effects: Shelf::new(store.effects_dir(), EFFECT, "efektu"), presets: Shelf::new(store.presets_dir(), PRESET, "presetu"), one: Mutex::default() }
+    }
+    fn shelf(&self, kind: Kind) -> &Shelf {
+        match kind {
+            Kind::Effect => &self.effects,
+            Kind::Preset => &self.presets,
+        }
+    }
+    pub fn list(&self, kind: Kind) -> Vec<String> {
+        self.shelf(kind).list()
+    }
+    pub fn get(&self, kind: Kind, name: &str) -> Result<Look, String> {
+        let data = std::fs::read(self.shelf(kind).path(name)?).map_err(|e| format!("Nie udało się odczytać pliku: {e}"))?;
+        Look::read(kind, &data).map(|r| r.0)
+    }
+    /// Sprawdza plik i kopiuje go do danych programu. Zwraca nazwę i pominięte efekty.
+    pub fn add(&self, kind: Kind, path: &Path) -> Result<(String, Vec<String>), String> {
+        let e = |e: std::io::Error| format!("Nie udało się odczytać pliku: {e}");
+        if std::fs::metadata(path).map_err(e)?.len() > MOST {
+            return Err("Ten plik jest za duży.".into());
+        }
+        let data = std::fs::read(path).map_err(e)?;
+        let (_, skipped) = Look::read(kind, &data)?;
+        let _one = lock(&self.one);
+        Ok((
+            self.shelf(kind).add(&path.file_stem().unwrap_or_default().to_string_lossy(), if kind == Kind::Effect { "Efekt" } else { "Preset" }, &data)?,
+            skipped,
+        ))
+    }
+    /// Zapisuje plik we wskazanym miejscu i kopię w danych programu. `again`: użytkownik zgodził się zastąpić plik o tej nazwie.
+    pub fn save(&self, kind: Kind, path: &Path, look: &Look, again: bool) -> Result<String, String> {
+        let data = look.to_bytes(kind)?;
+        // to, co zapisujemy, musi dać się potem wczytać
+        Look::read(kind, &data)?;
+        crate::store::write(path, &data).map_err(|e| format!("Nie udało się zapisać pliku: {e}"))?;
+        let _one = lock(&self.one);
+        let (name, shelf) = (path.file_stem().unwrap_or_default().to_string_lossy(), self.shelf(kind));
+        if again && let Some(old) = shelf.list().into_iter().find(|n| n.to_lowercase() == name.to_lowercase()) {
+            shelf.write(&old, &data)?;
+            return Ok(old);
+        }
+        shelf.add(&name, if kind == Kind::Effect { "Efekt" } else { "Preset" }, &data)
+    }
+    /// Przenosi plik z danych programu do Kosza Windows. Ostatnie usunięcie da się cofnąć.
+    pub fn remove(&self, kind: Kind, name: &str) -> Result<(), String> {
+        self.shelf(kind).remove(name)
+    }
+    pub fn undo(&self, kind: Kind, name: &str) -> Result<String, String> {
+        self.shelf(kind).undo(name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::effect::{Frame, Grain, GrainKind, Paper};
+
+    fn look() -> Look {
+        Look {
+            color: Color { style: "retro".into(), power: 0.9, contrast: -0.2, ..Color::default() },
+            effects: Effects {
+                seed: 77,
+                grain: Some(Grain { kind: GrainKind::Coarse, amount: 0.4, size: 0.3 }),
+                paper: Some(Paper { layout: 5, ..Paper::default() }),
+                ..Effects::default()
+            },
+            lut: None,
+        }
+    }
+    const CUBE: &str = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
+
+    #[test]
+    fn a_preset_survives_the_file_without_the_layout_of_one_photo() {
+        let l = look();
+        let data = l.to_bytes(Kind::Preset).unwrap();
+        let (back, skipped) = Look::read(Kind::Preset, &data).unwrap();
+        assert!(skipped.is_empty());
+        let clean = Effects { seed: 0, paper: Some(Paper::default()), ..l.effects };
+        assert_eq!(back, Look { effects: clean, ..l.clone() });
+        let text = String::from_utf8(data).unwrap();
+        assert!(!text.contains("seed") && !text.contains("layout") && !text.contains("lut"), "{text}");
+        // efekt to dokładnie jedno ustawienie i nie zmienia koloru
+        assert!(l.to_bytes(Kind::Effect).is_err());
+        let one = Look { effects: Effects { frame: Some(Frame::default()), ..Effects::default() }, ..l };
+        let (back, _) = Look::read(Kind::Effect, &one.to_bytes(Kind::Effect).unwrap()).unwrap();
+        assert_eq!((back.color, back.effects), (Color::default(), one.effects));
+    }
+
+    #[test]
+    fn a_preset_carries_its_own_lut() {
+        let own = Look { color: Color { style: "lut:Moja".into(), ..Color::default() }, lut: Some(CUBE.into()), ..Look::default() };
+        let (back, _) = Look::read(Kind::Preset, &own.to_bytes(Kind::Preset).unwrap()).unwrap();
+        assert_eq!(back, own);
+        let bad = Look { lut: Some("LUT_3D_SIZE 2\n".into()), ..own };
+        assert!(Look::read(Kind::Preset, &bad.to_bytes(Kind::Preset).unwrap()).is_err());
+        // LUT, którego nikt nie używa, nie trafia do pliku
+        let none = Look { lut: Some(CUBE.into()), ..look() };
+        assert!(!String::from_utf8(none.to_bytes(Kind::Preset).unwrap()).unwrap().contains("LUT_3D"));
+    }
+
+    #[test]
+    fn foreign_and_broken_files_are_refused() {
+        let read = |t: &str| Look::read(Kind::Preset, t.as_bytes());
+        for bad in ["", "{}", "[]", "{", r#"{"format":"inny","version":1}"#, r#"{"format":"photoselector-effect","version":1,"effects":{"grain":{}}}"#] {
+            assert!(read(bad).err().unwrap().contains("nie jest plik presetu"), "{bad}");
+        }
+        assert!(read(r#"{"format":"photoselector-preset","version":2}"#).err().unwrap().contains("nowsza wersja"));
+        assert!(read(r#"{"format":"photoselector-preset","version":1,"color":{"warm":9}}"#).is_err());
+        assert!(read(r#"{"format":"photoselector-preset","version":1,"color":{"style":"obcy"}}"#).err().unwrap().contains("nie zna stylu"));
+        // nieznany efekt i złe ustawienie nie psują reszty
+        let (l, skipped) = read("\u{feff}{\"format\":\"photoselector-preset\",\"version\":1,\"effects\":{\"grain\":{\"size\":0.2},\"hologram\":{},\"dust\":{\"amount\":7},\"leak\":{\"kind\":\"zielony\"}}}").unwrap();
+        assert!(l.effects.grain.is_some_and(|g| g.size == 0.2) && l.effects.dust.is_none() && l.effects.leak.is_none());
+        assert_eq!(skipped, ["dust", "hologram", "leak"]);
+        assert!(
+            Look::read(Kind::Effect, br#"{"format":"photoselector-effect","version":1,"effects":{"hologram":{}}}"#).err().unwrap().contains("nie zna efektu")
+        );
+    }
+
+    #[test]
+    fn files_stay_in_program_data() {
+        let dir = std::env::temp_dir().join(format!("photoselector-presety-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::new(dir.join("dane")).unwrap();
+        let p = Presets::new(&store);
+        let at = dir.join("Mój.pspreset");
+        assert_eq!(p.save(Kind::Preset, &at, &look(), false).unwrap(), "Mój");
+        assert_eq!(p.add(Kind::Preset, &at).unwrap(), ("Mój".to_string(), vec![]));
+        // zastąpiony plik zmienia też to, co jest w programie, a inny o tej samej nazwie dostaje numer
+        let new = Look { effects: Effects::default(), ..look() };
+        assert_eq!(p.save(Kind::Preset, &at, &new, true).unwrap(), "Mój");
+        assert_eq!((p.list(Kind::Preset), p.get(Kind::Preset, "Mój").unwrap()), (vec!["Mój".to_string()], new));
+        assert_eq!(p.save(Kind::Preset, &at, &look(), false).unwrap(), "Mój (2)");
+        assert!(p.list(Kind::Effect).is_empty() && p.get(Kind::Preset, "..\\Mój").is_err() && p.add(Kind::Effect, &at).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

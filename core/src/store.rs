@@ -210,6 +210,8 @@ impl Store {
         std::fs::create_dir_all(dir.join("marks"))?;
         std::fs::create_dir_all(dir.join("luts"))?;
         std::fs::create_dir_all(dir.join("signs"))?;
+        std::fs::create_dir_all(dir.join("effects"))?;
+        std::fs::create_dir_all(dir.join("presets"))?;
         Ok(Self { dir, busy: Mutex::default(), done: Condvar::new(), views: AtomicU64::new(0), edits: Mutex::default() })
     }
     fn cache(&self) -> PathBuf {
@@ -383,11 +385,12 @@ impl Store {
         };
         copy().map(|()| to.clone()).map_err(|e| format!("Nie udało się zrobić kopii oznaczeń: {e}"))
     }
-    /// To samo razem ze stylami i znakami, które wczytanie kopii danych mogłoby zastąpić.
+    /// To samo razem ze stylami, znakami, efektami i presetami, które wczytanie kopii danych mogłoby zastąpić.
     pub fn backup_all(&self, version: &str) -> Result<PathBuf, String> {
         let to = self.backup(version)?;
         let copy = || -> std::io::Result<()> {
-            for (dir, ext) in [("luts", crate::color::EXT), ("signs", crate::sign::EXT)] {
+            for (dir, ext) in [("luts", crate::color::EXT), ("signs", crate::sign::EXT), ("effects", crate::preset::EFFECT), ("presets", crate::preset::PRESET)]
+            {
                 std::fs::create_dir_all(to.join(dir))?;
                 for path in crate::shelf::files(&self.dir.join(dir), ext).into_values() {
                     std::fs::copy(&path, to.join(dir).join(path.file_name().unwrap_or_default()))?;
@@ -405,6 +408,12 @@ impl Store {
     }
     pub(crate) fn signs_dir(&self) -> PathBuf {
         self.dir.join("signs")
+    }
+    pub(crate) fn effects_dir(&self) -> PathBuf {
+        self.dir.join("effects")
+    }
+    pub(crate) fn presets_dir(&self) -> PathBuf {
+        self.dir.join("presets")
     }
     pub(crate) fn marks_dir(&self) -> PathBuf {
         self.dir.join("marks")

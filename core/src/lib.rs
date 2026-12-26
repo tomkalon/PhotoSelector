@@ -6,12 +6,14 @@ pub mod backup;
 pub mod color;
 pub mod crop;
 pub mod edit;
+pub mod effect;
 pub mod faces;
 pub mod library;
 pub mod light;
 pub mod meta;
 pub mod moves;
 pub mod pattern;
+pub mod preset;
 pub mod scan;
 pub mod series;
 pub mod shelf;
@@ -21,7 +23,7 @@ pub mod transfer;
 pub mod trashing;
 
 /// Obraz w pamięci, używany też przez okno programu.
-pub use image::RgbImage;
+pub use image::{Rgb, RgbImage, imageops};
 
 /// Blokada także po awarii innego wątku: dane pod nią są zawsze w całości stare albo nowe.
 pub fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {

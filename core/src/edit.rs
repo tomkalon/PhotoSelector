@@ -1,8 +1,9 @@
-//! Poprawka zdjęcia: kadr, światło, kolor i znak wodny razem. Dopóki użytkownik jej nie zatwierdzi, plik zdjęcia się nie zmienia.
+//! Poprawka zdjęcia: kadr, światło, kolor, efekty i znak wodny razem. Dopóki użytkownik jej nie zatwierdzi, plik zdjęcia się nie zmienia.
 use crate::analyze;
 use crate::color::{Color, Cube};
 use crate::crop::{self, Crop};
-use crate::light::{self, Light};
+use crate::effect::Effects;
+use crate::light::{self, Around, Light};
 use crate::meta;
 use crate::scan::FileRef;
 use crate::sign::Sign;
@@ -15,13 +16,16 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// Najpierw kadr, potem światło i kolor, więc winieta układa się do gotowego kształtu. Znak na końcu, bez zmiany kolorów.
+/// Najpierw kadr, potem światło i kolor, więc winieta układa się do gotowego kształtu. Znak na końcu,
+/// na samym zdjęciu, a nie na ramce, bez zmiany kolorów.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Edit {
     pub crop: Option<Crop>,
     pub light: Light,
     pub color: Color,
+    #[serde(skip_serializing_if = "Effects::is_none")]
+    pub effects: Effects,
     pub sign: Option<Sign>,
     /// Kadr albo wygląd dobrał program dla wielu zdjęć naraz, więc następne dobieranie może je zastąpić.
     pub auto_crop: bool,
@@ -38,7 +42,11 @@ pub struct Kit {
 impl Edit {
     /// Czy poprawka w ogóle coś zmienia.
     pub fn is_none(&self) -> bool {
-        self.crop.is_none_or(|c| c == Crop::FULL) && self.light == Light::default() && self.color.grade(None).is_none() && self.sign.is_none()
+        self.crop.is_none_or(|c| c == Crop::FULL)
+            && self.light == Light::default()
+            && self.color.grade(None).is_none()
+            && self.effects.is_none()
+            && self.sign.is_none()
     }
     /// Znacznik ustawień, nigdy zero. Obraz z innymi ustawieniami ma mieć inny adres.
     pub fn stamp(&self) -> u32 {
@@ -52,7 +60,7 @@ impl Edit {
         let fair = |c: &Crop| {
             [c.angle, c.x, c.y, c.w, c.h].iter().all(|v| v.is_finite()) && c.angle.abs() <= 45.0 && c.w > 0.0 && c.h > 0.0 && c.w <= 1.5 && c.h <= 1.5
         };
-        self.light.valid() && self.color.valid() && self.crop.as_ref().is_none_or(fair) && self.sign.as_ref().is_none_or(Sign::valid)
+        self.light.valid() && self.color.valid() && self.effects.valid() && self.crop.as_ref().is_none_or(fair) && self.sign.as_ref().is_none_or(Sign::valid)
     }
     /// Zdjęcie po poprawce, w dowolnym rozmiarze.
     pub fn apply(&self, img: RgbImage, kit: &Kit) -> Result<RgbImage, String> {
@@ -60,11 +68,28 @@ impl Edit {
             Some(c) => crop::cut(&img, c)?,
             None => img,
         };
-        light::develop(&mut img, &self.light, &self.color.grade(kit.lut.as_deref()));
-        if let (Some(s), Some(m)) = (&self.sign, &kit.sign) {
+        let size = img.dimensions();
+        img = self.look(img, kit.lut.as_deref(), None, 1.0);
+        let (Some(s), Some(m)) = (&self.sign, &kit.sign) else { return Ok(img) };
+        let [left, top, ..] = self.effects.margins(size.0, size.1);
+        if img.dimensions() == size {
             s.draw(&mut img, m)?;
+        } else {
+            let mut photo = image::imageops::crop_imm(&img, left, top, size.0, size.1).to_image();
+            s.draw(&mut photo, m)?;
+            image::imageops::replace(&mut img, &photo, left.into(), top.into());
         }
         Ok(img)
+    }
+    /// Światło, kolor i efekty na gotowym kadrze. `map` to mapa okolicy tego kadru, jeśli już jest,
+    /// a `zoom` większy niż 1 oznacza, że obraz jest wycinkiem zdjęcia.
+    pub fn look(&self, mut img: RgbImage, lut: Option<&Cube>, map: Option<&Around>, zoom: f32) -> RgbImage {
+        let grade = self.color.grade(lut);
+        // poświata zmienia jasne miejsca, a światło ma być takie samo z nią i bez niej
+        let own = (self.effects.glow.is_some() && map.is_none() && (self.light != Light::default() || self.color.clarity != 0.0)).then(|| Around::new(&img));
+        self.effects.glow(&mut img);
+        light::develop_with(&mut img, &self.light, &grade, map.or(own.as_ref()));
+        self.effects.finish(img, zoom)
     }
     /// Gotowy plik JPG w pełnej rozdzielczości.
     fn render(&self, path: &Path, kit: &Kit) -> Result<Vec<u8>, String> {
@@ -210,6 +235,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effect::{Frame, FrameKind, Grain};
 
     #[test]
     fn edits_follow_the_file_and_forget_a_changed_one() {
@@ -228,13 +254,31 @@ mod tests {
         assert!(Edit { color: Color { style: "warm".into(), power: 0.0, ..Color::default() }, ..Edit::default() }.is_none());
         store.carry((&root.join("a.jpg"), 1), (other, 7), 5, false);
         assert_eq!(store.edit(root, &file("a.jpg", 1)), None);
-        assert_eq!(store.edit(Path::new("C:\\inne"), &file("a.jpg", 7)), Some(warm));
+        assert_eq!(store.edit(Path::new("C:\\inne"), &file("a.jpg", 7)), Some(warm.clone()));
         store.keep_edits(Path::new("C:\\Inne"), &[(file("A.jpg", 7), None)]).unwrap();
         assert!(store.edits().unwrap().is_empty());
+        // same efekty też są poprawką
+        let fx = Edit { effects: Effects { seed: 3, grain: Some(Grain::default()), ..Effects::default() }, ..Edit::default() };
+        assert!(!fx.is_none() && serde_json::from_str::<Edit>(&serde_json::to_string(&fx).unwrap()).unwrap() == fx);
+        assert!(!serde_json::to_string(&warm).unwrap().contains("effects"));
         // uszkodzonego pliku nikt nie nadpisze
         std::fs::write(dir.join(FILE), "{").unwrap();
         store.forget_edits();
         assert!(store.keep_edits(root, &[(file("a.jpg", 1), None)]).is_err() && std::fs::read(dir.join(FILE)).unwrap() == b"{");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_sign_stays_on_the_photo_and_not_on_the_frame() {
+        let kit = Kit { sign: Some(Arc::new(RgbaImage::from_pixel(20, 10, image::Rgba([255, 0, 0, 255])))), lut: None };
+        let sign = Some(Sign { name: "x".into(), x: 1.0, y: 1.0, size: 0.2, power: 1.0, back: Default::default() });
+        let plain = Edit { sign, ..Edit::default() };
+        let framed = Edit { effects: Effects { frame: Some(Frame { kind: FrameKind::Instant, ..Frame::default() }), ..Effects::default() }, ..plain.clone() };
+        let src = || RgbImage::from_pixel(300, 200, image::Rgb([90; 3]));
+        let (a, b) = (plain.apply(src(), &kit).unwrap(), framed.apply(src(), &kit).unwrap());
+        let [l, t, r, low] = framed.effects.margins(300, 200);
+        assert_eq!(b.dimensions(), (300 + l + r, 200 + t + low));
+        let red = |i: &RgbImage| i.enumerate_pixels().filter(|(_, _, p)| p.0 == [255, 0, 0]).map(|(x, y, _)| (x, y)).min();
+        assert_eq!(red(&a).map(|(x, y)| (x + l, y + t)), red(&b));
     }
 }
