@@ -1,8 +1,8 @@
 //! Poprawki, które czekają na zatwierdzenie: zapamiętanie, pokazanie na zdjęciach, zapis wielu naraz i dopasowanie do wzoru.
-use crate::{App, Shared, append, jpg, log};
+use crate::{App, Shared, append, jpg, log, recipe::Source};
 use photoselector_core::{
     analyze,
-    color::Color,
+    color::{Color, Pair},
     edit::{Edit, Kit},
     effect::Effects,
     export::Format,
@@ -90,20 +90,20 @@ pub fn of(app: &App, turn: u64, id: usize) -> Option<Edit> {
 }
 
 /// Styl i znak wodny z poprawki.
-fn kit(app: &App, e: &Edit) -> Result<Kit, String> {
-    Ok(Kit { lut: app.luts.of(&e.color)?, sign: e.sign.as_ref().map(|s| app.signs.get(&s.name, s.back)).transpose()? })
+pub fn kit(app: &App, e: &Edit) -> Result<Kit, String> {
+    Ok(Kit { luts: app.luts.of(&e.color)?, sign: e.sign.as_ref().map(|s| app.signs.get(&s.name, s.back)).transpose()? })
 }
 
 /// Gotowy obraz z poprawką. `full`: w jakości zapisu, do oglądania w skali 100%.
 pub fn show(app: &App, bytes: &[u8], mut e: Edit, full: bool) -> Result<Vec<u8>, String> {
     // usunięty styl albo znak nie może zabrać podglądu; o braku powie dopiero zapis
-    let kit = Kit {
-        lut: app.luts.of(&e.color).unwrap_or_else(|_| {
-            e.color.style.clear();
+    let some = |style: &mut String| {
+        app.luts.one(style).unwrap_or_else(|_| {
+            style.clear();
             None
-        }),
-        sign: e.sign.as_ref().and_then(|s| app.signs.get(&s.name, s.back).ok()),
+        })
     };
+    let kit = Kit { luts: Pair(some(&mut e.color.style), some(&mut e.color.second)), sign: e.sign.as_ref().and_then(|s| app.signs.get(&s.name, s.back).ok()) };
     let (img, icc) = analyze::upright(bytes)?;
     let img = e.apply(img, &kit)?;
     if full { analyze::encode_copy(&img, icc.as_deref(), None) } else { analyze::encode_live(&img, icc.as_deref()) }
@@ -123,6 +123,17 @@ pub struct Exported {
     size: (u32, u32),
 }
 
+/// Zdjęcie, na które trzeba nałożyć poprawkę: plik ujęcia albo oryginał kopii.
+fn source(app: &App, root: &Path, file: &FileRef, edit: &Edit) -> Result<PathBuf, String> {
+    if !edit.origin {
+        return Ok(root.join(&file.rel));
+    }
+    app.original(root, file).map(|(root, file)| root.join(file.rel)).ok_or_else(|| {
+        let name = app.recipe(root, file).map(|r| format!(" ({})", r.name)).unwrap_or_default();
+        format!("Nie ma już oryginału tego zdjęcia{name}, więc tych ustawień nie da się zapisać w pliku.")
+    })
+}
+
 /// Pyta o miejsce i zapisuje tam plik na stronę internetową. Zdjęcie i biblioteka się nie zmieniają, a bez
 /// wybranego miejsca nie dzieje się nic.
 #[tauri::command(async)]
@@ -140,7 +151,11 @@ pub fn export(turn: u64, id: usize, edit: Edit, format: Format, side: u32, app: 
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     let Some(to) = dialog.set_file_name(format!("{name}.{ext}")).save_file() else { return Ok(None) };
     let to = with_ext(to, ext)?;
-    let ready = edit.export(&path, &kit, format, side)?;
+    let ready = match app.recipe(&root, &file) {
+        // kopia nie ma już przezroczystych miejsc, ale jej przepis wie, gdzie były
+        Some(r) if !edit.origin => r.export(&edit, &path, &kit, format, side)?,
+        _ => edit.export(&source(&app, &root, &file, &edit)?, &kit, format, side)?,
+    };
     ready.save(&to)?;
     log::write("ZAPIS", &format!("{} na stronę: {}", file.rel, to.display()));
     if let Some(dir) = to.parent() {
@@ -174,11 +189,12 @@ pub fn edit_view(turn: u64, id: usize, edit: Edit, app: Shared) -> Result<tauri:
         return Err("Nieprawidłowe ustawienia korekty".into());
     }
     let (root, file) = jpg(&app, turn, id)?;
-    Ok(tauri::ipc::Response::new(show(&app, &app.store.small(&root, &file)?, edit, false)?))
+    let (root, file, edit) = app.seen(root, file, Some(edit));
+    let small = app.store.small(&root, &file)?;
+    Ok(tauri::ipc::Response::new(edit.map_or(Ok(small.clone()), |e| show(&app, &small, e, false))?))
 }
 
-fn measure(app: &App, turn: u64, id: usize) -> Result<Arc<Measure>, String> {
-    let (root, file) = jpg(app, turn, id)?;
+fn measure(app: &App, (root, file, _): Source) -> Result<Arc<Measure>, String> {
     let key = app.store.stamp(&root, &file);
     if let Some(m) = lock(&app.edits.measures).get(&key) {
         return Ok(m.clone());
@@ -193,18 +209,30 @@ fn measure(app: &App, turn: u64, id: usize) -> Result<Arc<Measure>, String> {
 }
 
 /// Ustawienia, z którymi podane zdjęcia wyglądają jak wzór `id`. Zdjęcie, którego nie da się odczytać, nie dostaje żadnych.
+/// `work`: kopie, których ustawienia dotyczą oryginału, na przykład otwarta teraz w Korekcie.
 #[tauri::command(async)]
-pub fn match_plan(turn: u64, id: usize, look: Look, ids: Vec<usize>, parts: Parts, power: f32, app: Shared) -> Result<Vec<Option<Look>>, String> {
+#[allow(clippy::too_many_arguments)] // to pola wysyłane z okna
+pub fn match_plan(
+    turn: u64,
+    id: usize,
+    look: Look,
+    ids: Vec<usize>,
+    parts: Parts,
+    power: f32,
+    work: Option<Vec<usize>>,
+    app: Shared,
+) -> Result<Vec<Option<Look>>, String> {
     if !look.light.valid() || !look.color.valid() || !power.is_finite() {
         return Err("Nieprawidłowe ustawienia wzoru".into());
     }
-    let model = measure(&app, turn, id)?;
     let app: &App = &app;
+    let from = |x: usize| if work.as_ref().is_some_and(|w| w.contains(&x)) { app.work(turn, x) } else { app.shown(turn, x) };
+    let model = measure(app, from(id)?)?;
     Ok(app.thumb_pool.install(|| {
         ids.into_par_iter()
             .with_max_len(1)
             .map(|x| {
-                let m = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| measure(app, turn, x))).unwrap_or_else(|_| Err("uszkodzony plik".into()));
+                let m = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| measure(app, from(x)?))).unwrap_or_else(|_| Err("uszkodzony plik".into()));
                 m.inspect_err(|e| log::write("BŁĄD", &format!("dopasowanie do wzoru: {e}"))).ok().map(|m| pattern::fit(&model, &look, &m, &parts, power))
             })
             .collect()
@@ -227,9 +255,8 @@ pub fn approve(turn: u64, jobs: Vec<(usize, Edit)>, over: bool, app: Shared) -> 
     save(&app, turn, &jobs, over)
 }
 
-fn save(app: &App, turn: u64, jobs: &[(usize, Edit)], over: bool) -> Result<Vec<Outcome>, String> {
-    let _task = log::task(format!("zapis poprawek, zdjęć {}", jobs.len()));
-    let started = std::time::Instant::now();
+/// Kilka zdjęć naraz, z postępem i przyciskiem „Przerwij”. Wynik to miejsce na liście i to, co wyszło, w kolejności listy.
+pub fn crew<J: Sync, T: Send>(app: &App, jobs: &[J], f: impl Fn(&J) -> Result<T, String> + Sync) -> Vec<(usize, Result<T, String>)> {
     let e = &app.edits;
     e.done.store(0, Ordering::SeqCst);
     e.total.store(jobs.len(), Ordering::SeqCst);
@@ -240,24 +267,35 @@ fn save(app: &App, turn: u64, jobs: &[(usize, Edit)], over: bool) -> Result<Vec<
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
-                while !e.stop.load(Ordering::SeqCst)
-                    && let Some((id, edit)) = jobs.get(next.fetch_add(1, Ordering::SeqCst))
-                {
-                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| one(app, turn, *id, edit, over)))
+                while !e.stop.load(Ordering::SeqCst) {
+                    let i = next.fetch_add(1, Ordering::SeqCst);
+                    let Some(j) = jobs.get(i) else { break };
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(j)))
                         .unwrap_or_else(|_| Err("Nie udało się zapisać zdjęcia: uszkodzony plik".into()));
-                    if let Err(e) = &r {
-                        log::write("BŁĄD", &format!("zapis poprawki: {e}"));
-                    }
-                    lock(&out).push(match r {
-                        Ok((rel, shot)) => Outcome { id: *id, rel, shot: Some(shot), error: None },
-                        Err(e) => Outcome { id: *id, rel: String::new(), shot: None, error: Some(e) },
-                    });
+                    lock(&out).push((i, r));
                     e.done.fetch_add(1, Ordering::SeqCst);
                 }
             });
         }
     });
-    let out = out.into_inner().unwrap_or_default();
+    let mut out = out.into_inner().unwrap_or_default();
+    out.sort_by_key(|x| x.0);
+    out
+}
+
+fn save(app: &App, turn: u64, jobs: &[(usize, Edit)], over: bool) -> Result<Vec<Outcome>, String> {
+    let _task = log::task(format!("zapis poprawek, zdjęć {}", jobs.len()));
+    let started = std::time::Instant::now();
+    let out: Vec<Outcome> = crew(app, jobs, |(id, edit)| one(app, turn, *id, edit, over))
+        .into_iter()
+        .map(|(i, r)| match r {
+            Ok((rel, shot)) => Outcome { id: jobs[i].0, rel, shot: Some(shot), error: None },
+            Err(e) => {
+                log::write("BŁĄD", &format!("zapis poprawki: {e}"));
+                Outcome { id: jobs[i].0, rel: String::new(), shot: None, error: Some(e) }
+            }
+        })
+        .collect();
     log::write(
         "POPRAWKI",
         &format!(
@@ -277,23 +315,27 @@ fn one(app: &App, turn: u64, id: usize, edit: &Edit, over: bool) -> Result<(Stri
     }
     let kit = kit(app, edit)?;
     let (root, file) = jpg(app, turn, id)?;
-    let path = root.join(&file.rel);
+    let from = source(app, &root, &file, edit)?;
     let done = if over {
-        overwrite(app, &root, &file, id, edit, &kit)?
+        overwrite(app, &root, &file, id, edit, (&from, &kit))?
     } else {
-        let saved = append(app, root, edit.save(&path, &kit)?)?;
+        let saved = append(app, root.clone(), edit.save_near(&from, &root.join(&file.rel), &kit)?)?;
         (saved.rel, saved.shot)
     };
+    // oryginału szukamy potem w tym miejscu, także gdy kopia trafi do innego folderu
+    if let Some(r) = done.1.jpg.as_ref().filter(|_| !over || edit.origin).and_then(|f| app.recipe(&root, f)) {
+        app.store.saw_origin(&r.from, &from);
+    }
     // po nadpisaniu poprawka dotyczyłaby już poprawionego zdjęcia
     keep(app, turn, vec![(id, None)])?;
     Ok(done)
 }
 
-fn overwrite(app: &App, root: &Path, file: &FileRef, id: usize, edit: &Edit, kit: &Kit) -> Result<(String, Shot), String> {
+fn overwrite(app: &App, root: &Path, file: &FileRef, id: usize, edit: &Edit, (from, kit): (&Path, &Kit)) -> Result<(String, Shot), String> {
     let path = root.join(&file.rel);
     // ocena w tle nie może później wpisać wyniku starego pliku
     let before = lock(&app.project).as_ref().and_then(|p| p.info.get(id)?.clone()).ok_or("To zdjęcie nie ma jeszcze oceny. Spróbuj za chwilę.")?;
-    edit.overwrite(root, file, kit)?;
+    edit.overwrite_from(from, root, file, kit)?;
     // nowy plik to nowe zdjęcie: jego historia zaczyna się od zera
     if let Err(e) = app.store.keep_steps(root, file, Vec::new()) {
         log::write("BŁĄD", &e);
@@ -305,8 +347,8 @@ fn overwrite(app: &App, root: &Path, file: &FileRef, id: usize, edit: &Edit, kit
     let mut p = lock(&app.project);
     let p = p.as_mut().ok_or("Nie otwarto katalogu")?;
     let old = p.shots[id].clone();
-    let signed = photoselector_core::meta::read(&path).is_ok_and(|m| m.signed);
-    let shot = Shot { jpg: Some(new.clone()), signed, ..old.clone() };
+    let meta = photoselector_core::meta::read(&path).unwrap_or_default();
+    let shot = Shot { jpg: Some(new.clone()), signed: meta.signed, recipe: meta.recipe, ..old.clone() };
     Arc::make_mut(&mut p.shots)[id] = shot.clone();
     p.pairs.forget(id);
     match rated {
@@ -374,6 +416,21 @@ mod tests {
         store::{Mark, Store},
     };
 
+    fn open(app: &App, place: &Path) -> u64 {
+        let (shots, _) = scan::scan(place);
+        let info = shots.iter().map(|s| app.store.analysis(place, s.source()).ok()).collect();
+        *lock(&app.project) = Some(Project {
+            root: place.into(),
+            info,
+            edits: load(app, place, &shots).unwrap(),
+            shots: Arc::new(shots),
+            failed: Default::default(),
+            marks: Default::default(),
+            pairs: Default::default(),
+        });
+        app.turn.load(Ordering::SeqCst)
+    }
+
     #[test]
     fn many_edits_are_saved_at_once_and_stop_waiting() {
         let dir = std::env::temp_dir().join(format!("photoselector-app-poprawki-{}", std::process::id()));
@@ -385,21 +442,7 @@ mod tests {
             std::fs::write(place.join(format!("{n}.jpg")), analyze::encode_copy(&img, None, None).unwrap()).unwrap();
         }
         let app = App::new(Store::new(dir.join("dane")).unwrap(), 1, false).unwrap();
-        let open = |app: &App| {
-            let (shots, _) = scan::scan(&place);
-            let info = shots.iter().map(|s| app.store.analysis(&place, s.source()).ok()).collect();
-            *lock(&app.project) = Some(Project {
-                root: place.clone(),
-                info,
-                edits: load(app, &place, &shots).unwrap(),
-                shots: Arc::new(shots),
-                failed: Default::default(),
-                marks: Default::default(),
-                pairs: Default::default(),
-            });
-            app.turn.load(Ordering::SeqCst)
-        };
-        let turn = open(&app);
+        let turn = open(&app, &place);
         let light = Edit { light: Light { exposure: 0.8, ..Light::default() }, ..Edit::default() };
         let crop = Edit { crop: Some(Crop { w: 0.5, h: 0.5, ..Crop::FULL }), ..Edit::default() };
         keep(
@@ -409,7 +452,7 @@ mod tests {
         )
         .unwrap();
         // poprawki przeżywają ponowne otwarcie katalogu, a zdjęcie na dysku jest nietknięte
-        let turn = open(&app);
+        let turn = open(&app, &place);
         let waiting = |app: &App| {
             let mut v: Vec<usize> = lock(&app.project).as_ref().unwrap().edits.keys().copied().collect();
             v.sort_unstable();
@@ -450,6 +493,55 @@ mod tests {
         let mine: Vec<_> = trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path() == photoselector_core::trashing::long(&path)).collect();
         assert_eq!(mine.len(), 1);
         trash::os_limited::purge_all(mine).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn copies_can_be_changed_again_from_their_original() {
+        let dir = std::env::temp_dir().join(format!("photoselector-app-przepis-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let place = dir.join("Las");
+        std::fs::create_dir_all(&place).unwrap();
+        let img = RgbImage::from_raw(300, 200, (0..60_000u32).flat_map(|i| [(i % 300 / 2) as u8, (i / 300) as u8, 90]).collect()).unwrap();
+        std::fs::write(place.join("a.jpg"), analyze::encode_copy(&img, None, None).unwrap()).unwrap();
+        let app = App::new(Store::new(dir.join("dane")).unwrap(), 1, false).unwrap();
+        let turn = open(&app, &place);
+        let light = Light { exposure: 0.8, ..Light::default() };
+        let first = Edit { light, crop: Some(Crop { w: 0.5, h: 0.5, ..Crop::FULL }), ..Edit::default() };
+        let copy = save(&app, turn, &[(0, first.clone())], false).unwrap()[0].shot.clone().unwrap();
+        let (root, file, start) = app.work(turn, copy.id).unwrap();
+        // Korekta kopii zaczyna od jej ustawień na oryginale, a lista zdjęć nadal pokazuje sam plik
+        assert!(copy.recipe && file.rel == "a.jpg" && app.wide(&place, copy.jpg.as_ref().unwrap()) == Some([300, 200]));
+        assert_eq!(start, Some(Edit { origin: true, ..first.clone() }));
+        assert_eq!(app.shown(turn, copy.id).unwrap().1.rel, copy.jpg.as_ref().unwrap().rel);
+
+        // kopia kopii powstaje z oryginału, więc kadr nie nakłada się drugi raz
+        let more = Edit { light: Light { exposure: -0.4, ..light }, ..start.unwrap() };
+        keep(&app, turn, vec![(copy.id, Some(more.clone()))]).unwrap();
+        assert_eq!(app.shown(turn, copy.id).unwrap(), (root, file, Some(more.clone())));
+        let out = save(&app, turn, &[(copy.id, more.clone())], false).unwrap();
+        let second = out[0].shot.clone().unwrap_or_else(|| panic!("{:?}", out[0].error));
+        assert_eq!(out[0].rel, "a_korekta2.jpg");
+        assert_eq!(analyze::upright(&std::fs::read(place.join(&out[0].rel)).unwrap()).unwrap().0.dimensions(), (150, 100));
+
+        // bez pierwszej kopii i po przeniesieniu oryginału druga działa dalej
+        std::fs::remove_file(place.join(&copy.jpg.unwrap().rel)).unwrap();
+        let away = dir.join("b.jpg");
+        std::fs::rename(place.join("a.jpg"), &away).unwrap();
+        assert!(app.original(&place, second.jpg.as_ref().unwrap()).is_none());
+        let r = app.recipe(&place, second.jpg.as_ref().unwrap()).unwrap();
+        app.store.saw_origin(&r.from, &away);
+        assert_eq!(app.work(turn, second.id).unwrap().1.rel, "b.jpg");
+
+        // bez oryginału widać gotową kopię, a zapis mówi, czego brakuje, i niczego nie zmienia
+        std::fs::remove_file(&away).unwrap();
+        let (_, file, edit) = app.work(turn, second.id).unwrap();
+        assert!(edit.is_none() && Some(&file) == second.jpg.as_ref());
+        for over in [false, true] {
+            let out = save(&app, turn, &[(second.id, more.clone())], over).unwrap();
+            assert!(out[0].error.as_ref().unwrap().contains("a.jpg"), "{:?}", out[0].error);
+        }
+        assert_eq!(std::fs::read_dir(&place).unwrap().count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

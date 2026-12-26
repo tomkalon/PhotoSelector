@@ -14,7 +14,7 @@ const FOLDERS = {
   fx: { list: [{ name: 'Klisza', ids: ['fx:grain', 'fx:leak', 'fx:glow', 'fx:dust'] }, { name: 'Papier i brzegi', ids: ['fx:paper', 'fx:stain', 'fx:chips', 'fx:frame'] }], rest: false },
   preset: { list: [{ name: 'Kolorowe', ids: ['preset:album', 'preset:instant', 'preset:slide', 'preset:portrait'] }, { name: 'Czarno-białe', ids: ['preset:drawer', 'preset:attic', 'preset:report'] }], rest: false },
 };
-const DEFAULTS = { folders: FOLDERS, side: 0, met: 3, grouped: true, low: false, shelf: 'lut', order: { lut: [], fx: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+const DEFAULTS = { folders: FOLDERS, side: 0, share: 2048, holes: 'jpg', met: 3, grouped: true, low: false, shelf: 'lut', order: { lut: [], fx: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
 /** @type {SelectionState} */
 const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
@@ -102,6 +102,7 @@ const ICONS = {
   alert: 'M12 4.500 20.500 19h-17zM12 10v4M12 16.500v.010',
   one: 'M4 5h10v14H4zM17 5h3v6h-3zM17 14h3v5h-3z', two: 'M4 5h7v14H4zM13 5h7v14h-7z', all: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   drop: 'M6.500 6.500l11 11M17.500 6.500l-11 11', keep: 'M5 12.500l4.500 4.500L19 7.500', edit: 'M4.500 19.500l.900-4L16 4.900a1.900 1.900 0 0 1 2.700 0l.400.400a1.900 1.900 0 0 1 0 2.700L8.500 18.600zM14 7l3 3',
+  copy: 'M9 8.500h9.500a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V9.500a1 1 0 0 1 1-1zM5 15.500V5a1 1 0 0 1 1-1h10',
   bin: 'M5 7h14M10 4h4M7 7l.700 11.200A2 2 0 0 0 9.700 20h4.600a2 2 0 0 0 2-1.800L17 7', raw: 'M6 3.500h8l4.500 4.500v12.500H6zM14 3.500V8h4.500M9.500 12.500l5 5M14.500 12.500l-5 5',
   undo: 'M8.500 14 4 9.500 8.500 5M4 9.500h10a5.250 5.250 0 0 1 0 10.500h-3', next: 'M5 12h14M13 6l6 6-6 6', dropAll: 'M8 4h12v12M4 8h12v12H4zM7.500 11.500l5 5M12.500 11.500l-5 5', weaker: 'M4 6h16M4 12h10M4 18h5M16 15.500l4.500 4.500M20.500 15.500 16 20',
   full: 'M4 9V6.500A2.500 2.500 0 0 1 6.500 4H9M15 4h2.500A2.500 2.500 0 0 1 20 6.500V9M20 15v2.500a2.500 2.500 0 0 1-2.500 2.500H15M9 20H6.500A2.500 2.500 0 0 1 4 17.500V15', small: 'M9 4v2.500A2.500 2.500 0 0 1 6.500 9H4M20 9h-2.500A2.500 2.500 0 0 1 15 6.500V4M15 20v-2.500a2.500 2.500 0 0 1 2.500-2.500H20M4 15h2.500A2.500 2.500 0 0 1 9 17.500V20',
@@ -178,11 +179,11 @@ function selectVisible() {
 function put(el, html) { if (el._html !== html) { el._html = html; el.innerHTML = html; } }
 const thumb = id => S.info[id] ? `<img loading="lazy" decoding="async" alt="" src="${url('thumb', id)}">` : '<i></i>';
 /** Proporcje całego zdjęcia i takie, jakie widać z kadrem, który czeka na zatwierdzenie. Zmierzone `ratio` dotyczy już obrazu z ekranu. */
-const cropShape = id => { const c = S.edits[id]?.crop; return c ? c.w / c.h : 1; };
-const fullAspect = id => S.info[id] ? S.info[id].width / S.info[id].height : S.ratio[id] ? unframe(id, S.ratio[id]) / cropShape(id) : 1.5;
+const cropShape = id => { const c = editOf(id)?.crop; return c ? c.w / c.h : 1; };
+const fullAspect = id => sizeOf(id) ? sizeOf(id).width / sizeOf(id).height : S.ratio[id] ? unframe(id, S.ratio[id]) / cropShape(id) : 1.5;
 const photoAspect = id => fullAspect(id) * cropShape(id);
 /** Szerokość ramki w poziomie i w pionie, w krótszych bokach zdjęcia o proporcjach `r`. Tak samo liczy ją silnik (`Effects::edges`). */
-function frameEdges(id, r, f = S.edits[id]?.effects?.frame) {
+function frameEdges(id, r, f = editOf(id)?.effects?.frame) {
   const w = f?.width;
   if (!f) return [0, 0];
   if (f.kind === 'print' || f.kind === 'deckle') { const m = 2 * (f.kind === 'print' ? .015 + .085 * w : .035 + .075 * w); return [m, m]; }
@@ -201,7 +202,7 @@ function unframe(id, q) {
 }
 const aspect = id => { const r = photoAspect(id), [x, y] = frameGrow(id, r); return r * x / y; };
 /** Kadr albo ramka przesuwają zdjęcie, więc znaki policzone dla całego pliku już do niego nie pasują. */
-const reshaped = id => !!(S.edits[id]?.crop || S.edits[id]?.effects?.frame);
+const reshaped = id => { const e = editOf(id); return !!(e?.origin || e?.crop || e?.effects?.frame); };
 /** Najważniejsza uwaga do zdjęcia. O oczach ostrzegamy, nie oceniamy: spojrzenie w dół wygląda dla modelu tak samo. */
 function flag(id) {
   const a = S.info[id];
@@ -313,7 +314,7 @@ const fixTools = (id, l = '') => S.shots[id].jpg ? [['crop', 'Kadruj JPG'], ['li
 /** Napisy, narzędzia i nakładki na dużych zdjęciach. W porównaniu zdjęcia są czyste, a wszystko leży obok nich. */
 function dress(stage, list) {
   const top = leaders(list), box = [...document.querySelectorAll('#stage .photo')], two = stage.length > 1;
-  const said = (id, kin) => fixTag(id) + (kin && (two || id !== kin[0]) ? versionTag(id, kin) : '') + signTag(id, kin && (two || id !== kin[0]) && SAYS_SIGN.test(S.shots[id].name))
+  const said = (id, kin) => fixTag(id) + againTag(id) + (kin && (two || id !== kin[0]) ? versionTag(id, kin) : '') + signTag(id, kin && (two || id !== kin[0]) && SAYS_SIGN.test(S.shots[id].name))
     + (list.length > 1 && top.includes(id) ? `<span class="tag">${top.length > 1 ? 'Równorzędne najlepsze' : 'Najlepsze w serii'}</span>` : '')
     + (S.shots[id].warning ? `<span class="tag note" title="${esc(S.shots[id].warning)}">Sprawdź pliki</span>` : '');
   stage.forEach((id, i) => {
@@ -366,6 +367,19 @@ function needCharts(ids) {
     }).catch(e => report('wykresy: ' + e));
   }
 }
+
+/** Dopisuje w oknie usuwania, że z niektórych zdjęć są kopie z suwakami. */
+async function warnCopies(command, args) {
+  const box = $('copiesNote');
+  box.hidden = true;
+  try {
+    const n = await invoke(command, args);
+    if (!n) return;
+    box.textContent = copiesLeft(n);
+    box.hidden = false;
+  } catch (e) { report('kopie usuwanych zdjęć: ' + e); }
+}
+const copiesLeft = n => `${n === 1 ? 'Z jednego z tych zdjęć masz' : `Z ${n} z tych zdjęć masz`} kopie. Zostaną, ale nie zmienisz już w nich suwaków.`;
 
 const progress = () => S.info.filter(Boolean).length + Object.keys(S.failed).length;
 
@@ -648,8 +662,8 @@ function pan() {
   if (!S.zoom) return;
   const k = devicePixelRatio, place = (box, img, f) => (img <= box ? (box - img) / 2 : -(img - box) * f) + 'px';
   const todo = [...document.querySelectorAll('.photo')].map(b => {
-    const view = b.querySelector('.full'), exact = b.querySelector('.exact'), a = S.info[b.dataset.zoom];
-    const id = +b.dataset.zoom, c = S.edits[id]?.crop, [gx, gy] = frameGrow(id, photoAspect(id)), w = (exact.naturalWidth || a?.width * (c?.w ?? 1) * gx || view.naturalWidth) / k, h = (exact.naturalHeight || a?.height * (c?.h ?? 1) * gy || view.naturalHeight) / k;
+    const view = b.querySelector('.full'), exact = b.querySelector('.exact'), id = +b.dataset.zoom, a = sizeOf(id);
+    const c = editOf(id)?.crop, [gx, gy] = frameGrow(id, photoAspect(id)), w = (exact.naturalWidth || a?.width * (c?.w ?? 1) * gx || view.naturalWidth) / k, h = (exact.naturalHeight || a?.height * (c?.h ?? 1) * gy || view.naturalHeight) / k;
     return { b, view, exact, css: { width: w + 'px', height: h + 'px', left: place(b.clientWidth, w, S.zoom.x), top: place(b.clientHeight, h, S.zoom.y) }, ready: exact.naturalWidth > 0, known: w > 0 };
   });
   for (const { b, view, exact, css, ready, known } of todo) {
@@ -806,7 +820,7 @@ function recall() {
   let old;
   try { old = JSON.parse(localStorage.getItem('settings')); } catch { /* zostają domyślne */ }
   if (!old) return;
-  const allowed = { show: ['jpg', 'raw', 'all'], pattern: Object.keys(PATTERNS), sort: Object.keys(labels), level: [0, 1, 2], over: ['', 'map', 'grid'], shelf: Object.keys(FOLDERS), side: [0, 2560, 1600] };
+  const allowed = { show: ['jpg', 'raw', 'all'], pattern: Object.keys(PATTERNS), sort: Object.keys(labels), level: [0, 1, 2], over: ['', 'map', 'grid'], shelf: Object.keys(FOLDERS), side: [0, 2560, 1600], share: [2048, 0], holes: ['jpg', 'webp', 'png'] };
   for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && k !== 'win' && k !== 'order' && k !== 'folders' && k !== 'met' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
   for (const k in USES) if (typeof old.use?.[k] === 'boolean') S.use[k] = old.use[k];
   for (const k in DEFAULTS.order) if (Array.isArray(old.order?.[k])) S.order = { ...S.order, [k]: old.order[k].filter(id => typeof id === 'string') };
@@ -924,6 +938,21 @@ async function busy(text, f) {
   $('busytext').textContent = text; $('busy').hidden = false;
   try { return await f(); } finally { $('busy').hidden = true; }
 }
+/** Praca nad wieloma zdjęciami: postęp i „Przerwij”. */
+async function busyMany(text, n, f) {
+  let clock = null;
+  try {
+    return await busy(text, async () => {
+      if (n > 1) {
+        const stop = $('busyStop');
+        stop.hidden = stop.disabled = false;
+        stop.onclick = () => { stop.disabled = true; invoke('approve_stop').catch(() => {}); };
+        clock = setInterval(() => invoke('approve_state').then(([done, all]) => { if (clock && all) $('busytext').textContent = `${text}: ${done} z ${all}`; }).catch(() => {}), 400);
+      }
+      return f();
+    });
+  } finally { clearInterval(clock); clock = null; $('busyStop').hidden = true; }
+}
 /** Pytanie przed zmianą, której nie da się łatwo cofnąć. `{ hot }` w tekście to ostrzeżenie. Zwraca zgodę; Esc i „Anuluj” to odmowa. */
 let answer = null;
 function ask({ title, text, yes, warn = false }) {
@@ -990,7 +1019,7 @@ async function load(path, note = '', { session = S.session, focus = null } = {})
     await busy('Wczytuję katalog i łączę pary JPG + RAW', async () => {
       const r = await invoke('open', { path, session });
       if (S.root !== r.root) S.view = 'one';
-      Object.assign(S, { session, front: r.cover ?? null, root: r.root, turn: r.turn, shots: r.shots, info: [], failed: {}, series: [], marks: r.marks, edits: r.edits ?? {}, skip: new Set(),
+      Object.assign(S, { session, front: r.cover ?? null, root: r.root, turn: r.turn, shots: r.shots, info: [], failed: {}, series: [], marks: r.marks, edits: r.edits ?? {}, from: {}, recipes: new Map(), work: null, skip: new Set(),
         legacy: new Set(r.legacy), gone: new Set(r.gone), restorable: r.restorable, hist: [], cur: null, other: null, zoom: null, dirty: true, ratio: {}, charts: new Map() });
       S.note = [r.crashed && 'Poprzednio program nie zamknął się normalnie. Szczegóły są w dzienniku, w ustawieniach po prawej u góry.',
         note, S.pairs && r.gone?.length && `Są RAW-y do usuniętych wcześniej JPG: ${r.gone.length}. Znajdziesz je u góry okna, w „RAW bez JPG”.`,
@@ -998,6 +1027,7 @@ async function load(path, note = '', { session = S.session, focus = null } = {})
         r.errors.length && `Błędy odczytu: ${r.errors.length}. ${r.errors[0]}`,
         r.stale && `Pominięto nieaktualne oznaczenia (${r.stale}). Zmieniły się pliki ujęcia.`,
         r.legacy.length && 'Starsze oznaczenia do usunięcia zapisano tylko według nazwy. Sprawdź listę plików.'].filter(Boolean).join(' ');
+      for (const [id, [width, height]] of Object.entries(r.from ?? {})) S.from[id] = { width, height };
       if (was) S.cur = S.shots.find(s => key(s.id) === was)?.id ?? null;
       await refresh();
     });
@@ -1015,6 +1045,7 @@ function confirmPurge() {
   if (!ids.length || pending.length) return;
   $('summary').textContent = `${pl(ids.length, 'ujęcie', 'ujęcia', 'ujęć')} · ${sum(ids, doomed)}`;
   $('confirm').showModal();
+  warnCopies('copies', { turn: S.turn, ids });
 }
 async function purge() {
   $('confirm').close();
@@ -1201,4 +1232,5 @@ async function start() {
   const p = await invoke('initial'), note = said || (v && old && old !== v ? `Program jest teraz w wersji ${v}. Oznaczenia i ustawienia zostały bez zmian.` : '');
   // katalog z wiersza poleceń otwieramy od razu do selekcji
   if (!p || !await select(p, note, { session: false })) await openLibrary(p ? S.note : note);
+  showNews(old);
 }

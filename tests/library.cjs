@@ -53,6 +53,8 @@ function fake({ kind }) {
       case 'backup_open': return window.copyFile ?? null;
       case 'backup_load': return { settings: { settings: '{"level":2,"show":"all"}', library: '{"layout":"wall"}' }, before: 'C:\\Dane\\backup\\przed.json' };
       case 'library_heart': shots[args.id - 1][8] = args.on; return;
+      case 'clip_holes': return args.ids.slice(0, 1);
+      case 'clip_copy': return { count: args.ids.length, bytes: 3e6, failed: 0, error: null };
       case 'library_cover': sessions[shots[args.id - 1][2]].chosen = args.on ? args.id : null; rev++; return;
       case 'session_cover': sessions[open].chosen = args.on ? shots.filter(x => x[2] === open)[args.id][0] : null; rev++; return;
       case 'library_star': sessions.find(s => s.id === args.id).star = args.on; return;
@@ -380,6 +382,7 @@ async function photos(browser) {
   await page.click(go('closejob'));
   assert.equal(await page.locator('#library .slot').count(), 0);
   await covers(page, { at, calls, key, shot });
+  await take(page, { at, calls, key, shot });
   await t.end();
 }
 
@@ -464,6 +467,33 @@ async function drops(browser) {
 }
 
 /** Trudne stany i małe okno. */
+/** „Kopiuj zdjęcia…” z menu sesji: wybór, rozmiar, zdjęcia z ramką, schowek i folder. */
+async function take(page, { at, calls, key, shot }) {
+  const text = s => page.locator(s).textContent(), last = async m => (await calls(m)).at(-1);
+  await at(() => { B.view = 'sessions'; B.layout = 'scene'; renderLib(); });
+  for (const [w, h] of [[900, 600], [1440, 900]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.click(go('menu:stage')); await page.click('#library [data-a^="take:"]');
+    assert.ok(await page.locator('#takeClip').isDisabled() && await page.locator('#takeHoles').isHidden());
+    const p = page.locator('#takeList button'); await p.nth(1).click(); await p.nth(0).click();
+    await page.waitForSelector('#takeHoles:not([hidden])'); await shot('kopiuj-' + w);
+    assert.ok(await page.locator('#take').evaluate(e => { const r = e.getBoundingClientRect(), b = $('takeClip').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && b.bottom <= r.bottom && b.right <= r.right && $('takeList').clientHeight > 100 && e.scrollWidth <= e.clientWidth; }), 'okno kopiowania ' + w);
+    if (w === 900) await key('Escape');
+  }
+  const ids = await at(() => TAKE.list.slice(0, 2).map(p => p.id));
+  assert.equal(await text('#takeClip'), 'Kopiuj 2 zdjęcia do schowka');
+  await page.click('[data-share="0"]'); await page.click('[data-holes=webp]'); await page.click('#takeClip');
+  await page.waitForFunction(() => !$('take').open);
+  assert.deepEqual(await last('clip_copy'), { ids, side: 0, format: 'webp' });
+  assert.ok((await at(() => S.note)).startsWith('W schowku: 2 zdjęcia, 3,0 MB. Wklej klawiszami Ctrl+V'));
+  assert.deepEqual(await at(() => { const s = JSON.parse(localStorage.getItem('settings')); return [s.share, s.holes]; }), [0, 'webp']);
+  // do folderu: to samo okno co zwykle, ale od razu z kopiowaniem
+  await page.click(go('menu:stage')); await page.click('#library [data-a^="take:"]'); await page.click('#takeAll'); assert.equal(await text('#takeAll'), 'Odznacz wszystkie');
+  await page.click('#takeInto'); assert.ok(await page.locator('#into').isVisible() && await page.locator('#take').isHidden());
+  assert.deepEqual([await page.locator('#intoCopy').getAttribute('aria-pressed'), await at(() => B.into.chosen.length > 2)], ['true', true]);
+  await key('Escape');
+  await at(() => { S.share = 2048; S.holes = 'jpg'; remember(); });
+}
 /** Okładka z kafelka sesji i z selekcji. */
 async function covers(page, { at, calls, key, shot }) {
   const cur = id => at(id => { const s = session(id); return [s.chosen, s.cover.id]; }, id);

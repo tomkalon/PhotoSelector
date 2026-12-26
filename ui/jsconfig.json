@@ -10,5 +10,5 @@
     "moduleDetection": "legacy",
     "strict": false
   },
-  "files": ["globals.d.ts", "versions.js", "app.js", "panel.js", "crop.js", "light.js", "effects.js", "folders.js", "zoom.js", "past.js", "edits.js", "many.js", "import.js", "phone.js", "library.js"]
+  "files": ["globals.d.ts", "versions.js", "app.js", "panel.js", "crop.js", "light.js", "luts.js", "effects.js", "folders.js", "zoom.js", "past.js", "edits.js", "many.js", "import.js", "phone.js", "news.js", "library.js"]
 }

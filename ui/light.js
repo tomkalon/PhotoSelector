@@ -7,7 +7,7 @@ const TONES = {
 };
 const FLAT = { exposure: 0, highlights: 0, shadows: 0 };
 /** Kolor bez zmian. */
-const DULL = { style: '', power: 1, warm: 0, tint: 0, red: 0, blue: 0, contrast: 0, saturation: 0, clarity: 0, vignette: 0 };
+const DULL = { style: '', power: 1, second: '', mix: false, share: 1, warm: 0, tint: 0, red: 0, blue: 0, contrast: 0, saturation: 0, clarity: 0, vignette: 0 };
 /** Style od ciepłych, przez neutralne i chłodne, do czarno-białego, żeby podobne były obok siebie. */
 const LOOKS = {
   '': ['Bez stylu', 'Kolory tak, jak zapisał je aparat.'],
@@ -25,27 +25,30 @@ const LOOKS = {
 };
 /** Suwaki koloru: [nazwa, podpowiedź, czy pod „Więcej”]. */
 const HUES = {
-  power: ['Siła stylu', 'Jak mocno widać wybrany styl'], warm: ['Ciepło', 'W lewo chłodniej, w prawo cieplej'], tint: ['Odcień', 'W lewo bardziej zielono, w prawo bardziej różowo'],
+  power: ['Siła stylu', 'Jak mocno widać wybrany styl'], share: ['Drugi LUT', 'Ile widać drugiego LUT-u'], warm: ['Ciepło', 'W lewo chłodniej, w prawo cieplej'], tint: ['Odcień', 'W lewo bardziej zielono, w prawo bardziej różowo'],
   red: ['Czerwony (R)', 'Przesunięcie balansu bieli jak w Fuji: w prawo czerwony, w lewo cyjan'], blue: ['Niebieski (B)', 'Przesunięcie balansu bieli jak w Fuji: w prawo niebieski, w lewo żółty'],
   contrast: ['Kontrast', 'Różnica między jasnymi i ciemnymi miejscami'], saturation: ['Nasycenie', 'Mocne kolory zmieniają się słabiej'],
   clarity: ['Klarowność', 'W prawo wyraźniejsze szczegóły, w lewo miękkie zdjęcie', true], vignette: ['Winieta', 'W prawo ciemniejsze rogi, w lewo jaśniejsze', true],
 };
 Object.assign(ICONS, { chevron: 'M6 9.500l6 6 6-6', plus: 'M12 5v14M5 12h14' });
 let L = null;
+const LIGHT_NOTE = $('lightNote').textContent;
 
 const sign = v => v > 0 ? '+' : v < 0 ? '−' : '';
 const percent = v => sign(v) + Math.round(Math.abs(v) * 100);
 /** Czerwień i błękit mają kroki od −9 do 9, tak jak w aparacie. */
 const isShift = k => k === 'red' || k === 'blue';
-const hueText = (k, v) => k === 'power' ? Math.round(v * 100) + '%' : isShift(k) ? sign(v) + Math.abs(v) : percent(v);
+/** Suwaki od zera do 100%. */
+const isPart = k => k === 'power' || k === 'share';
+const hueText = (k, v) => isPart(k) ? Math.round(v * 100) + '%' : isShift(k) ? sign(v) + Math.abs(v) : percent(v);
 const lookName = id => LOOKS[id]?.[0] ?? id.slice(4);
 /** Styl z siłą zero i zerowe suwaki to zdjęcie bez zmian. */
-const dull = c => (!c.style || !c.power) && Object.keys(DULL).every(k => k === 'style' || k === 'power' || !c[k]);
+const dull = c => !styled(c) && Object.keys(DULL).every(k => k === 'style' || k === 'power' || k in ONE || !c[k]);
 const untouched = () => { const { color, effects } = looked(); return Object.values(L.v).every(v => !v) && dull(color) && !effects; };
 const tones = () => Object.fromEntries(Object.keys(TONES).map(k => [k, L.tones[k] === 'own' ? { own: L.hand[k] } : L.tones[k]]));
 /** Poprawka z tym, co jest teraz w oknie. Kadr i znak wodny zdjęcia zostają. */
 function lightEdit() {
-  const { effects: _, ...old } = S.edits[L.id] ?? {}, now = looked(), same = JSON.stringify([L.v, now]) === L.start;
+  const { effects: _, ...old } = L.base ?? {}, now = looked(), same = JSON.stringify([L.v, now]) === L.start;
   return { ...old, light: { ...L.v }, color: now.color, ...(now.effects && { effects: now.effects }), auto_look: same ? !!old.auto_look : false };
 }
 function drawLight() {
@@ -66,10 +69,13 @@ function drawLight() {
   $('lightTag').hidden = !L.hold;
   $('lightSaid').textContent = L.said;
   const m = patternOf(), mine = m && key(L.id) === m.key;
-  $('lightCopy').disabled = $('lightOver').disabled = L.wait || emptyEdit(lightEdit());
+  // kopia bez zmian byłaby drugim takim samym plikiem
+  const edit = lightEdit(), same = !!L.recipe && sameEdit(edit, L.recipe.edit);
+  $('lightCopy').disabled = $('lightOver').disabled = L.wait || same || emptyEdit(edit);
   drawWeb();
   // zdjęcie z poprawką można też przywrócić do stanu z pliku
-  $('lightKeep').disabled = L.wait || untouched() && !hasLook(S.edits[L.id]);
+  $('lightKeep').disabled = L.wait || (L.recipe ? same && !S.edits[L.id] : untouched() && !hasLook(S.edits[L.id]));
+  drawZero();
   $('lightPattern').textContent = mine ? 'Popraw wzór' : 'Ustaw jako wzór';
   $('lightMatch').hidden = !m || mine;
   $('lightMatch').parentNode.style.gridTemplateColumns = $('lightMatch').hidden ? '1fr' : '';
@@ -80,15 +86,16 @@ function drawLight() {
 }
 
 function drawColor() {
-  $('colorPick').textContent = lookName(L.c.style);
+  $('colorPick').textContent = lookNames(L.c);
   // komunikat zastępuje opis stylu, żeby suwaki nie skakały
-  $('colorAbout').textContent = L.said || (LOOKS[L.c.style]?.[1] ?? 'Styl z wczytanego pliku LUT.');
+  $('colorAbout').textContent = L.said || lutAbout();
   $('colorAbout').classList.toggle('dim', !L.said);
   for (const k in HUES) {
     $('color-' + k).value = L.c[k];
     $('color-' + k + '-text').textContent = hueText(k, L.c[k]);
   }
   $('color-power').disabled = !L.c.style;
+  drawLuts();
   put($('colorMore'), (S.more ? 'Mniej' : 'Więcej') + icon('chevron'));
   $('colorMore').setAttribute('aria-expanded', S.more);
   $('colorRest').hidden = !S.more;
@@ -160,13 +167,16 @@ async function forgetOwn(what, name) {
     if (L !== mine) return;
     L.wait = false;
     L.tiles.delete({ lut: '', effect: 'own-fx:', preset: 'own-preset:' }[what] + name);
-    L.gone = { what, name, on: what === 'lut' && L.c.style === name };
+    const was = { ...L.c };
+    const now = { ...was };
+    if (what === 'lut') for (const slot of [1, 0]) if (name === (slot ? now.second : now.style)) Object.assign(now, withoutLut(now, slot));
+    L.gone = { what, name, was, now, on: lutStep(was, now) !== null };
     keepGone();
     if (what !== 'lut') await readOwn(mine);
     if (L !== mine) return;
     // preset zniknął z paska, ale zdjęcie zostaje takie, jakie jest
     if (L.preset === 'own-preset:' + name) L.preset = null;
-    if (L.gone.on) tint({ style: '' });
+    if (L.gone.on) { L.arm = ''; tint(now); }
     drawGone();
     drawSheet();
   } catch (e) { report('usunięcie stylu: ' + e); if (L === mine) { L.wait = false; L.said = String(e); drawLight(); } }
@@ -185,7 +195,7 @@ function keepGone() {
 }
 function hideGone() { clearTimeout(L.fade); L.gone = null; drawGone(); }
 async function undoLut() {
-  const mine = L, { what, name, on } = L.gone;
+  const mine = L, { what, name, on, was, now } = L.gone;
   if (what === 'folder') { const { kind, was } = L.gone; S.folders = { ...S.folders, [kind]: { ...S.folders[kind], list: was } }; remember(); hideGone(); return drawLight(); }
   clearTimeout(L.fade);
   L.wait = true;
@@ -196,7 +206,7 @@ async function undoLut() {
     L.wait = false;
     hideGone();
     // jeśli w międzyczasie wybrano inny styl, zostaje ten nowy
-    if (on && !L.c.style) tint({ style });
+    if (on && !lutStep(L.c, now)) { const back = id => id === name ? style : id, { power, mix, share } = was; tint({ style: back(was.style), second: back(was.second), power, mix, share }); }
     drawSheet();
   } catch (e) { report('cofnięcie usunięcia stylu: ' + e); if (L === mine) { L.wait = false; L.said = String(e); keepGone(); drawLight(); } }
 }
@@ -276,21 +286,28 @@ async function findLight(ev) {
 }
 
 /** `tab`: „light” albo „color”. Otwarcie koloru nie zmienia światła bez pytania. `look`: od jakich ustawień zacząć. */
-function openLight(id, tab = 'light', look = S.edits[id]) {
-  const x = S.shots[id];
-  if (!x?.jpg) return;
+function openLight(id, tab = 'light', look = undefined) {
+  if (!S.shots[id]?.jpg) return;
+  if (!S.shots[id].recipe) return startLight(id, tab, look, null);
+  // kopia zaczyna od ustawień, z którymi ją zapisano
+  recipeOf(id).then(r => { if (!L && !C && !M) startLight(id, tab, look, r); }).catch(showError);
+}
+function startLight(id, tab, look, r) {
+  const x = S.shots[id], { base, recipe } = startOf(id, r);
+  look ??= base;
   // zdjęcie, które ma już poprawkę, otwiera się z jej ustawieniami
   const old = hasLook(look) ? look : null, v = { ...FLAT, ...old?.light }, c = { ...DULL, ...old?.color };
   const own = k => v[k] ? 'own' : 'plain';
-  L = { id, tab, v, c, web: false, webSaid: '', webDone: false, fx: fxState(old?.effects), seed: old?.effects?.seed ?? seedOf(id), kind: S.shelf, pick: null, preset: null, under: null, strength: 1, own: { effects: [], presets: [] }, start: '', tones: old ? { highlights: own('highlights'), shadows: own('shadows') } : { ...S.tones }, hues: 0, sheets: 0, tiles: new Map(), ev: v.exposure, hand: { highlights: v.highlights, shadows: v.shadows }, said: '', seq: 0, src: null, original: url('cview', id), zoom: null, parts: {}, steps: [], step: 0, shots: new Map(), why: '' };
+  L = { id, tab, v, c, base, recipe, found: r, zero: false, web: false, webSaid: '', webDone: false, fx: fxState(old?.effects), seed: old?.effects?.seed ?? seedOf(id), kind: S.shelf, pick: null, arm: '', slot: 1, preset: null, under: null, strength: 1, own: { effects: [], presets: [] }, start: '', tones: old ? { highlights: own('highlights'), shadows: own('shadows') } : { ...S.tones }, hues: 0, sheets: 0, tiles: new Map(), ev: v.exposure, hand: { highlights: v.highlights, shadows: v.shadows }, said: '', seq: 0, src: null, original: url(S.work ? 'rcview' : 'cview', id), zoom: null, parts: {}, steps: [], step: 0, shots: new Map(), why: '' };
   L.start = JSON.stringify([v, looked()]);
   startPast(old);
   readOwn().then(() => L?.id === id && L.kind !== 'lut' && drawSheet());
   S.zoom = null;
   $('lightName').textContent = x.name;
+  $('lightNote').textContent = r && copyNote(r, recipe) || LIGHT_NOTE;
   $('light').hidden = false;
   $('light').focus();
-  if (tab === 'light' && !old) planLight(null);
+  if (tab === 'light' && !old && !recipe) planLight(null);
   else { drawLight(); if (old) previewLight(); if (tab === 'color') { drawSheet(); showPicked(); } }
 }
 function closeLight() {
@@ -304,14 +321,14 @@ function closeLight() {
   hideGone();
   if (L.src) URL.revokeObjectURL(L.src);
   new Set([...L.tiles.values()].map(t => t.src)).forEach(u => URL.revokeObjectURL(u));
-  L = null;
+  L = S.work = null;
   $('light').hidden = true;
   $('lightPhoto').removeAttribute('src');
   render();
 }
 /** Plik na stronę: WebP albo PNG, przezroczysty tam, gdzie odbitki już nie ma. */
 function drawWeb() {
-  const e = /** @type {any} */ (looked().effects), holes = e?.chips?.amount > 0 || ['deckle', 'instant'].includes(e?.frame?.kind);
+  const e = /** @type {any} */ (looked().effects), holes = e?.chips?.amount > 0 || ['deckle', 'instant'].includes(e?.frame?.kind) || !L.recipe && !!L.found?.cuts;
   $('webOpen').disabled = L.wait;
   $('webOpen').setAttribute('aria-expanded', L.web);
   $('webMenu').hidden = !L.web;
@@ -319,7 +336,7 @@ function drawWeb() {
   for (const b of $('webMenu').querySelectorAll('[data-side]')) b.setAttribute('aria-pressed', +b.dataset.side === S.side);
   $('webSaid').hidden = !L.webSaid; $('webSaid').firstElementChild.textContent = L.webSaid; $('webShow').hidden = !L.webDone;
 }
-function openWeb(on) { L.web = on; if (on) { L.webSaid = ''; L.webDone = false; } drawWeb(); }
+function openWeb(on) { L.web = on; L.zero = false; if (on) { L.webSaid = ''; L.webDone = false; } drawWeb(); }
 /** Zapisuje plik tam, gdzie wskaże użytkownik. Korekta zostaje otwarta, a zdjęcie i ustawienia się nie zmieniają. */
 async function saveWeb(format) {
   if (L.wait) return;
@@ -348,9 +365,12 @@ async function saveLight(over) {
   settleStep();
   try {
     if (over === 'keep') {
-      const { name } = S.shots[L.id], off = untouched();
-      await applyEdits([[L.id, lightEdit()]], off ? `Zdjęcie ${name} jest znów bez korekty.` : `Korekta jest zapisana w ustawieniach zdjęcia ${name}. Plik na dysku jest bez zmian.`);
-    } else await saveOne(L.id, lightEdit(), over);
+      const { name } = S.shots[L.id], off = untouched(), edit = lightEdit(), same = L.recipe && sameEdit(edit, L.recipe.edit);
+      await applyEdits([[L.id, same ? null : edit]], same ? `Kopia ${name} jest znów taka, jak w pliku.` : off ? `Zdjęcie ${name} jest znów bez korekty.` : `Korekta jest zapisana w ustawieniach zdjęcia ${name}. Plik na dysku jest bez zmian.`);
+    } else {
+      if (over && !await mayReplace(L.id)) { L.wait = false; return drawLight(); }
+      await saveOne(L.id, lightEdit(), over);
+    }
     // nadpisany plik to nowe zdjęcie, więc zaczyna bez historii
     if (over !== true) await keepPast(mine);
     closeLight();
@@ -365,7 +385,7 @@ async function makePattern() {
   const { id } = L;
   await L.planned;
   if (L?.id !== id) return;
-  const look = { light: { ...L.v }, ...looked() };
+  const look = { light: { ...L.v }, ...looked(), origin: !!L.recipe };
   if (!$('lightKeep').disabled) { if (!await saveLight('keep')) return; } else closeLight();
   setPattern(id, look);
   openMany('match', id);
@@ -378,7 +398,7 @@ async function matchOne() {
   if (from == null) return;
   L.said = 'Dopasowuję…'; drawLight();
   try {
-    const [look] = await invoke('match_plan', { turn: S.turn, id: from, look: { light: m.light, color: m.color, effects: m.effects ?? { seed: 0 } }, ids: [L.id], parts: { light: true, warm: true, contrast: true, style: true }, power: 1 });
+    const [look] = await invoke('match_plan', { turn: S.turn, id: from, look: { light: m.light, color: m.color, effects: m.effects ?? { seed: 0 } }, ids: [L.id], parts: { light: true, warm: true, contrast: true, style: true }, power: 1, work: [L.id, ...(m.origin ? [from] : [])] });
     if (L !== mine) return;
     if (!look) throw new Error('Nie udało się odczytać zdjęcia.');
     bake();
@@ -388,12 +408,39 @@ async function matchOne() {
     put2({ ...FLAT, ...look.light }, { ...DULL, ...look.color }, fxState(look.effects), { highlights: look.light.highlights ? 'own' : 'plain', shadows: look.light.shadows ? 'own' : 'plain' });
   } catch (e) { if (L !== mine) return; report('dopasowanie: ' + e); L.said = 'Nie udało się dopasować. ' + e; drawLight(); }
 }
+/** Co można cofnąć jednym kliknięciem. Dwa ostatnie wracają do całego zdjęcia, a nie do jednej zakładki. */
+const ZEROS = { light: ['Wyzeruj światło', 'Ekspozycja, światła i cienie'], color: ['Wyzeruj kolor', 'Styl, suwaki koloru i efekty'], all: ['Wróć do oryginału', 'Światło, kolor i efekty naraz'], copy: ['Wróć do zapisanej kopii', 'Suwaki takie, jak w tej kopii'] };
+function drawZero() {
+  $('lightZero').textContent = ZEROS[L.tab][0];
+  $('lightZero').title = ZEROS[L.tab][1];
+  $('zeroOpen').setAttribute('aria-expanded', L.zero);
+  $('zeroMenu').hidden = !L.zero;
+  put($('zeroMenu'), Object.entries(ZEROS).filter(([k]) => k !== 'copy' || L.recipe).map(([k, [name, tip]]) => `<button data-zero="${k}" class="kind"><b>${name}</b><small>${tip}</small></button>`).join(''));
+}
+function openZero(on) { L.zero = on; L.web = false; drawLight(); if (on) $('zeroMenu').firstElementChild.focus(); }
+/** Każdy powrót to jeden krok historii, więc da się go cofnąć. */
+function zero(what) {
+  L.zero = false;
+  if (what === 'light' || what === 'color') { if (what !== L.tab) showTab(what); }
+  if (what === 'color') { Object.assign(L, { fx: {}, pick: null, preset: null, strength: 1, arm: '', why: 'Wyzerowany kolor' }); L.hues++; tint({ ...DULL }); return drawSheet(); }
+  if (what === 'light') { L.seq++; Object.assign(L, { why: 'Wyzerowane światło', v: { ...FLAT }, hand: { highlights: 0, shadows: 0 } }); L.tones = { highlights: 'plain', shadows: 'plain' }; S.tones = { ...L.tones }; remember(); return planLight(0); }
+  settleStep();
+  Object.assign(L, stepState(what === 'copy' ? L.recipe.edit : {}), { said: '', back: null, why: what === 'copy' ? 'Powrót do zapisanej kopii' : 'Powrót do oryginału' });
+  L.seq++; L.hues++;
+  drawLight(); previewLight();
+  if (L.tab === 'color') drawSheet();
+}
+/** Nadpisanie zabiera oryginał kopiom, które z niego powstały, więc najpierw pytamy. */
+async function mayReplace(id) {
+  const n = await invoke('copies', { turn: S.turn, ids: [id] });
+  return !n || ask({ title: 'Nadpisać ten JPG?', yes: 'Nadpisz JPG', warn: true, text: [{ hot: 'Z tego zdjęcia masz kopie. Zostaną, ale nie zmienisz już w nich suwaków.' }, 'Poprzednia wersja trafi do Kosza Windows.'] });
+}
 const autoLight = () => L.tab === 'light' ? planLight(null) : L.kind === 'lut' ? planColor() : undefined;
 const holdLight = on => { if (L && !!L.hold !== on) { L.hold = on; drawLight(); if (on) viewPart(); } };
 
 for (const rest of [false, true]) {
   put($(rest ? 'colorRest' : 'colorSlides'), Object.entries(HUES).filter(([, h]) => !!h[2] === rest).map(([k, [name, tip]]) => `<div class="slide" title="${tip}. Dwa kliknięcia wracają do początku."><label for="color-${k}"><span>${name}</span><b id="color-${k}-text"></b></label>
-    <input id="color-${k}" type="range" min="${k === 'power' ? 0 : isShift(k) ? -9 : -1}" max="${isShift(k) ? 9 : 1}" step="${isShift(k) ? 1 : .01}"></div>`).join(''));
+    <input id="color-${k}" type="range" min="${isPart(k) ? 0 : isShift(k) ? -9 : -1}" max="${isShift(k) ? 9 : 1}" step="${isShift(k) ? 1 : .01}"></div>`).join(''));
 }
 $('light').addEventListener('input', e => {
   if (!L || L.wait) return;
@@ -407,11 +454,11 @@ $('light').addEventListener('input', e => {
   else if (k) { L.hand[k] = +e.target.value; planLight(L.ev); }
 });
 // miniatury efektów pokazują nowe ustawienia dopiero po puszczeniu suwaka
-$('light').addEventListener('change', e => { if (L && !L.wait && L.kind === 'fx' && e.target.id.startsWith('fx-')) drawSheet(); });
+$('light').addEventListener('change', e => { if (L && !L.wait && (L.kind === 'fx' && e.target.id.startsWith('fx-') || L.kind === 'lut' && lutSlot() && isPart(e.target.id.slice(6)))) drawSheet(); });
 $('light').addEventListener('dblclick', e => {
   if (!L || L.wait || e.target.type !== 'range') return;
   const [part, k] = e.target.id.split('-');
-  e.target.value = part === 'fx' ? FX[L.pick].start[k] : part === 'preset' || k === 'power' ? 1 : 0;
+  e.target.value = part === 'fx' ? FX[L.pick].start[k] : part === 'preset' || k === 'power' ? 1 : k === 'share' ? L.c.mix ? .5 : 1 : 0;
   e.target.dispatchEvent(new Event('input', { bubbles: true }));
 });
 $('light').addEventListener('click', e => {
@@ -420,6 +467,8 @@ $('light').addEventListener('click', e => {
   // po kliknięciu myszą spacja i Enter mają znów dotyczyć całego okna, a nie przycisku
   if (e.detail) b.blur();
   if (b.id === 'webOpen') return openWeb(!L.web);
+  if (b.id === 'zeroOpen') return openZero(!L.zero);
+  if (b.dataset.zero) return zero(b.dataset.zero);
   if ('side' in b.dataset) { S.side = +b.dataset.side; remember(); return drawWeb(); }
   if (b.dataset.web) return saveWeb(b.dataset.web);
   if (b.id === 'webShow') return invoke('export_show').catch(x => { L.webSaid = String(x); L.webDone = false; drawWeb(); });
@@ -433,13 +482,12 @@ $('light').addEventListener('click', e => {
   }
   else if (b.dataset.tab) showTab(b.dataset.tab);
   else if (clickLook(b)) return;
-  else if ('look' in b.dataset) { L.hues++; tint({ style: b.dataset.look === L.c.style ? '' : b.dataset.look }); }
+  else if (clickLuts(b)) return;
   else if (b.dataset.forget) forgetOwn(b.dataset.what, b.dataset.forget);
   else if (b.id === 'lutUndo') undoLut();
   else if (b.id === 'colorMore') { S.more = !S.more; remember(); drawLight(); }
   else if (b.id === 'lightAuto') autoLight();
-  else if (b.id === 'lightZero' && L.tab === 'color') { Object.assign(L, { fx: {}, pick: null, preset: null, strength: 1, why: 'Wyzerowany kolor' }); L.hues++; tint({ ...DULL }); drawSheet(); }
-  else if (b.id === 'lightZero') { L.seq++; Object.assign(L, { why: 'Wyzerowane światło', v: { ...FLAT }, hand: { highlights: 0, shadows: 0 } }); L.tones = { highlights: 'plain', shadows: 'plain' }; S.tones = { ...L.tones }; remember(); planLight(0); }
+  else if (b.id === 'lightZero') zero(L.tab);
   else if (b.id === 'lightKeep') saveLight('keep');
   else if (b.id === 'lightPattern') makePattern();
   else if (b.id === 'lightMatch') matchOne();
@@ -450,8 +498,11 @@ $('light').addEventListener('click', e => {
   else if (b.id === 'pastOpen') openPast();
   else if (b.id === 'lightCancel') closeLight();
 });
-// klik obok zamyka menu zapisu na stronę
-document.addEventListener('pointerdown', e => { if (L?.web && !e.target.closest('#webMenu,#webOpen')) openWeb(false); });
+// klik obok zamyka menu
+document.addEventListener('pointerdown', e => {
+  if (L?.web && !e.target.closest('#webMenu,#webOpen')) openWeb(false);
+  if (L?.zero && !e.target.closest('#zeroMenu,#zeroOpen')) openZero(false);
+});
 $('lightHold').addEventListener('pointerdown', e => { e.currentTarget.setPointerCapture(e.pointerId); holdLight(true); });
 for (const t of ['pointerup', 'pointercancel']) $('lightHold').addEventListener(t, () => holdLight(false));
 document.addEventListener('keydown', e => {
@@ -465,7 +516,7 @@ document.addEventListener('keydown', e => {
     return back && L.gone ? undoLut() : back ? undoStep() : redoStep();
   }
   if (L.wait || $('past').open || e.ctrlKey || e.altKey || e.metaKey) return;
-  const k = e.key.toLowerCase(), act = { escape: () => L.web ? openWeb(false) : L.zoom ? zoomTo(0) : closeLight(), [S.keys.zoom]: zoomKey, enter: () => saveLight('keep'), a: autoLight, ' ': () => holdLight(true), [S.keys.light]: () => showTab('light'), [S.keys.color]: () => showTab('color') }[k];
+  const k = e.key.toLowerCase(), act = { escape: () => L.zero ? (openZero(false), $('zeroOpen').focus()) : L.web ? (openWeb(false), $('webOpen').focus()) : L.zoom ? zoomTo(0) : closeLight(), [S.keys.zoom]: zoomKey, enter: () => saveLight('keep'), a: autoLight, ' ': () => holdLight(true), [S.keys.light]: () => showTab('light'), [S.keys.color]: () => showTab('color') }[k];
   // strzałki przypisane do skrótów nie zabierają ich suwakom
   if (!act || k.startsWith('arrow') && e.target.tagName === 'INPUT' || k === 'enter' && e.target.closest('button') || k === ' ' && e.target.closest('button:not(#lightHold)')) return;
   e.preventDefault(); if (!e.repeat) act();

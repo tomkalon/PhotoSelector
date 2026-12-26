@@ -143,7 +143,11 @@ pub fn fit(m: &Measure, look: &Look, x: &Measure, parts: &Parts, power: f32) -> 
         light: Light { exposure, highlights: round(own.highlights), shadows: round(own.shadows) },
         color: Color {
             power: if style.style.is_empty() { 1.0 } else { round(style.power) },
+            // siła mieszanki jest już w `power`, więc proporcje zostają
+            share: if style.second.is_empty() || style.mix { style.share } else { round(style.share) },
             style: style.style,
+            second: style.second,
+            mix: style.mix,
             warm: round(warm),
             tint: round(tint),
             red: shift(color.red),
@@ -196,6 +200,12 @@ mod tests {
             (&"warm".to_string(), 0.8, 0.1, -0.05, 0.2, 0.2)
         );
         assert_eq!((same.color.red, same.color.blue), (3.0, -4.0));
+        // drugi styl słabnie razem z pierwszym, a w mieszance zostają proporcje
+        for (mix, share) in [(false, 0.3), (true, 0.6)] {
+            let two = Look { color: Color { second: "retro".into(), share: 0.6, mix, ..look.color.clone() }, ..look.clone() };
+            let half = fit(&m, &two, &m, &ALL, 0.5).color;
+            assert_eq!((half.second.as_str(), half.power, half.share, half.mix), ("retro", 0.4, share, mix));
+        }
         // bez siły nic się nie zmienia, a wzór bez ustawień nie zmienia samego siebie
         let none = fit(&m, &look, &m, &ALL, 0.0);
         assert_eq!((none.light, none.color.grade(None).is_none(), none.effects), (Light::default(), true, Effects::default()));

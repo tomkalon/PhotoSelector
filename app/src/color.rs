@@ -13,7 +13,7 @@ fn grade(app: &App, light: &Light, color: &Color) -> Result<Grade, String> {
     if !light.valid() || !color.valid() {
         return Err("Nieprawidłowe ustawienia korekty".into());
     }
-    Ok(color.grade(app.luts.of(color)?.as_deref()))
+    Ok(color.grade(Some(&app.luts.of(color)?)))
 }
 
 /// Style na pasku: najpierw zdjęcie bez stylu, potem wbudowane i na końcu wczytane.

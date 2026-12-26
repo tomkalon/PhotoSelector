@@ -102,7 +102,7 @@ fn saved_file_remembers_its_sign() {
         let again = lit(Light { exposure: 0.5, ..Light::default() }).save(&marked, &kit).unwrap();
         assert_eq!([&path, &plain, &marked, &again].map(|p| scan::one(&dir, p).unwrap().signed), [false, false, true, true], "{name}");
         // komentarz niczego nie psuje: dane zdjęcia i obraz dalej się czytają
-        assert_eq!(meta::read(&marked).unwrap(), meta::Meta { signed: true, dims: old.dims, ..old });
+        assert_eq!(meta::read(&marked).unwrap(), meta::Meta { signed: true, recipe: true, dims: old.dims, ..old });
         assert_eq!(analyze::upright(&std::fs::read(&marked).unwrap()).unwrap().0.dimensions(), (400, 300));
     }
     std::fs::remove_dir_all(&dir).unwrap();

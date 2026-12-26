@@ -59,6 +59,9 @@ effects! {
     Stain { kind: StainKind = StainKind::Mixed, amount: f32 = 0.5, size: f32 = 0.5, power: f32 = 0.6, layout: u32 = 0 }
 }
 
+/// Rośnie, gdy zmienia się kształt wykruszonych brzegów albo ramki. Kopie zapisane wcześniej mają w sobie stary kształt.
+pub const LOOK: u32 = 1;
+
 /// Włączone efekty. Kolejność nakładania jest stała: poświata, kolor, zacieki, kurz, ziarno, ramka, kartka, plamy, brzegi.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

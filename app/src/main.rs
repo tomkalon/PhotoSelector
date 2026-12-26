@@ -3,12 +3,14 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo, clippy::unimplemented, clippy::dbg_macro))]
 mod backup;
 mod camera;
+mod clip;
 mod color;
 mod edits;
 mod library;
 mod log;
 mod phone;
 mod preset;
+mod recipe;
 mod shell;
 mod sign;
 mod update;
@@ -77,6 +79,7 @@ struct App {
     presets: Presets,
     signs: Signs,
     edits: edits::Edits,
+    recipes: recipe::Recipes,
     /// Wybrana i sprawdzona kopia danych, która czeka na zgodę.
     backup: Mutex<Option<photoselector_core::backup::Backup>>,
     /// Nowsza wersja znaleziona przy starcie.
@@ -104,6 +107,7 @@ impl App {
             presets: Presets::new(&store),
             signs: Signs::new(&store),
             edits: Default::default(),
+            recipes: Default::default(),
             camera: Default::default(),
             phone: Default::default(),
             store,
@@ -163,6 +167,8 @@ struct Opened {
     errors: Vec<String>,
     marks: BTreeMap<String, Mark>,
     edits: HashMap<usize, Edit>,
+    /// Rozmiary oryginałów, których dotyczą poprawki kopii.
+    from: HashMap<usize, [u32; 2]>,
     restorable: bool,
     legacy: Vec<String>,
     stale: usize,
@@ -249,6 +255,7 @@ fn open(path: String, session: Option<bool>, app: Shared) -> Result<Opened, Stri
         errors.insert(0, e);
         Default::default()
     });
+    let from = edits.iter().filter(|(_, e)| e.origin).filter_map(|(id, _)| Some((*id, app.wide(&root, shots[*id].jpg.as_ref()?)?))).collect();
     let shots = Arc::new(shots);
     let Resolved { marks, legacy, stale, grown, gone } = store::resolve(&shots, &mut saved, &history);
     let restorable = lock(&app.moved).as_ref().is_some_and(|m| m.root == root);
@@ -288,7 +295,7 @@ fn open(path: String, session: Option<bool>, app: Shared) -> Result<Opened, Stri
     std::thread::spawn(move || run_analysis(&a, turn, &root, &of));
     let crashed = app.crashed.swap(false, Ordering::SeqCst);
     let cover = library::cover_in(&app, std::path::Path::new(&path), &list);
-    Ok(Opened { cover, root: path, turn, shots, errors, marks, edits, restorable, legacy, stale, gone, grown, crashed })
+    Ok(Opened { cover, root: path, turn, shots, errors, marks, edits, from, restorable, legacy, stale, gone, grown, crashed })
 }
 
 fn run_analysis(app: &App, turn: u64, root: &std::path::Path, shots: &[Shot]) {
@@ -538,22 +545,22 @@ fn edit(turn: u64, id: usize, app: Shared) -> Result<(), String> {
 /// Propozycja kadru, liczona z podglądu dopiero po otwarciu kadrowania.
 #[tauri::command(async)]
 fn frame(turn: u64, id: usize, ratio: Option<f32>, pattern: crop::Pattern, app: Shared) -> Result<crop::Suggestion, String> {
-    let (img, tilt) = framed(&app, turn, id)?;
+    let (img, tilt) = framed(&app, app.work(turn, id)?)?;
     Ok(crop::suggest(&img, tilt, ratio, pattern))
 }
 
-/// Kadry do wyboru na pasku pod zdjęciem.
+/// Kadry do wyboru na pasku pod zdjęciem. `work`: dla otwartego kadrowania, które w kopii zaczyna od oryginału.
 #[tauri::command(async)]
-fn crop_ideas(turn: u64, id: usize, pattern: crop::Pattern, app: Shared) -> Result<crop::Ideas, String> {
-    let (img, tilt) = framed(&app, turn, id)?;
+fn crop_ideas(turn: u64, id: usize, pattern: crop::Pattern, work: Option<bool>, app: Shared) -> Result<crop::Ideas, String> {
+    let (img, tilt) = framed(&app, if work == Some(true) { app.work(turn, id)? } else { app.shown(turn, id)? })?;
     Ok(crop::ideas(&img, tilt, pattern))
 }
 
 /// Podgląd zdjęcia do kadrowania i przechył zmierzony przy ocenie.
-fn framed(app: &App, turn: u64, id: usize) -> Result<(photoselector_core::RgbImage, Option<f32>), String> {
-    let (root, file) = jpg(app, turn, id)?;
+fn framed(app: &App, (root, file, _): recipe::Source) -> Result<(photoselector_core::RgbImage, Option<f32>), String> {
     let _task = log::task(format!("propozycja kadru {}", root.join(&file.rel).display()));
-    let tilt = lock(&app.project).as_ref().filter(|_| app.turn.load(Ordering::SeqCst) == turn).and_then(|p| p.info.get(id)?.as_ref().map(|a| a.tilt));
+    // ocena jest już policzona przy wczytaniu katalogu, więc zwykle to tylko odczyt
+    let tilt = app.store.analysis(&root, &file).ok().map(|a| a.tilt);
     Ok((analyze::upright(&app.store.view(&root, &file)?.0)?.0, tilt))
 }
 
@@ -587,13 +594,13 @@ const QUICK: u32 = 1360;
 
 /// Podgląd i pomiar światła, liczone raz na zdjęcie.
 fn lit(app: &App, turn: u64, id: usize) -> Result<Arc<Lit>, String> {
-    let (root, file) = jpg(app, turn, id)?;
-    let crop = edits::of(app, turn, id).and_then(|e| e.crop);
+    let (root, file, edit) = app.work(turn, id)?;
+    let crop = edit.and_then(|e| e.crop);
     let mut last = lock(&app.lit);
     if let Some(l) = last.as_ref().filter(|l| l.root == root && l.file == file && l.crop == crop) {
         return Ok(l.clone());
     }
-    let noise = lock(&app.project).as_ref().and_then(|p| p.info.get(id)?.as_ref()?.noise);
+    let noise = app.store.analysis(&root, &file).ok().and_then(|a| a.noise);
     let (img, icc) = analyze::upright(&app.store.view(&root, &file)?.0)?;
     let img = analyze::screen(&img)?.unwrap_or(img);
     let img = if let Some(c) = &crop { crop::cut(&img, c)? } else { img };
@@ -625,16 +632,16 @@ fn light_view(turn: u64, id: usize, light: Light, color: Color, effects: Option<
     if !e.valid() {
         return Err("Nieprawidłowe ustawienia korekty".into());
     }
-    let lut = app.luts.of(&e.color)?;
+    let luts = app.luts.of(&e.color)?;
     let l = lit(&app, turn, id)?;
-    let img = e.look(if quick { &l.small } else { &l.img }.clone(), lut.as_deref(), Some(&l.around), 1.0);
+    let img = e.look(if quick { &l.small } else { &l.img }.clone(), Some(&luts), Some(&l.around), 1.0);
     Ok(tauri::ipc::Response::new(analyze::encode_live(&img, l.icc.as_deref())?))
 }
 
 /// Pełne zdjęcie do powiększenia, dekodowane raz.
 fn big(app: &App, turn: u64, id: usize) -> Result<Arc<Big>, String> {
-    let (root, file) = jpg(app, turn, id)?;
-    let crop = edits::of(app, turn, id).and_then(|e| e.crop);
+    let (root, file, edit) = app.work(turn, id)?;
+    let crop = edit.and_then(|e| e.crop);
     let mut last = lock(&app.big);
     if let Some(b) = last.as_ref().filter(|b| b.root == root && b.file == file && b.crop == crop) {
         return Ok(b.clone());
@@ -671,7 +678,7 @@ fn light_part(
     if !e.valid() || !at.iter().all(|v| v.is_finite()) || size.iter().any(|v| !(1..=PART).contains(v)) {
         return Err("Nieprawidłowe ustawienia korekty".into());
     }
-    let lut = if bare { None } else { app.luts.of(&e.color)? };
+    let luts = if bare { None } else { Some(app.luts.of(&e.color)?) };
     let b = big(&app, turn, id)?;
     let (w, h) = b.img.dimensions();
     let [left, top, right, low] = e.effects.margins(w, h);
@@ -684,7 +691,7 @@ fn light_part(
         photoselector_core::imageops::replace(&mut out, &b.img, i64::from(left) - i64::from(from[0]), i64::from(top) - i64::from(from[1]));
         out
     } else {
-        e.look_part(&effect::Whole { img: &b.img, small: &b.small, around: &b.around }, lut.as_deref(), [from[0], from[1], long[0], long[1]])
+        e.look_part(&effect::Whole { img: &b.img, small: &b.small, around: &b.around }, luts.as_ref(), [from[0], from[1], long[0], long[1]])
     };
     let mut out: Vec<u8> = [from[0], from[1], long[0], long[1], all[0], all[1]].iter().flat_map(|v| v.to_le_bytes()).collect();
     out.extend(if quick { analyze::encode_live(&img, b.icc.as_deref()) } else { analyze::encode_copy(&img, b.icc.as_deref(), None) }?);
@@ -778,7 +785,7 @@ fn show_log() -> Result<usize, String> {
 }
 
 /// `/<rodzaj>/<tura>/<numer>`, rodzaj to `thumb`, `view` (rozmiar ekranu) lub `full`, z poprawką, która czeka na zatwierdzenie.
-/// Przedrostki `o`, `c`, `t` i `m` opisuje `edits::part`.
+/// Przedrostki `o`, `c`, `t` i `m` opisuje `edits::part`, a `r` przed nimi to zdjęcie z otwartej Korekty albo kadrowania.
 /// Z literą `l` na początku to zdjęcia z biblioteki, a zamiast tury jest numer uruchomienia. Czwarta część adresu mówi, że zdjęcie ma zapisane ustawienia.
 /// Z literą `d` to pliki pobrane z aparatu albo telefonu, a zamiast tury jest numer kolejki.
 fn locate<'a>(app: &App, path: &'a str) -> Option<(&'a str, PathBuf, FileRef)> {
@@ -800,6 +807,7 @@ fn image(app: &App, path: &str) -> Option<Vec<u8>> {
     if let Some(at) = path.strip_prefix("/cthumb/") {
         return app.camera.import.thumb(at.parse().ok()?).map(|b| b.to_vec());
     }
+    let (work, path) = path.strip_prefix("/r").map_or((false, path), |p| (true, p));
     let (kind, root, file) = locate(app, path)?;
     let mut at = path.trim_start_matches('/').split('/').skip(1);
     let edit = if kind.starts_with('l') {
@@ -807,8 +815,10 @@ fn image(app: &App, path: &str) -> Option<Vec<u8>> {
     } else if kind.starts_with('d') {
         None
     } else {
-        edits::of(app, at.next()?.parse().ok()?, at.next()?.parse().ok()?)
+        let (turn, id) = (at.next()?.parse().ok()?, at.next()?.parse().ok()?);
+        if work { app.work(turn, id).ok()?.2 } else { edits::of(app, turn, id) }
     };
+    let (root, file, edit) = app.seen(root, file, edit);
     let (kind, edit) = edits::part(kind, edit);
     let path = root.join(&file.rel);
     let _task = log::task(format!("obraz {kind} {}", path.display()));
@@ -935,6 +945,11 @@ fn main() {
             edits::keep_steps,
             edits::set_edits,
             edits::edit_view,
+            clip::clip_holes,
+            clip::clip_copy,
+            recipe::recipe,
+            recipe::copies,
+            recipe::library_copies,
             edits::export,
             edits::export_show,
             edits::match_plan,

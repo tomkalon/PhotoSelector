@@ -30,7 +30,7 @@ function patternOf() {
 function setPattern(id, look) {
   const all = readKept('patterns', {});
   delete all[placeKey()];
-  if (id != null) all[placeKey()] = { key: key(id), light: look?.light ?? { ...FLAT }, color: look?.color ?? { ...DULL }, ...(look?.effects && { effects: look.effects }) };
+  if (id != null) all[placeKey()] = { key: key(id), light: look?.light ?? { ...FLAT }, color: look?.color ?? { ...DULL }, ...(look?.effects && { effects: look.effects }), ...(look?.origin && { origin: true }) };
   // najdawniej używane wzory przepadają, żeby zapis nie rósł bez końca
   writeKept('patterns', Object.fromEntries(Object.entries(all).slice(-300)));
 }
@@ -270,7 +270,7 @@ async function work() {
     const left = M.list.map(x => x.id).filter(i => store.get(i) === undefined).sort((a, b) => M.seen.has(b) - M.seen.has(a) || M.on.has(b) - M.on.has(a)).slice(0, size);
     if (!left.length) return;
     try {
-      const got = M.mode === 'match' ? await invoke('match_plan', { turn, id: M.pattern.id, look: { light: M.pattern.light, color: M.pattern.color, effects: M.pattern.effects ?? { seed: 0 } }, ids: left, parts: { ...M.parts }, power: M.power })
+      const got = M.mode === 'match' ? await invoke('match_plan', { turn, id: M.pattern.id, look: { light: M.pattern.light, color: M.pattern.color, effects: M.pattern.effects ?? { seed: 0 } }, ids: left, parts: { ...M.parts }, power: M.power, work: M.pattern.origin ? [M.pattern.id] : [] })
         : M.mode === 'sign' ? await invoke('sign_ground', { turn, ids: left })
         : await Promise.all(left.map(id => invoke('crop_ideas', { turn, id, pattern: S.pattern }).catch(e => { report('propozycje kadru: ' + e); return null; })));
       if (!live()) return;
@@ -326,7 +326,7 @@ async function drawFace() {
   put($('manyLeft'), p ? `<div id="manyFace"><img alt="Wzór" draggable="false"></div><p><b>Wzór: ${esc(p.name)}</b><br><span class="dim">${esc(hasLook(p) ? fixWords({ light: p.light, color: p.color, effects: p.effects }) : 'Bez korekty, tak jak na dysku')}</span></p><div class="twin"><button id="faceFix" class="soft" title="Otwórz wzór w Korekcie">Popraw wzór</button><button id="faceDrop" class="soft" title="Potem wskażesz inne zdjęcie">Usuń wzór</button></div>` : '<div class="why"><h3>Najpierw wskaż wzór</h3><p class="dim">To zdjęcie, które ma już taki wygląd, jaki lubisz: jasność, barwę i styl.</p></div>');
   if (!p) return;
   try {
-    const b = await invoke('edit_view', { turn: S.turn, id: p.id, edit: { crop: S.edits[p.id]?.crop ?? null, light: p.light, color: p.color, ...fxFor(p.id, p.effects) } });
+    const b = await invoke('edit_view', { turn: S.turn, id: p.id, edit: { ...(p.origin && { origin: true }), crop: (S.edits[p.id] ?? (p.origin ? (await recipeOf(p.id))?.edit : undefined))?.crop ?? null, light: p.light, color: p.color, ...fxFor(p.id, p.effects) } });
     if (M !== at || M.pattern !== p) return;
     if (M.face) URL.revokeObjectURL(M.face);
     M.face = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' }));
@@ -335,7 +335,7 @@ async function drawFace() {
 }
 function choosePattern(id) {
   const e = S.edits[id];
-  setPattern(id, hasLook(e) ? { light: e.light, color: e.color, effects: e.effects } : null);
+  setPattern(id, hasLook(e) ? { light: e.light, color: e.color, effects: e.effects, origin: e.origin } : null);
   M.pattern = patternOf(); M.looks.clear(); M.said = '';
   gather();
 }

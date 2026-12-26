@@ -12,6 +12,7 @@ const TONE_NAMES = { highlights: 'Światła', shadows: 'Cienie' };
 function canon({ light, color, effects }) {
   const l = { ...FLAT, ...light }, c = { ...DULL, ...color }, near5 = v => typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v;
   if (!c.style) c.power = 1;
+  if (!c.second) Object.assign(c, ONE);
   const fx = Object.keys(FX).filter(k => effects?.[k]).map(k => { const e = { layout: 0, ...FX[k].start, ...effects[k] }; return [k, ...Object.keys(e).sort().map(n => near5(e[n]))]; });
   return JSON.stringify([Object.keys(FLAT).map(k => near5(l[k])), Object.keys(DULL).map(k => near5(c[k])), fx]);
 }
@@ -41,8 +42,9 @@ function describe(a, b) {
   }
   if (a.ev !== b.ev) add('Ekspozycja', `${evText(a.ev)} → ${evText(b.ev)} EV`);
   if (!out.length && JSON.stringify(a.v) !== JSON.stringify(b.v)) add('Światło');
-  if (a.c.style !== b.c.style) add(b.c.style ? 'Styl: ' + lookName(b.c.style) : 'Bez stylu', a.c.style ? 'zamiast: ' + lookName(a.c.style) : '');
-  for (const k in HUES) if (a.c[k] !== b.c[k] && !(k === 'power' && a.c.style !== b.c.style)) add(HUES[k][0], `${hueText(k, a.c[k])} → ${hueText(k, b.c[k])}`);
+  const luts = lutStep(a.c, b.c);
+  if (luts) add(...luts);
+  for (const k in HUES) if (a.c[k] !== b.c[k] && !(luts && isPart(k)) && (k !== 'share' || b.c.second)) add(k === 'share' && b.c.mix ? 'Proporcje LUT-ów' : HUES[k][0], `${hueText(k, a.c[k])} → ${hueText(k, b.c[k])}`);
   for (const k in FX) {
     const x = a.fx[k], y = b.fx[k], f = FX[k], from = out.length;
     if (!!x?.on !== !!y?.on) { add(f.name, y?.on ? 'włączone' : 'wyłączone'); continue; }
@@ -62,13 +64,14 @@ function describe(a, b) {
 function startPast(old) {
   const mine = L, now = { at: Date.now(), light: { ...L.v }, ...looked() };
   L.steps = [{ at: 0, what: 'Oryginał', how: 'zdjęcie bez korekty', light: { ...FLAT }, color: { ...DULL } }];
-  if (old) L.steps.push({ ...now, what: 'Zapisane ustawienia', how: fixWords({ light: now.light, color: now.color, effects: now.effects }) });
+  if (L.recipe) { const { light, color, effects } = L.recipe.edit, look = { light: { ...FLAT, ...light }, color: { ...DULL, ...color }, ...(effects && { effects }) }; L.steps.push({ at: 0, what: 'Zapisana kopia', how: fixWords(look) || 'bez korekty', ...look }); }
+  if (old && !S.work) L.steps.push({ ...now, what: 'Zapisane ustawienia', how: fixWords({ light: now.light, color: now.color, effects: now.effects }) });
   const first = L.steps.length;
   L.step = first - 1;
   invoke('steps', { turn: S.turn, id: L.id }).then(got => {
     if (L !== mine || !got?.length) return;
     // ustawienia mogły się zmienić poza tym oknem, na przykład dla wielu zdjęć naraz
-    const last = mine.steps[first - 1], all = canon(got.at(-1)) === canon(last) ? got : [...got, { ...last, at: Date.now(), what: old ? 'Zmienione poza korektą' : 'Bez korekty', how: old ? last.how : 'poprawkę usunięto albo zapisano w kopii' }];
+    const last = mine.steps[first - 1], all = canon(got.at(-1)) === canon(last) ? got : [...got, { ...last, at: Date.now(), what: S.work ? 'Zapisana kopia' : old ? 'Zmienione poza korektą' : 'Bez korekty', how: old ? last.how : 'poprawkę usunięto albo zapisano w kopii' }];
     mine.step = Math.max(0, mine.step + all.length - first);
     mine.steps = [...all, ...mine.steps.slice(first)];
     drawPast();

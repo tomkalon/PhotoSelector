@@ -1,5 +1,5 @@
 //! Znaki wodne: lista, dodawanie i to, co interfejs musi wiedzieć o zdjęciu, żeby wybrać znak dzienny albo nocny.
-use crate::{App, Shared, edits, jpg, log};
+use crate::{App, Shared, edits, log};
 use photoselector_core::{analyze, sign::Back};
 use rayon::prelude::*;
 
@@ -59,9 +59,9 @@ pub fn sign_ground(turn: u64, ids: Vec<usize>, app: Shared) -> Vec<Option<Vec<u8
 }
 
 fn ground(app: &App, turn: u64, id: usize) -> Result<Vec<u8>, String> {
-    let (root, file) = jpg(app, turn, id)?;
+    let (root, file, edit) = app.shown(turn, id)?;
     let mut bytes = app.store.small(&root, &file)?;
-    if let Some(e) = edits::of(app, turn, id).map(edits::unframed).filter(|e| !e.is_none()) {
+    if let Some(e) = edit.map(edits::unframed).filter(|e| !e.is_none()) {
         bytes = edits::show(app, &bytes, e, false)?;
     }
     let (img, _) = analyze::upright(&bytes)?;

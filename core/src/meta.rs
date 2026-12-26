@@ -30,6 +30,9 @@ pub struct Meta {
     /// Program dodał już na stałe znak wodny.
     #[serde(default)]
     pub signed: bool,
+    /// Kopia ma w sobie przepis, więc można ją dalej zmieniać od oryginału.
+    #[serde(default)]
+    pub recipe: bool,
 }
 
 impl Meta {
@@ -275,7 +278,7 @@ pub fn exif_for_copy(jpg: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
 /// Komentarz w pliku ze znakiem wodnym. Idzie za plikiem także po zmianie nazwy, folderu albo komputera.
 const SIGNED: &[u8] = b"PhotoSelector: znak wodny";
 
-/// Zapisuje w gotowym JPG, że ma znak wodny. Musi być ostatnim z komentarzy, bo czyta się tylko pierwszy za EXIF.
+/// Zapisuje w gotowym JPG, że ma znak wodny.
 pub fn note_sign(jpg: &mut Vec<u8>) {
     comment(jpg, SIGNED);
 }
@@ -301,10 +304,21 @@ pub fn comment(jpg: &mut Vec<u8>, text: &[u8]) {
     jpg.splice(to..to, [&[0xFF, 0xFE][..], &size, text].concat());
 }
 
-/// Czy na pozycji `pos` jest komentarz o znaku wodnym.
-fn noted<R: Read + Seek>(r: &mut R, pos: u64) -> bool {
-    let mut b = [0; 4 + SIGNED.len()];
-    r.seek(SeekFrom::Start(pos)).and_then(|_| r.read_exact(&mut b)).is_ok() && b[..2] == [0xFF, 0xFE] && b[4..] == *SIGNED
+/// Notatki programu w komentarzach od pozycji `pos`: czy jest znak wodny i czy jest przepis.
+fn notes<R: Read + Seek>(r: &mut R, mut pos: u64) -> (bool, bool) {
+    let (mut signed, mut recipe) = (false, false);
+    // każda notatka to osobny komentarz, a jest ich najwyżej kilka
+    for _ in 0..8 {
+        let mut b = Vec::with_capacity(4 + SIGNED.len());
+        let read = r.seek(SeekFrom::Start(pos)).and_then(|_| r.by_ref().take(4 + SIGNED.len() as u64).read_to_end(&mut b));
+        if read.is_err() || b.len() < 4 || b[..2] != [0xFF, 0xFE] {
+            break;
+        }
+        signed |= b[4..] == *SIGNED;
+        recipe |= b[4..].starts_with(crate::recipe::NOTE);
+        pos += 2 + u64::from(u16::from_be_bytes([b[2], b[3]]));
+    }
+    (signed, recipe)
 }
 
 /// Metadane JPG zaczynającego się na pozycji `start`.
@@ -325,10 +339,15 @@ fn read_jpg<R: Read + Seek>(r: &mut R, start: u64) -> io::Result<Meta> {
         }
         if h[1] == 0xE1 && &h[4..10] == b"Exif\0\0" {
             let next = pos + 2 + u64::from(u16::from_be_bytes([h[2], h[3]]));
-            let signed = plain.signed || noted(r, next);
-            return Ok(Meta { preview: None, signed, ..read_tiff(r, pos + 10).unwrap_or(plain) });
+            let (signed, recipe) = notes(r, next);
+            let (signed, recipe) = (plain.signed || signed, plain.recipe || recipe);
+            return Ok(Meta { preview: None, signed, recipe, ..read_tiff(r, pos + 10).unwrap_or(plain) });
         }
-        plain.signed |= h[1] == 0xFE && noted(r, pos);
+        if h[1] == 0xFE {
+            let (signed, recipe) = notes(r, pos);
+            plain.signed |= signed;
+            plain.recipe |= recipe;
+        }
         pos += 2 + u64::from(u16::from_be_bytes([h[2], h[3]]));
     }
     Ok(plain)

@@ -352,7 +352,10 @@ impl Library {
                     });
                     // zdjęcie z zapisanymi ustawieniami wygląda tu tak samo jak w selekcji
                     let edit = if edited { app.store.edit(&s.root, f).filter(|e| e.valid() && !e.is_none()) } else { None };
-                    let ratio = shot.ratio.unwrap_or(1.5);
+                    // poprawka kopii dotyczy jej oryginału, a bez niego widać samą kopię
+                    let wide = edit.as_ref().filter(|e| e.origin).map(|_| app.wide(&s.root, f));
+                    let edit = if wide == Some(None) { None } else { edit };
+                    let ratio = wide.flatten().map_or_else(|| shot.ratio.unwrap_or(1.5), |[w, h]| w as f32 / h as f32);
                     let shape = edit.as_ref().map_or(ratio, |e| e.effects.shape(ratio * e.crop.map_or(1.0, |c| c.w / c.h)));
                     v.data.shots.push((
                         id,
@@ -393,6 +396,15 @@ impl Library {
         self.rev.fetch_add(1, Ordering::SeqCst);
     }
 
+    /// Zdjęcia według sesji: folder, wszystkie ujęcia sesji i miejsca wybranych.
+    pub fn spots(&self, ids: &[u32]) -> Vec<(PathBuf, Vec<Shot>, HashSet<usize>)> {
+        let v = lock(&self.view).clone();
+        let mut by: BTreeMap<usize, HashSet<usize>> = BTreeMap::new();
+        for &(s, i) in ids.iter().filter_map(|id| v.spots.get(id)) {
+            by.entry(s).or_default().insert(i);
+        }
+        by.into_iter().map(|(s, going)| (v.sessions[s].root.clone(), v.sessions[s].shots.clone(), going)).collect()
+    }
     /// Dopisuje oceny zdjęć, które oceniono od ostatniego razu.
     fn rate(&self, app: &App) -> bool {
         let rated = app.store.rated();
@@ -859,6 +871,9 @@ pub fn library_reveal(id: u32, app: Shared) -> Result<(), String> {
 
 #[cfg(test)]
 impl Library {
+    pub fn number(&self, root: &Path, f: &FileRef) -> u32 {
+        self.id(format!("{}|{}|{}", library::low(&root.join(&f.rel)), f.size, f.mtime))
+    }
     /// Dodaje folder i od razu go wczytuje.
     pub fn start(&self, app: &App, place: &Path) {
         self.change(app, |s| {

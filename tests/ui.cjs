@@ -932,7 +932,7 @@ async function extras(browser) {
   await slide('color-clarity', .4); await slide('color-vignette', .3);
   assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem('settings')).more));
   await page.waitForFunction(() => !L.busy);
-  assert.deepEqual((await calls('light_view')).at(-1).color, { style: 'warm', power: .6, warm: 0, tint: -.25, red: 3, blue: -4, contrast: 0, saturation: 0, clarity: .4, vignette: .3 });
+  assert.deepEqual((await calls('light_view')).at(-1).color, { style: 'warm', power: .6, second: '', mix: false, share: 1, warm: 0, tint: -.25, red: 3, blue: -4, contrast: 0, saturation: 0, clarity: .4, vignette: .3 });
   // w ruchu suwaka mały podgląd, a po chwili pełny
   await page.waitForFunction(() => { const v = window.calls.filter(c => c.method === 'light_view'); return v.some(c => c.args.quick) && !v.at(-1).args.quick; });
   if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/color.png' });
@@ -1020,6 +1020,7 @@ async function extras(browser) {
   assert.deepEqual(await page.evaluate(() => [L.c.style, L.c.power]), ['film', .6]);
   await slide('color-power', 1); await page.click('#lightZero');
   assert.ok(await page.locator('#lightCopy').isDisabled() && await page.evaluate(() => L.c.style === '' && L.c.power === 1));
+  await twoLuts(page, { calls, text, slide, key });
   await key('Escape');
   await key('b');
   assert.ok(await page.locator('#colorPick').isVisible());
@@ -1214,7 +1215,27 @@ async function extras(browser) {
   await open();
   await page.waitForFunction(() => document.querySelector('#message').textContent.includes('w wersji 0.1.0'));
   assert.deepEqual(await calls('check_update'), []);
+  await news(page, { open, key, text });
   assert.deepEqual(errors, []);
+}
+
+/** Okienko „Co nowego”: raz po aktualizacji, nigdy przy pierwszej instalacji. */
+async function news(page, { open, key, text }) {
+  const seen = () => page.locator('#newsBox').isVisible();
+  assert.equal(await seen(), false);
+  await page.addInitScript(v => { window.ver = v; }, await page.evaluate(() => NEWS.version));
+  await page.evaluate(() => localStorage.setItem('version', '0.11.1')); await open(); await page.waitForSelector('#newsBox[open]');
+  for (const [w, h] of [[900, 600], [1440, 900]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.waitForFunction(() => [...document.querySelectorAll('#newsBox img')].every(i => i.complete && i.naturalWidth));
+    if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: `target/nowosci-${w}.png` });
+    assert.ok(await page.evaluate(() => { const r = $('newsBox').getBoundingClientRect(), b = $('newsClose').getBoundingClientRect(), a = $('newsAll'); return r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && b.bottom <= r.bottom && a.scrollHeight > a.clientHeight && a.scrollWidth <= a.clientWidth; }), 'co nowego ' + w);
+  }
+  assert.ok((await text('#newsTitle')).includes('Co nowego w '));
+  await key('Escape'); assert.equal(await seen(), false);
+  await open(); await page.waitForTimeout(150); assert.equal(await seen(), false);
+  // pierwsza instalacja: nie ma z czym porównać
+  await page.evaluate(() => { localStorage.removeItem('version'); localStorage.removeItem('news'); }); await open(); await page.waitForTimeout(150); assert.equal(await seen(), false);
 }
 
 // Oryginał i jego kopie: wspólna ramka, zwijanie do stosu i zapamiętany wybór.
@@ -1366,6 +1387,157 @@ async function versions(browser) {
   await page.close();
 }
 
+/** Kopia, która pamięta swoje suwaki: Korekta i kadrowanie od oryginału, powroty, historia i ostrzeżenia. */
+/** Dwa LUT-y naraz: zwykły klik zamienia, a drugi dochodzi tylko po „Nałóż” albo „Miksuj”. */
+async function twoLuts(page, { calls, text, slide, key }) {
+  const c = () => page.evaluate(() => [L.c.style, L.c.second, L.c.mix, L.c.power, L.c.share]), pick = id => page.click(`[data-look="${id}"]`);
+  const last = () => page.evaluate(() => { settleStep(); const s = L.steps[L.step]; return [s.what, s.how]; });
+  assert.ok(await page.locator('[data-join=over]').isDisabled() && await page.locator('#lutTwo').isHidden() && await page.locator('#color-share').isHidden());
+  await pick('film'); await pick('retro');
+  assert.deepEqual(await c(), ['retro', '', false, 1, 1]);
+  await pick('film'); await last();
+  // włączenie samo niczego nie zmienia na zdjęciu, a kafelki pokazują już oba LUT-y
+  const sheets = (await calls('look_sheet')).length, steps = await page.evaluate(() => L.steps.length);
+  await page.click('[data-join=over]');
+  assert.equal(await text('#colorAbout'), 'Wybierz na pasku LUT do nałożenia na „Klisza”.');
+  await page.waitForFunction(() => L.tiles.get('retro')?.now.includes('second'));
+  const { tiles } = (await calls('look_sheet')).at(-1);
+  assert.ok((await calls('look_sheet')).length > sheets && tiles.length === 12);
+  assert.deepEqual(tiles.slice(0, 3).map(t => [t.color.style, t.color.second, t.color.share]), [['film', '', 1], ['film', 'warm', 1], ['film', 'retro', 1]]);
+  await last(); assert.equal(await page.evaluate(() => L.steps.length), steps);
+  await pick('retro');
+  assert.deepEqual([await c(), await last(), await text('#colorPick'), await text('#colorAbout')], [['film', 'retro', false, 1, 1], ['Nałożony LUT: Retro', 'na: Klisza'], 'Klisza + Retro', 'Najpierw Klisza, a na to Retro.']);
+  assert.deepEqual(await page.locator('#lookTiles .cell:not([data-nth=""])').evaluateAll(a => a.map(x => [x.dataset.cell, x.dataset.nth])), [['retro', '2'], ['film', '1']]);
+  await page.waitForFunction(() => !L.busy);
+  assert.deepEqual([(await calls('light_view')).at(-1).color].map(x => [x.style, x.second, x.mix]), [['film', 'retro', false]]);
+  // klik zmienia ten LUT, który jest podświetlony, a strzałki zamieniają kolejność razem z siłą
+  await slide('color-share', .6); assert.deepEqual(await last(), ['Drugi LUT', '100% → 60%']);
+  await page.click('[data-slot="0"]'); await pick('cool');
+  assert.deepEqual([await c(), await last()], [['cool', 'retro', false, 1, .6], ['Styl: Chłodny', 'zamiast: Klisza']]);
+  await page.click('#lutSwap');
+  assert.deepEqual([await c(), await last()], [['retro', 'cool', false, .6, 1], ['Zamieniona kolejność LUT-ów', 'Retro + Chłodny']]);
+  // mieszanka zaczyna od połowy i nie ma kolejności
+  await page.click('[data-join=mix]');
+  assert.deepEqual([await c(), await last(), await page.locator('#lutSwap').isHidden()], [['retro', 'cool', true, .6, .5], ['Miksowanie LUT-ów', 'Retro + Chłodny'], true]);
+  await slide('color-share', .3);
+  assert.deepEqual([await text('#colorAbout'), await last()], ['Retro 70% i Chłodny 30%.', ['Proporcje LUT-ów', '50% → 30%']]);
+  assert.deepEqual(await page.evaluate(() => [fixWords({ light: FLAT, color: L.c }), lookOf({ ...L, strength: .5 }).color.power, lookOf({ ...L, strength: .5 }).color.share]), ['LUT-y „Retro + Chłodny”', .3, .3]);
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/dwa-luty.png' });
+  // drugi klik w ten sam przycisk zostawia pierwszy LUT, a cofnięcie wraca do obu
+  await page.click('[data-join=mix]');
+  assert.deepEqual([await c(), await last()], [['retro', '', false, .6, 1], ['Jeden LUT: Retro', 'zamiast: Retro + Chłodny']]);
+  await key('Control+z');
+  assert.deepEqual(await c(), ['retro', 'cool', true, .6, .3]);
+  // zdjęty pierwszy ustępuje miejsca drugiemu
+  await page.click('[data-slot="0"]'); await pick('retro');
+  assert.deepEqual([await c(), await page.locator('#lutTwo').isHidden()], [['cool', '', false, .6, 1], true]);
+  // usunięty z programu LUT znika tylko ze swojego miejsca i razem z nim wraca
+  assert.deepEqual(await page.evaluate(() => { const a = { ...DULL, style: 'film', second: 'lut:x', share: .4 }; return [withoutLut(a, 1), withoutLut(a, 0)]; }), [{ second: '', mix: false, share: 1 }, { style: 'lut:x', power: .4, second: '', mix: false, share: 1 }]);
+  await page.evaluate(() => tint({ style: 'film', second: 'lut:x', share: .4, power: 1 }));
+  await page.evaluate(() => forgetOwn('lut', 'lut:x'));
+  assert.deepEqual(await c(), ['film', '', false, 1, 1]);
+  await page.evaluate(() => undoLut());
+  assert.deepEqual((await c()).filter((_, i) => i !== 1), ['film', false, 1, .4]);
+  assert.ok((await c())[1].startsWith('lut:'));
+  await page.evaluate(() => { window.luts = []; return drawSheet(); });
+  await page.click('#lightZero');
+  assert.deepEqual(await c(), ['', '', false, 1, 1]);
+}
+async function recipes(browser) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } }), errors = [];
+  page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(WAIT);
+  await page.route('http://photo.localhost/**', route => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="900" height="600" fill="#435460"/></svg>' }));
+  await page.addInitScript(() => {
+    const shot = (id, name, recipe) => ({ id, name, camera: 'X', time: 1718010500 + id, copies: [], recipe, jpg: { rel: name + '.JPG', size: 5e6 }, raw: null });
+    const shots = [shot(0, 'A', false), shot(1, 'A_korekta', true), shot(2, 'B_korekta', true)];
+    // kopia jest mniejsza od oryginału, bo ma kadr
+    const info = shots.map(({ id }) => ({ sharp: 80, expo: 90, total: 82, noise: 1, clarity: 86, width: id === 1 ? 3000 : 6000, height: 4000, blown: 0, crushed: 0, faces: 0, face: null, closed: 0, frame: 90, tilt: 0, cut: 0, spot: [.5, .5] }));
+    const edit = { crop: { angle: 0, x: 0, y: 0, w: .5, h: 1 }, light: { exposure: .4, highlights: 0, shadows: 0 }, color: { style: 'warm', power: 1, warm: 0, tint: 0, red: 0, blue: 0, contrast: 0, saturation: 0, clarity: 0, vignette: 0 }, effects: { seed: 7, grain: { amount: .3, size: .5 } }, sign: null, origin: true };
+    window.calls = []; window.edits = {};
+    window.__TAURI__ = { core: { invoke: async (method, args) => {
+      window.calls.push({ method, args });
+      if (method === 'initial') return 'C:\\Z';
+      if (method === 'open') return { root: args.path, shots, turn: 1, errors: [], marks: window.marks ?? {}, legacy: [], gone: [], edits: window.edits, from: window.edits[1] ? { 1: [6000, 4000] } : {} };
+      if (method === 'snapshot') return { turn: 1, info, failed: {}, series: [[0, 1], [2]] };
+      if (method === 'charts') return { hist: [], map: [], cols: 0 };
+      if (method === 'recipe') return { name: args.id === 1 ? 'A.JPG' : 'B.JPG', size: args.id === 1 ? [6000, 4000] : null, edit, cuts: args.id === 2, lacks: null };
+      if (method === 'copies') return args.ids.includes(0) ? 1 : 0;
+      if (method === 'crop_ideas') return { best: 'keep', faces: 0, list: [{ kind: 'keep', crop: { angle: 0, x: 0, y: 0, w: 1, h: 1 }, spot: [.5, .5] }] };
+      if (method === 'light_plan') return { exposure: args.exposure ?? .5, faces: 0, light: { exposure: args.exposure ?? .5, highlights: 0, shadows: 0 } };
+      if (method === 'color_styles') return ['', 'warm', 'retro', 'film', 'mono'];
+      if (method === 'preset_list') return { effects: [], presets: [] };
+      if (method === 'steps') return [];
+      if (['light_view', 'look_sheet', 'color_sheet'].includes(method)) return new TextEncoder().encode('obraz').buffer;
+      if (method === 'approve') return [{ id: args.jobs[0][0], rel: '', shot: null, error: 'test zapisu' }];
+      if (method === 'version') return '0.1.0';
+      return null;
+    } } };
+  });
+  const open = async () => { await visit(page, pathToFileURL(path.resolve(__dirname, '../ui/index.html')).href); await page.waitForSelector('#strip .card'); };
+  await open();
+  const at = (f, x) => page.evaluate(f, x), key = k => page.keyboard.press(k), text = s => page.locator(s).textContent(), last = m => at(m => window.calls.filter(c => c.method === m).at(-1)?.args, m);
+  const show = async id => { await at(id => { S.view = 'one'; S.cur = id; render(); }, id); }, now = () => at(() => [L.v.exposure, L.c.style, Object.keys(L.fx).filter(k => L.fx[k].on).join()]);
+  const shot = async name => { if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: `target/${name}.png` }); };
+  // znaczek tylko wtedy, gdy jest od czego dalej zmieniać
+  await show(1); await page.waitForSelector('.tag.again'); await shot('kopia');
+  await show(2); await page.waitForFunction(() => S.recipes.get(2)); assert.equal(await page.locator('.tag.again').count(), 0);
+  // zwykłe zdjęcie otwiera się tak jak dotąd
+  await show(0); await key('b'); assert.equal(await page.locator('#light').isVisible(), true);
+  assert.ok((await at(() => L.original)).includes('/cview/') && !await at(() => window.calls.some(c => c.method === 'recipe' && c.args.id === 0)));
+  await page.click('#zeroOpen'); assert.deepEqual(await page.locator('#zeroMenu b').allTextContents(), ['Wyzeruj światło', 'Wyzeruj kolor', 'Wróć do oryginału']);
+  await key('Escape'); assert.ok(await page.locator('#zeroMenu').isHidden() && await page.locator('#light').isVisible()); await key('Escape');
+  // kopia zaczyna od swoich suwaków, na oryginale i w proporcjach swojego kadru
+  await show(1); await key('b'); await page.waitForFunction(() => L);
+  assert.deepEqual([await now(), await at(() => [photoAspect(1), L.steps.map(s => s.what), L.step])], [[.4, 'warm', 'grain'], [.75, ['Oryginał', 'Zapisana kopia'], 1]]);
+  assert.ok((await at(() => L.original)).includes('/rcview/') && (await text('#lightNote')).includes('kopia zdjęcia A.JPG'));
+  // bez zmian nie ma czego zapisywać
+  assert.deepEqual([await page.locator('#lightCopy').isDisabled(), await page.locator('#lightKeep').isDisabled()], [true, true]);
+  await page.click('#zeroOpen'); await shot('wyzeruj');
+  assert.deepEqual(await page.locator('#zeroMenu b').allTextContents(), ['Wyzeruj światło', 'Wyzeruj kolor', 'Wróć do oryginału', 'Wróć do zapisanej kopii']);
+  for (const [w, h] of [[900, 600], [1440, 900]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await shot('wyzeruj-' + w);
+    assert.deepEqual(await at(() => { const r = $('zeroMenu').getBoundingClientRect(), z = $('lightZero'); return [r.left >= 0 && r.right <= innerWidth, r.bottom <= innerHeight, z.scrollWidth <= z.clientWidth, !!document.elementFromPoint(r.left + 40, r.bottom - 30)?.closest('#zeroMenu')]; }), [true, true, true, true], 'menu powrotów ' + w);
+  }
+  await page.click('[data-zero=all]'); assert.deepEqual(await now(), [0, '', '']);
+  assert.ok(await page.locator('#lightCopy').isEnabled());
+  await page.click('#zeroOpen'); await page.click('[data-zero=copy]'); assert.deepEqual(await now(), [.4, 'warm', 'grain']);
+  assert.deepEqual(await at(() => { settleStep(); return L.steps.map(s => s.what); }), ['Oryginał', 'Zapisana kopia', 'Powrót do oryginału', 'Powrót do zapisanej kopii']);
+  await key('Control+z'); assert.deepEqual(await now(), [0, '', '']); await key('Control+z'); assert.deepEqual(await now(), [.4, 'warm', 'grain']);
+  // zapis idzie od oryginału, z tym samym kadrem
+  await page.click('[data-look=retro]'); await page.click('#lightCopy'); await page.waitForFunction(() => L.said.includes('test zapisu'));
+  const [id, sent] = (await last('approve')).jobs[0];
+  assert.deepEqual([id, sent.origin, sent.crop.w, sent.color.style, sent.effects.grain.amount], [1, true, .5, 'retro', .3]);
+  await page.click('#lightKeep'); await page.waitForFunction(() => !L);
+  assert.deepEqual([(await last('set_edits')).changes[0][1].origin, await at(() => S.work), await at(() => photoAspect(1))], [true, null, .75]);
+  // powrót do kopii i zapis usuwa poprawkę, zamiast zostawiać taką samą
+  await key('b'); await page.waitForFunction(() => L); assert.deepEqual(await at(() => L.steps.map(s => s.what)), ['Oryginał', 'Zapisana kopia', 'Zapisane ustawienia']);
+  await page.click('#zeroOpen'); await page.click('[data-zero=copy]'); await page.click('#lightKeep'); await page.waitForFunction(() => !L);
+  assert.deepEqual([(await last('set_edits')).changes, await at(() => S.edits)], [[[1, null]], {}]);
+  // kadr kopii też da się zmienić od całego zdjęcia
+  await key('c'); await page.waitForFunction(() => C?.ideas);
+  assert.deepEqual([await at(() => [C.W, C.r.w]), await page.locator('#cropCopy').isDisabled(), (await last('crop_ideas')).work], [[6000, 3000], true, true]);
+  assert.ok((await page.locator('#cropPhoto').getAttribute('src')).includes('/rtview/'));
+  await page.click('[data-idea=keep]'); await page.click('#cropSave'); await page.waitForFunction(() => !C);
+  const whole = (await last('set_edits')).changes[0][1];
+  assert.deepEqual([whole.crop, whole.origin, whole.color.style, await at(() => photoAspect(1))], [null, true, 'warm', 1.5]);
+  // poprawka kopii bez oryginału: widać plik, a Korekta mówi, czego brakuje
+  await show(2); await key('b'); await page.waitForFunction(() => L); await page.waitForFunction(() => !L.said.includes('Sprawdzam'));
+  assert.ok((await text('#lightNote')).includes('Nie ma już oryginału (B.JPG)') && (await at(() => L.original)).includes('/cview/') && !await at(() => lightEdit().origin));
+  await page.click('#webOpen'); assert.ok((await text('#webNote')).includes('będzie przezroczyste')); await key('Escape'); await key('Escape');
+  // nadpisanie albo usunięcie oryginału, z którego są kopie
+  await show(0); await key('b'); await page.click('[data-look=retro]'); await page.click('#lightOver');
+  await page.waitForSelector('#ask[open]'); assert.ok((await text('#askText')).includes('masz kopie')); await page.click('#askNo');
+  assert.ok(await at(() => !L.wait && window.calls.filter(c => c.method === 'approve').length === 1)); await key('Escape');
+  await at(() => { S.marks = { 'A.JPG': 'drop' }; confirmPurge(); }); await page.waitForSelector('#copiesNote:not([hidden])');
+  assert.equal(await text('#copiesNote'), 'Z jednego z tych zdjęć masz kopie. Zostaną, ale nie zmienisz już w nich suwaków.'); await shot('usuwanie-kopie'); await key('Escape');
+  // poprawka kopii po ponownym otwarciu katalogu, a potem bez oryginału
+  await page.addInitScript(() => { window.edits = { 1: { crop: null, light: { exposure: 1 }, origin: true } }; }); await open();
+  assert.deepEqual(await at(() => { const a = photoAspect(1); delete S.from[1]; return [a, photoAspect(1)]; }), [1.5, .75]);
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 // skrypty okna mają wspólne nazwy, a druga funkcja o tej samej nazwie po cichu zastąpiłaby pierwszą
 {
   const ui = path.join(__dirname, '../ui'), seen = new Map(), ids = [...fs.readFileSync(path.join(ui, 'index.html'), 'utf8').matchAll(/ id="(\w+)"/g)].map(m => m[1]);
@@ -1374,10 +1546,21 @@ async function versions(browser) {
     assert.ok(!seen.has(name), `${name}: ${seen.get(name)} i ${f}`); seen.set(name, f);
   }
 }
+/** Treść okienka „Co nowego” jako plik na GitHub. `NEWS_WRITE=1` zapisuje go od nowa razem z obrazkami. */
+{
+  const ui = path.join(__dirname, '../ui'), NEWS = new Function(/const NEWS = [\s\S]*?\n};/.exec(fs.readFileSync(path.join(ui, 'news.js'), 'utf8'))[0] + 'return NEWS;')(), v = NEWS.version;
+  const root = path.join(__dirname, '../zmiany'), pic = ([f, t], x) => `![${t || x.title}](${v}/${f}.webp)`;
+  const row = c => `| ${c.join(' | ')} |`, md = `# Co nowego w ${v}\n` + NEWS.items.map(x => `\n## ${x.title}\n\n${x.text}\n\n${x.pics.length > 1 ? [row(x.pics.map(p => p[1])), row(x.pics.map(() => '---')), row(x.pics.map(p => pic(p, x)))].join('\n') : pic(x.pics[0], x)}\n`).join('');
+  const names = NEWS.items.flatMap(x => x.pics.map(p => p[0] + '.webp')).sort();
+  if (process.env.NEWS_WRITE) { fs.mkdirSync(path.join(root, v), { recursive: true }); fs.writeFileSync(path.join(root, v + '.md'), md); for (const n of names) fs.copyFileSync(path.join(ui, 'news', n), path.join(root, v, n)); }
+  assert.equal(fs.readFileSync(path.join(root, v + '.md'), 'utf8').replace(/\r\n/g, '\n'), md);
+  for (const d of [path.join(ui, 'news'), path.join(root, v)]) assert.deepEqual(fs.readdirSync(d).sort(), names);
+  for (const n of names) { const b = fs.readFileSync(path.join(ui, 'news', n)); assert.ok(b.length < 120e3 && b.equals(fs.readFileSync(path.join(root, v, n))), n); }
+}
 (async () => {
   const browser = await chromium.launch({channel: 'chrome', headless: true});
   try {
-    const bad = await runParts(Object.entries({ check, late, extras, versions }).map(([n, f]) => [n, () => f(browser)]));
+    const bad = await runParts(Object.entries({ check, late, extras, versions, recipes }).map(([n, f]) => [n, () => f(browser)]));
     for (const b of bad) console.error(b.stack.split('\n').filter(l => !/^\s+[[-]|waiting|retrying/.test(l)).slice(0, 14).join('\n') + '\n');
     if (bad.length) process.exitCode = 1; else console.log('OK: selekcja, oceny, porównanie, filtry, zapis, Kosz, dograne RAW-y, edycja i dziennik (atrapa)');
   }

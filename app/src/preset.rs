@@ -62,9 +62,9 @@ pub fn look_sheet(turn: u64, id: usize, light: Light, tiles: Vec<Tile>, app: Sha
         let mut img = if t.zoom > 1.0 { analyze::shrink_rgb(&middle(&l.img, t.zoom), w, h) } else { analyze::shrink_rgb(&l.img, w, h) };
         light::apply(&mut img, t.light.as_ref().unwrap_or(&light));
         let own = t.preset.as_ref().map(|n| app.presets.get(Kind::Preset, n)).transpose()?;
-        let lut = own.as_ref().map_or_else(|| app.luts.of(&t.color), |p| p.cube(&app.luts))?;
+        let luts = own.as_ref().map_or_else(|| app.luts.of(&t.color), |p| p.cubes(&app.luts))?;
         let e = Edit { color: t.color.clone(), effects: t.effects, ..Edit::default() };
-        fit(&e.look(img, lut.as_deref(), None, t.zoom), w, h)
+        fit(&e.look(img, Some(&luts), None, t.zoom), w, h)
     };
     let all: Vec<Vec<u8>> = tiles
         .par_iter()
@@ -145,8 +145,10 @@ pub fn look_load(app: Shared) -> Loaded {
 #[tauri::command(async)]
 pub fn preset_use(name: String, app: Shared) -> Result<Look, String> {
     let mut look = app.presets.get(Kind::Preset, &name)?;
-    if let (Some(text), Some(style)) = (&look.lut, look.color.style.strip_prefix(OWN)) {
-        look.color.style = format!("{OWN}{}", app.luts.put(style, text)?);
+    for (style, lut) in [&mut look.color.style, &mut look.color.second].into_iter().zip(&look.luts) {
+        if let (Some(text), Some(name)) = (lut, style.strip_prefix(OWN)) {
+            *style = format!("{OWN}{}", app.luts.put(name, text)?);
+        }
     }
     // o brakującym stylu lepiej powiedzieć teraz niż przy zapisie zdjęcia
     app.luts.of(&look.color)?;
@@ -156,8 +158,9 @@ pub fn preset_use(name: String, app: Shared) -> Result<Look, String> {
 /// Pyta o miejsce, zapisuje plik i dodaje go do programu. Zwraca nazwę, a bez wybranego miejsca nic.
 #[tauri::command(async)]
 pub fn preset_save(kind: Kind, name: String, color: Color, effects: Effects, app: Shared) -> Result<Option<String>, String> {
-    let lut = color.style.strip_prefix(OWN).filter(|_| kind == Kind::Preset).map(|n| app.luts.text(n)).transpose()?;
-    let look = Look { color, effects, lut };
+    let text = |style: &str| style.strip_prefix(OWN).filter(|_| kind == Kind::Preset).map(|n| app.luts.text(n)).transpose();
+    let luts = [text(&color.style)?, text(&color.second)?];
+    let look = Look { color, effects, luts };
     let ext = kind.ext();
     let (title, filter) = if kind == Kind::Effect { ("Zapisz efekt", "Efekt PhotoSelectora") } else { ("Zapisz preset", "Preset PhotoSelectora") };
     let dialog = rfd::FileDialog::new().set_title(title).add_filter(format!("{filter} (.{ext})"), &[ext]);

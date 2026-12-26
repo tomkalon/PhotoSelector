@@ -272,7 +272,7 @@ function wall() {
 /** Rzadsze czynności sesji: okładka, a pod kreską usuwanie. */
 function stageMore(s) {
   const open = B.menu === 'stage';
-  return `<span class="chip"><button class="bar solo" data-a="menu:stage" aria-expanded="${open}">${icon('dots')}Więcej</button>${open ? `<span class="pop"><span class="opts"><button class="opt pic" data-a="title:${s.id}">${icon('title')}Zmień okładkę</button><i class="line"></i>${rawsOf(s) ? `<button class="opt pic bad" data-a="raws:${s.id}" title="Przenieś RAW-y tej sesji do Kosza. JPG-i zostaną">${icon('raw')}Usuń RAW-y</button>` : ''}<button class="opt pic bad" data-a="whole:${s.id}" title="Przenieś całą sesję do Kosza">${icon('bin')}Usuń sesję</button></span></span>` : ''}</span>`;
+  return `<span class="chip"><button class="bar solo" data-a="menu:stage" aria-expanded="${open}">${icon('dots')}Więcej</button>${open ? `<span class="pop"><span class="opts"><button class="opt pic" data-a="title:${s.id}">${icon('title')}Zmień okładkę</button><button class="opt pic" data-a="take:${s.id}">${icon('copy')}Kopiuj zdjęcia…</button><i class="line"></i>${rawsOf(s) ? `<button class="opt pic bad" data-a="raws:${s.id}" title="Przenieś RAW-y tej sesji do Kosza. JPG-i zostaną">${icon('raw')}Usuń RAW-y</button>` : ''}<button class="opt pic bad" data-a="whole:${s.id}" title="Przenieś całą sesję do Kosza">${icon('bin')}Usuń sesję</button></span></span>` : ''}</span>`;
 }
 function stage(s) {
   return `<p class="eye">${eyebrow(s)}</p><h1>${esc(s.name)}</h1><p class="sub">${s.date}${s.cam ? ', ' + esc(s.cam) : ''}, ${pl(s.photos.length, 'ujęcie', 'ujęcia', 'ujęć')} ${s.types}</p>
@@ -608,6 +608,7 @@ function askBin() {
   if (!list.length) return;
   $('summary').textContent = `${pl(list.length, 'ujęcie', 'ujęcia', 'ujęć')} z ${pl(new Set(list.map(p => p.s)).size, 'sesji', 'sesji', 'sesji')} · ${mb(binSize(list))}`;
   $('confirm').showModal();
+  warnCopies('library_copies', { ids: list.map(p => p.id) });
 }
 async function binAll() {
   $('confirm').close();
@@ -687,6 +688,54 @@ function closeCovers(id) {
 $('coversClose').onclick = () => closeCovers();
 $('coversAuto').onclick = () => closeCovers(null);
 $('coversAll').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) closeCovers(+b.dataset.p); });
+
+/* Okno „Kopiuj zdjęcia”: do folderu idą całe pliki, a do schowka gotowe obrazy */
+/** @type {{ list: any[], on: Set<number>, holes: Set<number> } | null} */
+let TAKE = null;
+function openTake(s) {
+  if (!s || s.offline) return;
+  const list = s.photos.filter(p => p.mark !== 'drop');
+  TAKE = { list, on: new Set(), holes: new Set() };
+  $('takeList').innerHTML = list.map(p => `<button data-p="${p.id}" aria-pressed="false" aria-label="${esc(p.name)}" title="${esc(p.name)}"><img loading="lazy" decoding="async" alt="" src="${pic(p)}"><i>${icon('keep')}</i></button>`).join('');
+  drawTake();
+  $('take').showModal();
+  $('takeList').scrollTop = 0;
+  const mine = TAKE;
+  invoke('clip_holes', { ids: list.map(p => p.id) }).then(ids => { if (TAKE === mine) { TAKE.holes = new Set(ids); drawTake(); } }).catch(e => report('zdjęcia z ramką: ' + e));
+}
+function drawTake() {
+  const n = TAKE.on.size, holes = [...TAKE.on].filter(id => TAKE.holes.has(id)).length;
+  for (const b of $('takeList').children) b.setAttribute('aria-pressed', TAKE.on.has(+b.dataset.p));
+  $('takeOf').textContent = n ? `Zaznaczone: ${n} z ${TAKE.list.length}` : 'Kliknij zdjęcia, które chcesz skopiować.';
+  $('takeAll').textContent = n === TAKE.list.length && n ? 'Odznacz wszystkie' : 'Zaznacz wszystkie';
+  $('takeAll').disabled = !TAKE.list.length;
+  for (const b of $('takeSide').children) b.setAttribute('aria-pressed', +b.dataset.share === S.share);
+  $('takeHoles').hidden = !holes;
+  for (const b of $('takeHoles').querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.holes === S.holes);
+  $('takeInto').disabled = $('takeClip').disabled = !n;
+  $('takeClip').textContent = n ? `Kopiuj ${photosWord(n)} do schowka` : 'Kopiuj do schowka';
+}
+async function clipTake() {
+  const ids = TAKE.list.filter(p => TAKE.on.has(p.id)).map(p => p.id);
+  try {
+    const r = await busyMany('Przygotowuję zdjęcia', ids.length, () => invoke('clip_copy', { ids, side: S.share, format: S.holes === 'jpg' ? null : S.holes })), left = ids.length - r.count - r.failed;
+    $('take').close();
+    S.note = [`W schowku: ${photosWord(r.count)}, ${mb(r.bytes)}. Wklej klawiszami Ctrl+V, na przykład na Facebooku, w poczcie albo w folderze.`, r.failed && `Pominięto: ${r.failed}. ${r.error}`, left && `Przerwano, nie skopiowano: ${left}.`].filter(Boolean).join(' ');
+    note();
+  } catch (e) { $('take').close(); showError(e); }
+}
+$('take').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !TAKE) return;
+  if (b.id === 'takeClose') return $('take').close();
+  if (b.id === 'takeClip') return clipTake();
+  if (b.id === 'takeInto') { const list = TAKE.list.filter(p => TAKE.on.has(p.id)); $('take').close(); return openInto(list); }
+  if (b.id === 'takeAll') TAKE.on = new Set(TAKE.on.size === TAKE.list.length ? [] : TAKE.list.map(p => p.id));
+  else if (b.dataset.p) { const id = +b.dataset.p; if (!TAKE.on.delete(id)) TAKE.on.add(id); }
+  else if (b.dataset.share) { S.share = +b.dataset.share; remember(); }
+  else if (b.dataset.holes) { S.holes = b.dataset.holes; remember(); }
+  drawTake();
+});
+$('take').addEventListener('close', () => { if (!$('take').open) TAKE = null; });
 /** Przewija listę do sesji. */
 function jump(s) {
   if (!s) return;
@@ -709,6 +758,7 @@ const ACTS = {
   unbin: () => { unbinAll(); return false; },
   undrop: () => { undrop([...B.picked]); return false; },
   title: id => { openCovers(session(id)); return false; },
+  take: id => { openTake(session(id)); return false; },
   raws: id => { dropRaws(session(id)).catch(showError); return false; },
   whole: id => { dropSession(session(id)).catch(showError); return false; },
   closesent: () => { B.sent = null; },
@@ -814,7 +864,7 @@ function focusPhoto(id) {
 }
 function libKey(e) {
   const k = e.key.toLowerCase(), arrow = k.startsWith('arrow');
-  if ($('covers').open || $('into').open || $('moves').open || $('confirm').open || $('ask').open || e.altKey || e.metaKey) return;
+  if ($('covers').open || $('take').open || $('into').open || $('moves').open || $('confirm').open || $('ask').open || $('newsBox').open || e.altKey || e.metaKey) return;
   if ($('look').open) return lookKey(e, k);
   if (e.ctrlKey) {
     if (k === 'a' && B.view !== 'sessions' && B.shown.length) { e.preventDefault(); ACTS.all(); renderLib(); }
@@ -952,12 +1002,13 @@ const targetButtons = now => [...B.sessions].filter(s => !s.offline).sort((a, b)
 
 /* Okno „Dodaj do folderu” */
 const into = $('into');
-function openInto() {
-  const chosen = B.shown.filter(p => B.picked.has(p.id)).concat([...B.picked].map(id => B.byId.get(id))).filter((p, i, a) => a.indexOf(p) === i);
+/** `list`: zdjęcia z okna kopiowania, a bez niej zaznaczone w bibliotece. */
+function openInto(list = undefined) {
+  const chosen = list ?? B.shown.filter(p => B.picked.has(p.id)).concat([...B.picked].map(id => B.byId.get(id))).filter((p, i, a) => a.indexOf(p) === i);
   if (!chosen.length) return;
   const home = chosen.find(p => !p.s.offline)?.s, places = B.places.filter(p => !p.offline).map(p => p.path);
   const place = folders().includes(B.lastPlace) ? B.lastPlace : reachable().includes(B.main) ? B.main : home ? home.dir || home.root : places[0];
-  B.into = { chosen, fresh: true, name: '', place, target: null, move: true, check: null, error: '' };
+  B.into = { chosen, fresh: true, name: '', place, target: null, move: !list, check: null, error: '' };
   put(into.querySelector('.pics'), chosen.slice(0, 5).map((p, i) => `<img class="c${Math.min(chosen.length, 5)}${i}" alt="" src="${pic(p)}">`).join('') + `<div class="sum"><b>${photosWord(chosen.length)}</b><span>${mb(chosen.reduce((n, p) => n + p.size, 0))}, JPG i RAW razem</span></div>`);
   $('intoName').value = '';
   into.showModal();

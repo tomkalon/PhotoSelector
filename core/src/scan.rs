@@ -34,6 +34,8 @@ pub struct Shot {
     pub settings: Settings,
     /// Plik ma już na stałe znak wodny dodany w programie.
     pub signed: bool,
+    /// Kopia z przepisem: da się ją dalej zmieniać od oryginału.
+    pub recipe: bool,
 }
 
 impl Shot {
@@ -180,6 +182,7 @@ pub fn pair(found: Vec<Found>) -> Vec<Shot> {
             ratio: f.meta.ratio(),
             settings: f.meta.settings,
             signed: f.meta.signed,
+            recipe: f.meta.recipe,
         });
     };
     for files in by.values() {

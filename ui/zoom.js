@@ -8,7 +8,7 @@ const ZOOMS = [1, 2, 4];
 
 /** Rozmiar gotowego zdjęcia z ramką. Dokładny podaje silnik razem z wycinkiem, a do tego czasu wystarczy policzony. */
 function bigSize() {
-  const a = S.info[L.id], c = S.edits[L.id]?.crop, img = $('lightPhoto');
+  const a = sizeOf(L.id), c = editOf(L.id)?.crop, img = $('lightPhoto');
   if (L.parts.edit) return L.parts.edit.all;
   if (!a) return [img.naturalWidth || 1, img.naturalHeight || 1];
   const w = a.width * (c?.w ?? 1), h = a.height * (c?.h ?? 1), [gx, gy] = frameGrow(L.id, w / h, /** @type {any} */ (looked().effects)?.frame ?? null);

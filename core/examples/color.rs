@@ -3,16 +3,17 @@
 use image::{RgbImage, imageops};
 use photoselector_core::{
     analyze,
-    color::{self, Color, Cube, STYLES},
+    color::{self, Color, Cube, Pair, STYLES},
     light::{self, Light},
     meta,
 };
 use rayon::prelude::*;
+use std::sync::Arc;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let every = a.get(3).and_then(|v| v.parse().ok()).unwrap_or(1);
-    let lut = a.get(4).map(|p| Cube::parse(&std::fs::read_to_string(p).unwrap()).unwrap());
+    let lut = a.get(4).map(|p| Pair(Some(Arc::new(Cube::parse(&std::fs::read_to_string(p).unwrap()).unwrap())), None));
     let mut files: Vec<_> = walkdir::WalkDir::new(&a[1]).into_iter().flatten().map(|e| e.into_path()).filter(|p| meta::is_jpg(p)).collect();
     files.sort();
     let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().unwrap();

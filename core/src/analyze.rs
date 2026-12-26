@@ -478,7 +478,7 @@ fn encode_part(
 
 /// Ten sam JPG co z `encode`, ale poziome pasy zdjęcia liczą się równolegle. Rozdziela je zwykły znacznik wznowienia
 /// (RST), po którym zapis i tak zaczyna się od nowa, więc pasy można złożyć bez żadnej różnicy w obrazie.
-fn encode_fast(img: &RgbImage, icc: Option<&[u8]>, exif: Option<&[u8]>, q: u8, half: bool) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_fast(img: &RgbImage, icc: Option<&[u8]>, exif: Option<&[u8]>, q: u8, half: bool) -> Result<Vec<u8>, String> {
     let sampling = if half { jpeg_encoder::SamplingFactor::F_2_2 } else { jpeg_encoder::SamplingFactor::F_1_1 };
     let (w, h) = img.dimensions();
     let block = if half { 16 } else { 8 };

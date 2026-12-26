@@ -158,6 +158,7 @@ pub struct Store {
     pub(crate) edits: Mutex<Option<Arc<crate::edit::Kepts>>>,
     /// Plik historii korekt czyta i zapisuje tylko jeden wątek naraz.
     pub(crate) steps: Mutex<()>,
+    pub(crate) origins: crate::recipe::Origins,
 }
 
 struct Claim<'a> {
@@ -214,7 +215,19 @@ impl Store {
         std::fs::create_dir_all(dir.join("signs"))?;
         std::fs::create_dir_all(dir.join("effects"))?;
         std::fs::create_dir_all(dir.join("presets"))?;
-        Ok(Self { dir, busy: Mutex::default(), done: Condvar::new(), views: AtomicU64::new(0), edits: Mutex::default(), steps: Mutex::default() })
+        Ok(Self {
+            dir,
+            busy: Mutex::default(),
+            done: Condvar::new(),
+            views: AtomicU64::new(0),
+            edits: Mutex::default(),
+            steps: Mutex::default(),
+            origins: crate::recipe::Origins::default(),
+        })
+    }
+    /// Miejsce na pliki, które czekają w schowku.
+    pub fn clip(&self) -> PathBuf {
+        self.dir.join("clip")
     }
     fn cache(&self) -> PathBuf {
         self.dir.join("cache").join(VERSION.to_string())
@@ -363,6 +376,7 @@ impl Store {
         self.carry_edit(from, to, size, copy);
         if !copy {
             self.carry_steps(from, to, size);
+            self.carry_origin(from.0, to.0);
         }
         let key = |(p, mtime): (&Path, u64)| self.key(Path::new(""), &FileRef { rel: p.to_string_lossy().into_owned(), size, mtime });
         let (old, new) = (key(from), key(to));

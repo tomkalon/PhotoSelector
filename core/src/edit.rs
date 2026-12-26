@@ -1,10 +1,11 @@
 //! Poprawka zdjęcia: kadr, światło, kolor, efekty i znak wodny razem. Dopóki użytkownik jej nie zatwierdzi, plik zdjęcia się nie zmienia.
 use crate::analyze;
-use crate::color::{Color, Cube};
+use crate::color::{Color, Pair};
 use crate::crop::{self, Crop};
 use crate::effect::{Effects, Whole};
 use crate::light::{self, Around, Light};
 use crate::meta;
+use crate::recipe::Recipe;
 use crate::scan::FileRef;
 use crate::sign::Sign;
 use crate::store::{Store, write};
@@ -31,18 +32,25 @@ pub struct Edit {
     /// Kadr albo wygląd dobrał program dla wielu zdjęć naraz, więc następne dobieranie może je zastąpić.
     pub auto_crop: bool,
     pub auto_look: bool,
+    /// Poprawka kopii z przepisem: ustawienia dotyczą oryginału, a nie pliku kopii.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub origin: bool,
 }
 
 /// Wczytane pliki, których potrzebuje poprawka.
 #[derive(Clone, Default)]
 pub struct Kit {
-    pub lut: Option<Arc<Cube>>,
+    pub luts: Pair,
     pub sign: Option<Arc<RgbaImage>>,
 }
 
 impl Edit {
-    /// Czy poprawka w ogóle coś zmienia.
+    /// Czy poprawka w ogóle coś zmienia. W kopii z przepisem nawet puste ustawienia to zmiana: powrót do oryginału.
     pub fn is_none(&self) -> bool {
+        !self.origin && self.is_plain()
+    }
+    /// Czy po poprawce zdjęcie wygląda tak samo jak plik, z którego powstaje.
+    pub fn is_plain(&self) -> bool {
         self.crop.is_none_or(|c| c == Crop::FULL)
             && self.light == Light::default()
             && self.color.grade(None).is_none()
@@ -74,7 +82,7 @@ impl Edit {
             None => img,
         };
         let size = img.dimensions();
-        img = self.tone(img, kit.lut.as_deref(), None);
+        img = self.tone(img, Some(&kit.luts), None);
         see(&img);
         img = self.effects.finish(img, 1.0);
         let (Some(s), Some(m)) = (&self.sign, &kit.sign) else { return Ok(img) };
@@ -91,7 +99,7 @@ impl Edit {
     /// Jak `apply` na gotowym kadrze, ale miejsca poza odbitką są przezroczyste.
     pub(crate) fn apply_clear(&self, img: RgbImage, kit: &Kit) -> Result<RgbaImage, String> {
         let (w, h) = img.dimensions();
-        let mut out = self.effects.finish_clear(&self.tone(img, kit.lut.as_deref(), None));
+        let mut out = self.effects.finish_clear(&self.tone(img, Some(&kit.luts), None));
         let (Some(s), Some(m)) = (&self.sign, &kit.sign) else { return Ok(out) };
         let [left, top, ..] = self.effects.margins(w, h);
         let mut photo = RgbImage::from_fn(w, h, |x, y| out.get_pixel(x + left, y + top).to_rgb());
@@ -103,12 +111,12 @@ impl Edit {
     }
     /// Światło, kolor i efekty na gotowym kadrze. `map` to mapa okolicy tego kadru, jeśli już jest,
     /// a `zoom` większy niż 1 oznacza, że obraz jest wycinkiem zdjęcia.
-    pub fn look(&self, img: RgbImage, lut: Option<&Cube>, map: Option<&Around>, zoom: f32) -> RgbImage {
-        self.effects.finish(self.tone(img, lut, map), zoom)
+    pub fn look(&self, img: RgbImage, luts: Option<&Pair>, map: Option<&Around>, zoom: f32) -> RgbImage {
+        self.effects.finish(self.tone(img, luts, map), zoom)
     }
     /// Poświata, światło i kolor, czyli wszystko przed resztą efektów.
-    fn tone(&self, mut img: RgbImage, lut: Option<&Cube>, map: Option<&Around>) -> RgbImage {
-        let grade = self.color.grade(lut);
+    fn tone(&self, mut img: RgbImage, luts: Option<&Pair>, map: Option<&Around>) -> RgbImage {
+        let grade = self.color.grade(luts);
         // poświata zmienia jasne miejsca, a światło ma być takie samo z nią i bez niej
         let own = (self.effects.glow.is_some() && map.is_none() && (self.light != Light::default() || self.color.clarity != 0.0)).then(|| Around::new(&img));
         self.effects.glow(&mut img);
@@ -116,8 +124,8 @@ impl Edit {
         img
     }
     /// Wycinek `area` tego, co dałoby `look` na całym zdjęciu, punkt w punkt.
-    pub fn look_part(&self, all: &Whole, lut: Option<&Cube>, area: [u32; 4]) -> RgbImage {
-        let grade = self.color.grade(lut);
+    pub fn look_part(&self, all: &Whole, luts: Option<&Pair>, area: [u32; 4]) -> RgbImage {
+        let grade = self.color.grade(luts);
         self.effects.part(all.img, all.small, area, |img, from| light::develop_part(img, &self.light, &grade, Some(all.around), from, all.img.dimensions()))
     }
     /// Gotowy plik JPG w pełnej rozdzielczości.
@@ -131,11 +139,17 @@ impl Edit {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         let (img, icc) = analyze::upright(&bytes)?;
         let old = Under::read(&bytes, img.dimensions());
-        let mut under = Under::default();
-        let img = self.apply_with(img, kit, |photo| under = self.under(photo, old))?;
+        let (mut under, mut size) = (Under::default(), (0, 0));
+        let img = self.apply_with(img, kit, |photo| {
+            size = photo.dimensions();
+            under = self.under(photo, old);
+        })?;
         let exif = meta::exif_for_copy(&bytes, img.width(), img.height());
         let mut out = analyze::encode_copy(&img, icc.as_deref(), exif.as_deref())?;
         under.write(&mut out);
+        if let Some(r) = path.file_name().and_then(|n| Recipe::new(&n.to_string_lossy(), &bytes, size, self)) {
+            r.write(&mut out);
+        }
         // znak z poprawianego pliku zostaje na zdjęciu, więc i wiadomość o nim
         if self.sign.is_some() || meta::read(path).is_ok_and(|m| m.signed) {
             meta::note_sign(&mut out);
@@ -167,6 +181,10 @@ impl Edit {
     }
     /// Zapisuje poprawioną kopię obok oryginału i zwraca jej ścieżkę. Oryginału nie zmienia.
     pub fn save(&self, path: &Path, kit: &Kit) -> Result<PathBuf, String> {
+        self.save_near(path, path, kit)
+    }
+    /// Jak `save`, ale kopia trafia do folderu pliku `near`, bo oryginał `path` może leżeć gdzie indziej.
+    pub fn save_near(&self, path: &Path, near: &Path, kit: &Kit) -> Result<PathBuf, String> {
         // nazwa mówi, co zmieniono; przy kilku rzeczach naraz to po prostu korekta
         let look = Self { crop: None, sign: None, ..self.clone() };
         let suffix = match (&self.sign, look.is_none()) {
@@ -174,12 +192,16 @@ impl Edit {
             (Some(_), true) if self.crop.is_none_or(|c| c == Crop::FULL) => crop::SIGN_SUFFIX,
             _ => crop::LIGHT_SUFFIX,
         };
-        crop::beside(path, &self.render(path, kit)?, suffix)
+        crop::beside(&near.with_file_name(path.file_name().unwrap_or_default()), &self.render(path, kit)?, suffix)
     }
     /// Zastępuje JPG poprawionym. Poprzednia wersja trafia do Kosza Windows, a gdy to niemożliwe, nic się nie zmienia.
     pub fn overwrite(&self, root: &Path, file: &FileRef, kit: &Kit) -> Result<(), String> {
+        self.overwrite_from(&root.join(&file.rel), root, file, kit)
+    }
+    /// Jak `overwrite`, ale obraz powstaje ze zdjęcia `from`, na przykład z oryginału nadpisywanej kopii.
+    pub fn overwrite_from(&self, from: &Path, root: &Path, file: &FileRef, kit: &Kit) -> Result<(), String> {
         let path = root.join(&file.rel);
-        let data = self.render(&path, kit)?;
+        let data = self.render(from, kit)?;
         // nowy plik jest w całości na dysku, zanim ruszymy stary
         let mut name = path.file_name().unwrap_or_default().to_os_string();
         name.push(".nowy");
@@ -408,7 +430,7 @@ mod tests {
 
     #[test]
     fn the_sign_stays_on_the_photo_and_not_on_the_frame() {
-        let kit = Kit { sign: Some(Arc::new(RgbaImage::from_pixel(20, 10, image::Rgba([255, 0, 0, 255])))), lut: None };
+        let kit = Kit { sign: Some(Arc::new(RgbaImage::from_pixel(20, 10, image::Rgba([255, 0, 0, 255])))), ..Kit::default() };
         let sign = Some(Sign { name: "x".into(), x: 1.0, y: 1.0, size: 0.2, power: 1.0, back: Default::default() });
         let plain = Edit { sign, ..Edit::default() };
         let framed = Edit { effects: Effects { frame: Some(Frame { kind: FrameKind::Instant, ..Frame::default() }), ..Effects::default() }, ..plain.clone() };

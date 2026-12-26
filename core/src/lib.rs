@@ -15,6 +15,7 @@ pub mod meta;
 pub mod moves;
 pub mod pattern;
 pub mod preset;
+pub mod recipe;
 pub mod scan;
 pub mod series;
 pub mod shelf;

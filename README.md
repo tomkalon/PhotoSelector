@@ -287,6 +287,15 @@ z ustawień też je obejmuje. Krzyżyk na kafelku usuwa wczytany styl do Kosza, 
 u góry zdjęcia (Ctrl+Z) przez kilka sekund pozwala go przywrócić. Wybieraj LUT-y do zwykłych zdjęć
 (Rec.709 albo sRGB). LUT-y do filmów nagranych w trybie Log dadzą na JPG zbyt duży kontrast.
 
+Klik w pasku zamienia wybrany LUT na inny. Dwa LUT-y naraz włącza dopiero podwójny przycisk nad suwakami:
+
+- **Nałóż drugi** kładzie drugi LUT na zdjęcie zmienione już przez pierwszy. Każdy ma własną siłę, a strzałki między
+  nazwami zamieniają kolejność.
+- **Miksuj dwa** robi coś pomiędzy dwoma LUT-ami, w wybranych proporcjach.
+
+Pod przyciskiem są nazwy obu LUT-ów. Podświetlony to ten, który zmienia klik w pasku, a kafelki pokazują wtedy zdjęcie
+od razu z oboma. Drugie kliknięcie przycisku zostawia sam pierwszy LUT. Oba zapisują się też w presecie, razem z plikami.
+
 - **Siła stylu** osłabia wybrany styl.
 - **Ciepło** i **Odcień** poprawiają barwę światła, na przykład żółtą od żarówek albo zieloną od świetlówek.
 - **Czerwony (R)** i **Niebieski (B)** przesuwają balans bieli tak jak w aparatach Fuji: od −9 do +9, co jeden krok.
@@ -304,7 +313,7 @@ i efektami, a nie rozciągnięty podgląd. Przytrzymanie spacji pokazuje orygina
 
 **Historia** u góry panelu zapisuje każdą zmianę z miniaturą, nazwą i wartością. Kliknięty krok od razu widać na zdjęciu.
 **Ctrl+Z** cofa, a **Ctrl+Y** ponawia. **Zapisz ustawienia** i **Zapisz kopię** zapamiętują historię przy zdjęciu (do 60 kroków,
-dla 1000 ostatnich zdjęć). **Nadpisz JPG** ją kasuje, bo to już nowe zdjęcie, a zapisana kopia też zaczyna bez niej.
+dla 1000 ostatnich zdjęć). **Nadpisz JPG** ją kasuje, bo to już nowe zdjęcie, a historia zapisanej kopii zaczyna się od **Oryginału** i **Zapisanej kopii**.
 Kadr i znak wodny nie są częścią tej historii, a kopia danych jej nie obejmuje.
 
 ### Efekty i presety
@@ -339,14 +348,23 @@ wysłać komuś innemu. Zapisane efekty i presety są na końcu paska, w „Bez 
 **Zapisz ustawienia** (Enter) zapamiętuje korektę przy zdjęciu i nie zmienia pliku. **Zapisz kopię** i **Nadpisz JPG**
 zapisują ją od razu.
 
+Strzałka obok **Wyzeruj światło** albo **Wyzeruj kolor** otwiera listę: oba zerowania, **Wróć do oryginału**, a w kopii też
+**Wróć do zapisanej kopii**. Każdy powrót można cofnąć (Ctrl+Z).
+
 ### Plik na stronę internetową
 
-Okrągła strzałka obok **Zapisz kopię** zapisuje zdjęcie jako **WebP** albo **PNG z przezroczystym tłem**, w pełnym rozmiarze albo
+Strzałka obok **Zapisz kopię** zapisuje zdjęcie jako **WebP** albo **PNG z przezroczystym tłem**, w pełnym rozmiarze albo
 z dłuższym bokiem 2560 lub 1600 px. Przezroczyste jest to, czego nie ma na odbitce: miejsca za ząbkami ramki, za wykruszonymi
 brzegami i za zaokrąglonymi rogami ramki natychmiastowej. Na podglądzie są białe.
 
 Miejsce wskazujesz sam, a za pierwszym razem jest to pulpit. W pliku nie ma danych aparatu ani położenia. Program takich plików
 nie pokazuje, nie ocenia i nie dodaje do biblioteki.
+
+### Kopiowanie zdjęć
+
+**Więcej**, a potem **Kopiuj zdjęcia…** na ekranie sesji kopiuje wybrane zdjęcia do folderu albo do schowka. Ze schowka wkleisz je
+(Ctrl+V) w przeglądarce, w poczcie albo w folderze. Do schowka trafiają w pełnym rozmiarze albo z dłuższym bokiem 2048 px,
+a zdjęcia z przezroczystymi miejscami jako JPG, WebP albo PNG.
 
 ## Zapisane ustawienia
 
@@ -369,6 +387,11 @@ Kopia dostaje dopisek `_kadr` (sam kadr), `_znak` (sam znak wodny) albo `_korekt
 kolorów zostają. To osobne zdjęcie z własną oceną: usunięcie oryginału go nie usuwa i odwrotnie. Nie konkuruje
 z oryginałem o miano najlepszego, więc **Zostaw najlepsze** zawsze go zostawia, a przez niego nigdy nie
 odrzuci oryginału z RAW-em. Czerwony przycisk odrzuca całą serię razem z kopiami.
+
+Kopia pamięta swoje ustawienia, a znaczek **Można dalej edytować** mówi, że program ma też jej oryginał. Korekta i kadrowanie
+takiej kopii zaczynają od tych samych suwaków, a zdjęcie liczy się od oryginału, więc jakość nie spada. Przed usunięciem
+albo nadpisaniem oryginału, który ma takie kopie, program ostrzega; nie dotyczy to usuwania całej sesji. Bez oryginału
+poprawiasz sam plik kopii.
 
 Pliki są zapisywane w najwyższej jakości JPG, więc bywają około dwa razy większe od oryginału. Bieli bez
 szczegółów nie da się odzyskać z JPG. Do dużych zmian lepszy jest RAW.
@@ -481,6 +504,8 @@ Wydanie nowej wersji:
    oraz trzy pliki `LICENSE*`.
 
 Repozytorium z wydaniami wskazuje `REPO` w `app/src/update.rs`. Musi być publiczne.
+
+Przy pierwszym uruchomieniu nowej wersji okienko **Co nowego** krótko pokazuje zmiany. Te same opisy są w folderze [zmiany](zmiany).
 
 ## Kopia danych
 

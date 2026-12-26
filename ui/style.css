@@ -91,7 +91,7 @@ input[type=checkbox]:checked::after{transform:translateX(18px)}
 .chips,.seg{position:relative;display:flex;padding:3px;border-radius:20px;background:rgba(8,9,12,.34)}
 .chips label,.seg button{position:relative;flex:1;display:grid;place-items:center;height:32px;border-radius:16px;font-size:13px;font-weight:600;color:rgba(255,255,255,.7);transition:background-color .2s,color .2s}
 .chips svg{width:18px;height:18px}
-:is(.chips label,.seg button):hover{color:#fff;background:rgba(255,255,255,.1)}
+:is(.chips label,.seg button):not(:has(:checked),[aria-pressed=true]):hover{color:#fff;background:rgba(255,255,255,.1)}
 .chips label:has(:checked),.seg [aria-pressed=true]{background:#fff;color:var(--ink)}
 .chips label+label{margin-left:2px}
 .chips label:has(:focus-visible){outline:2px solid #fff;outline-offset:1px}
@@ -551,20 +551,30 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 #light [data-part]{display:grid;gap:12px}#light .seg{border-radius:23px}#light .seg button{height:40px;border-radius:20px;font-size:15px}
 #light #colorWhy{gap:2px;min-height:65px;align-content:start}#colorPick{font-size:18px;letter-spacing:-.015em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #colorSlides,#colorRest{display:grid;gap:3px}
-/* „Zapisz kopię” z okrągłą strzałką, pod którą jest WebP i PNG */
-.split{display:flex;align-items:center;min-width:0;height:40px;padding-right:4px;border-radius:20px;background:rgba(255,255,255,.12)}
-.split #lightCopy{flex:1;min-width:0;height:40px;padding:0 2px 0 12px;border-radius:20px 0 0 20px;font-weight:700;white-space:nowrap}
-#webOpen{flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,.14)}#webOpen svg{width:18px;height:18px}
-.split button:hover:enabled{box-shadow:var(--hover)}#webOpen[aria-expanded=true]{background:#fff;color:var(--ink)}
+/* Dwa LUT-y naraz: sposób łączenia, a pod nim oba wybrane. Podświetlony jest ten, który zmienia klik w pasku. */
+#lutPair{display:grid;gap:8px;margin-bottom:12px}#light #lutJoin button{height:34px;font-size:14px}#lutJoin button:disabled{opacity:.45;pointer-events:none}
+#lutTwo{display:grid;grid-template-columns:minmax(0,1fr) 34px minmax(0,1fr);gap:6px}#lutTwo[hidden],#lutTwo.mix #lutSwap{display:none}#lutTwo.mix{grid-template-columns:repeat(2,minmax(0,1fr))}
+#lutTwo button{display:flex;align-items:center;gap:8px;height:38px;padding:0 12px 0 8px;border-radius:19px;background:rgba(255,255,255,.1);font-weight:600}
+#lutTwo button:hover{box-shadow:var(--hover)}#lutTwo span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#lutTwo b,#lookTiles .cell:not([data-nth=""])[data-nth]::before{flex:none;min-width:22px;height:22px;border-radius:11px;background:var(--keep);color:#0d2a1d;font-size:12px;font-weight:800;line-height:22px;text-align:center}
+#lutTwo [aria-pressed=true]{background:#fff;color:var(--ink)}#lutTwo #lutSwap{justify-content:center;padding:0}#lutSwap svg{width:18px;height:18px}
+#lookTiles .cell:not([data-nth=""])[data-nth]::before{content:attr(data-nth);box-sizing:border-box;position:absolute;z-index:1;left:6px;top:6px;padding:0 5px;pointer-events:none}#lookTiles.grouped>.cell:not([data-nth=""])[data-nth]::before{top:40px}
+/* Przycisk z listą: lewa część działa od razu, a prawa, za cienką kreską, otwiera resztę */
+.split{display:flex;min-width:0;height:40px;gap:1px;border-radius:20px}
+.split button{height:40px;background:rgba(255,255,255,.12)}
+.split button:first-child{flex:1;min-width:0;padding:0 2px 0 8px;letter-spacing:-.01em;border-radius:20px 0 0 20px;font-weight:700;white-space:nowrap}
+.split .arrow{flex:none;display:grid;place-items:center;width:34px;padding:0 3px 0 0;border-radius:0 20px 20px 0}.split .arrow svg{width:18px;height:18px}
+.split button:hover:enabled{box-shadow:var(--hover)}.split .arrow[aria-expanded=true]{background:#fff;color:var(--ink)}
 .split button:disabled{opacity:.45;cursor:default}
 #webMenu{position:absolute;z-index:2;left:14px;right:14px;bottom:calc(100% - 4px);display:grid;gap:10px;padding:18px;border-radius:24px;background:#2a2b32;box-shadow:var(--line),0 24px 60px rgba(0,0,0,.55)}#webMenu[hidden]{display:none}
-#webMenu .kind{display:grid;gap:2px;padding:11px 16px;border-radius:16px;background:rgba(255,255,255,.1);text-align:left}#webMenu .kind:hover{box-shadow:var(--hover)}#webMenu small{font-size:13px;color:#c9ccd2}
+#light .twin:has(>#zeroMenu){position:relative}#zeroMenu{position:absolute;z-index:2;left:0;right:0;top:calc(100% + 6px);display:grid;gap:8px;padding:12px;border-radius:24px;background:#2a2b32;box-shadow:var(--line),0 24px 60px rgba(0,0,0,.55)}#zeroMenu[hidden]{display:none}
+#light .kind{display:grid;gap:2px;padding:11px 16px;border-radius:16px;background:rgba(255,255,255,.1);text-align:left}#light .kind:hover{box-shadow:var(--hover)}#light .kind small{font-size:13px;color:#c9ccd2}
 #webSaid{display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:600}#webSaid[hidden]{display:none}#webSaid span{min-width:0;overflow-wrap:anywhere}#webSaid .soft{flex:none;height:36px;padding:0 14px}
 /* Zapis jest zawsze pod ręką, a przewija się tylko to, co nad nim. */
 #light aside{padding-bottom:0}#light .last{position:sticky;bottom:0;z-index:1;margin-inline:-22px;padding:10px 22px 20px;background:#1e1f24;border-radius:0 0 26px 26px}
 #light .slide input{margin-top:0}#colorMore{height:40px;gap:8px}#colorMore svg{transition:transform .2s}#colorMore[aria-expanded=true] svg{transform:rotate(180deg)}
 #light input:disabled{opacity:.4;cursor:default}
-#color-power::-webkit-slider-runnable-track{background:#44464e}
+#color-power::-webkit-slider-runnable-track,#color-share::-webkit-slider-runnable-track{background:#44464e}
 #color-warm::-webkit-slider-runnable-track{background:linear-gradient(90deg,#4d8fd6,#55565c 50%,#e0a23c)}
 #color-tint::-webkit-slider-runnable-track{background:linear-gradient(90deg,#55a868,#55565c 50%,#c862a8)}
 #color-red::-webkit-slider-runnable-track{background:linear-gradient(90deg,#3fa7ad,#55565c 50%,#d6574d)}
@@ -623,7 +633,7 @@ input[type=range]{appearance:none;width:100%;height:28px;margin:-6px 0 0;backgro
 input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:4px;background:linear-gradient(90deg,transparent calc(50% - 1px),#fff 0 calc(50% + 1px),transparent 0),#44464e}
 input[type=range]::-webkit-slider-thumb{appearance:none;width:24px;height:24px;margin-top:-8px;border-radius:50%;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.5)}
 
-input:is(#manyPower,#signSize,#signPower,#color-power)::-webkit-slider-runnable-track{background:#44464e}
+input:is(#manyPower,#signSize,#signPower,#color-power,#color-share)::-webkit-slider-runnable-track{background:#44464e}
 input[type=range]:focus-visible{outline:none}
 input[type=range]:focus-visible::-webkit-slider-thumb{outline:2px solid #fff;outline-offset:3px}
 #crop:focus,#light:focus{outline:none}
@@ -720,3 +730,8 @@ dialog p+p{margin-top:6px}
   .quick{right:8px;bottom:8px;gap:6px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+/* „Co nowego”: przewija się sama treść, a przycisk jest zawsze na dole */
+#newsBox{width:min(720px,calc(100vw - 48px));max-width:none;max-height:calc(100vh - 48px);overflow:hidden}#newsBox[open]{display:flex;flex-direction:column;gap:18px}#newsBox h2{margin:0}
+#newsAll{display:grid;gap:26px;min-height:0;overflow-y:auto;scrollbar-width:thin;outline:0;padding-right:8px}#newsAll section{display:grid;gap:8px}#newsAll h3{font-size:18px;letter-spacing:-.015em}#newsAll p{line-height:1.5;color:#d3d5da}
+#newsAll .show{display:grid;gap:12px;margin-top:4px}#newsAll .pair{grid-template-columns:1fr 1fr}#newsAll figure{position:static;container-type:normal;display:grid;gap:7px;width:auto;height:auto;margin:0;align-content:start}#newsAll img{position:static;display:block;width:auto;height:auto;max-width:100%;border-radius:14px;justify-self:start}#newsAll .pair img{width:100%}#newsAll figcaption{font-size:13px;font-weight:600;color:#c9ccd2}
+#newsBox .actions{margin:0}

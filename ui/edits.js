@@ -6,10 +6,40 @@
 const flatLight = l => !l || Object.values(l).every(v => !v);
 /** Które rzeczy zmienia poprawka. */
 const hasCrop = e => !!e?.crop, hasLook = e => !!e && (!flatLight(e.light) || !!e.color && !dull(e.color) || fxOf(e).length > 0);
-const emptyEdit = e => !hasCrop(e) && !hasLook(e) && !e?.sign;
+/** Ustawienia liczone od oryginału kopii są zmianą nawet wtedy, gdy wszystko jest na zero. */
+const emptyEdit = e => !e?.origin && !hasCrop(e) && !hasLook(e) && !e?.sign;
+/** Poprawka, którą widać na zdjęciu. Gdy oryginału kopii już nie ma, widać samą kopię. */
+function editOf(id) { const e = S.edits[id] ?? (S.work?.id === +id ? S.work.edit : undefined); return e?.origin && !S.from[id] ? undefined : e; }
+/** Rozmiar zdjęcia, do którego odnosi się poprawka. */
+const sizeOf = id => editOf(id)?.origin ? S.from[id] : S.info[id];
+/** Czy dwie poprawki dają to samo zdjęcie. */
+const sameEdit = (a, b) => canon(a) === canon(b) && JSON.stringify([a.crop ?? null, a.sign ?? null]) === JSON.stringify([b.crop ?? null, b.sign ?? null]);
+/** Co program wie o kopii: jej ustawienia i oryginał. `null`, gdy to nie jest kopia z ustawieniami. */
+async function recipeOf(id) {
+  if (!S.shots[id].recipe) return null;
+  const { turn } = S, r = await invoke('recipe', { turn, id });
+  if (turn !== S.turn) throw new Error('Katalog wczytano ponownie.');
+  if (r?.size) S.from[id] = { width: r.size[0], height: r.size[1] }; else delete S.from[id];
+  S.recipes.set(id, r);
+  return r;
+}
+/** Od czego zaczyna Korekta albo kadrowanie: poprawka, a w kopii bez poprawki jej własne ustawienia. */
+function startOf(id, r) {
+  const own = S.edits[id], from = r?.size ? r : null, stay = own && (!own.origin || from);
+  S.work = !stay && from ? { id, edit: from.edit } : null;
+  const base = stay ? own : from?.edit;
+  return { base, recipe: base?.origin ? from : null };
+}
+const copyNote = (r, recipe) => recipe ? `To kopia zdjęcia ${r.name}. Zmieniasz ją od oryginału, a „Zapisz kopię” tworzy następną.` : !r.size ? `Nie ma już oryginału (${r.name}), więc zmieniasz gotową kopię.${r.cuts ? ' Plik z przezroczystym tłem nadal możesz zapisać.' : ''}` : '';
+/** Kopia z ustawieniami, gdy jej oryginał nadal jest. Dowiadujemy się tego dopiero dla zdjęcia na ekranie. */
+function againTag(id) {
+  if (!S.shots[id].recipe) return '';
+  if (!S.recipes.has(id)) { S.recipes.set(id, null); recipeOf(id).then(r => { if (r?.size && !S.lib) render(); }).catch(e => report('ustawienia kopii: ' + e)); }
+  return S.recipes.get(id)?.size ? '<span class="tag again" title="Ta kopia pamięta swoje suwaki. Otwórz Korektę, żeby je zmienić.">Można dalej edytować</span>' : '';
+}
 const fixed = () => Object.keys(S.edits).map(Number);
 /** Znak wodny czeka w poprawkach albo jest już na stałe w pliku. Pliki z wersji 0.8.0 poznajemy po nazwie. */
-const hasSign = id => !!S.edits[id]?.sign || inFile(id);
+const hasSign = id => !!S.edits[id]?.sign || !S.edits[id]?.origin && inFile(id);
 const inFile = id => !!S.shots[id].signed || SAYS_SIGN.test(S.shots[id].name);
 /** `said`: nazwa wersji już mówi o znaku. Na małym zdjęciu wystarcza ikona. */
 const signTag = (id, said, small) => hasSign(id) && !said ? `<span class="tag signed${small ? ' letter' : ''}" role="img" aria-label="Ma znak wodny" title="Ma znak wodny">${icon('sign')}${small ? '' : 'Ze znakiem'}</span>` : '';
@@ -23,9 +53,9 @@ function lookWords({ light: l, color: c }) {
     Math.abs(c?.contrast ?? 0) >= .05 && (c.contrast > 0 ? 'większy kontrast' : 'mniejszy kontrast')].filter(Boolean).join(', ');
 }
 function fixWords(e) {
-  const c = e.color ?? {}, hue = !dull({ ...DULL, ...c, style: '' });
+  const c = e.color ?? {}, hue = !dull({ ...DULL, ...c, style: '', ...ONE });
   return [hasCrop(e) && 'kadr', !flatLight(e.light) && 'światło' + (Math.abs(e.light.exposure) >= .05 ? ` ${sign(e.light.exposure)}${decimal(Math.abs(e.light.exposure))} EV` : ''),
-    c.style && c.power && `styl „${lookName(c.style)}”`, hue && 'kolor', fxOf(e).length && `efekty: ${fxOf(e).map(k => FX[k].name.toLowerCase()).join(', ')}`, e.sign && 'znak wodny'].filter(Boolean).join(', ').replace(/^./, x => x.toUpperCase());
+    styled({ ...DULL, ...c }) && (c.second ? `LUT-y „${lookNames(c)}”` : `styl „${lookName(c.style)}”`), hue && 'kolor', fxOf(e).length && `efekty: ${fxOf(e).map(k => FX[k].name.toLowerCase()).join(', ')}`, e.sign && 'znak wodny'].filter(Boolean).join(', ').replace(/^./, x => x.toUpperCase());
 }
 
 /** Obrazy zdjęcia mają nowy adres po każdej zmianie, inaczej przeglądarka pokazałaby stare. */
@@ -58,19 +88,7 @@ async function applyEdits(changes, text) {
 
 /** Zapisuje poprawki na dysku i czeka na wynik. `one`: pojedyncze zdjęcie, więc błąd przerywa. Zwraca { done, errors, left }. */
 async function approve(jobs, over, text) {
-  const turn = S.turn;
-  let clock = null, out;
-  try {
-    out = await busy(text, async () => {
-      if (jobs.length > 1) {
-        const stop = $('busyStop');
-        stop.hidden = stop.disabled = false;
-        stop.onclick = () => { stop.disabled = true; invoke('approve_stop').catch(() => {}); };
-        clock = setInterval(() => invoke('approve_state').then(([n, all]) => { if (clock && all) $('busytext').textContent = `${text}: ${n} z ${all}`; }).catch(() => {}), 400);
-      }
-      return invoke('approve', { turn, jobs, over });
-    });
-  } finally { clearInterval(clock); clock = null; $('busyStop').hidden = true; }
+  const turn = S.turn, out = await busyMany(text, jobs.length, () => invoke('approve', { turn, jobs, over }));
   if (turn !== S.turn) throw new Error('Katalog wczytano ponownie. Zapisane zdjęcia są już w folderze.');
   // numer zdjęcia to jego miejsce na liście
   const done = out.filter(o => o.shot).sort((a, b) => a.shot.id - b.shot.id), errors = out.filter(o => o.error);
@@ -80,6 +98,7 @@ async function approve(jobs, over, text) {
       S.shots[id] = { ...shot, edited: S.shots[id].edited };
       S.charts.delete(id);
       forgetLook(id);
+      S.recipes.delete(id);
     } else {
       S.shots.push(shot);
       topVersion(shot.id);
@@ -106,10 +125,11 @@ async function approveAll(over) {
   const signed = ids.filter(id => S.edits[id].sign).length;
   try {
     if (over) {
-      const crowded = await invoke('approve_check', { turn: S.turn, ids });
+      const [crowded, copies] = await Promise.all([invoke('approve_check', { turn: S.turn, ids }), invoke('copies', { turn: S.turn, ids })]);
       if (!await ask({ title: `Nadpisać ${pl(n, 'oryginał', 'oryginały', 'oryginałów')}?`, yes: 'Nadpisz oryginały', warn: true, text: [
         'Poprawione zdjęcia zajmą miejsce JPG-ów, które są teraz w folderze. RAW-y się nie zmienią.',
         ...(signed ? [{ hot: `Znak wodny zostanie na stałe na ${signed === 1 ? 'jednym zdjęciu' : signed + ' zdjęciach'}, a wersji bez znaku nie będzie już w folderze.` }] : []),
+        ...(copies ? [{ hot: copiesLeft(copies) }] : []),
         ...(crowded ? [{ hot: 'W Koszu jest mało miejsca. Windows może usunąć z niego na stałe najstarsze pliki.' }] : []),
         'Poprzednie wersje trafią do Kosza systemu Windows.'] })) return;
     }

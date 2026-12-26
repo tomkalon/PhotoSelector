@@ -114,7 +114,7 @@
     <div id="lightTop"><div><h2>Korekta</h2><p id="lightName" class="dim"></p></div><div id="steps" role="group" aria-label="Historia zmian"><button id="stepUndo" aria-label="Cofnij"></button><button id="stepRedo" aria-label="Ponów"></button><button id="pastOpen" title="Wszystkie zmiany tego zdjęcia"><span>Historia</span><b id="pastCount"></b></button></div></div>
     <div id="lightTabs" class="seg" role="group" aria-label="Co poprawiasz"><button data-tab="light">Światło</button><button data-tab="color">Kolor</button></div>
     <div id="colorWhy" data-part="color"><h3 id="colorPick"></h3><p id="colorAbout" class="dim" role="status"></p></div>
-    <div class="twin"><button id="lightAuto" class="soft" title="Dobierz ustawienia do zdjęcia (A)">Auto</button><button id="lightZero" class="soft">Wyzeruj</button></div>
+    <div class="twin"><button id="lightAuto" class="soft" title="Dobierz ustawienia do zdjęcia (A)">Auto</button><span class="split"><button id="lightZero"></button><button id="zeroOpen" class="arrow" aria-expanded="false" aria-controls="zeroMenu" aria-label="Więcej powrotów" title="Więcej powrotów"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg></button></span><div id="zeroMenu" class="panel" role="group" aria-label="Do czego wrócić" hidden></div></div>
     <p id="lightSaid" role="status" data-part="light"></p>
     <div data-part="light">
     <div class="slide lead"><label for="light-exposure"><span>Ekspozycja</span><b id="light-exposure-text"></b></label>
@@ -127,13 +127,13 @@
       <div class="modes" role="group" aria-labelledby="tone-shadows" data-tone="shadows"></div>
       <div class="slide"><label for="light-shadows"><span>Cienie, siła</span><b id="light-shadows-text"></b></label>
         <input id="light-shadows" type="range" min="-1" max="1" step="0.01" title="Dwa kliknięcia wracają do zera"></div></div></div>
-    <div data-part="color"><div id="lookPanel" hidden></div><div id="colorLut"><div id="colorSlides"></div>
+    <div data-part="color"><div id="lookPanel" hidden></div><div id="colorLut"><div id="lutPair"><div id="lutJoin" class="seg" role="group" aria-label="Dwa LUT-y naraz"></div><div id="lutTwo" role="group" aria-label="Który LUT zmieniasz" hidden></div></div><div id="colorSlides"></div>
       <button id="colorMore" class="soft" aria-controls="colorRest"></button><div id="colorRest"></div></div></div>
     <div class="twin"><button id="lightPattern" class="soft" title="Inne zdjęcia sesji dopasujesz potem do tego">Ustaw jako wzór</button><button id="lightMatch" class="soft"></button></div>
     <button id="lightHold" class="soft" title="Przytrzymaj przycisk albo spację">Przytrzymaj, aby zobaczyć oryginał</button>
     <div class="last"><p id="lightNote" class="dim">„Zapisz ustawienia” zapamiętuje korektę przy zdjęciu i nie zmienia pliku. Kopię lub nadpisanie możesz zrobić później w „Poprawki”.</p>
       <div class="twin lead2"><button id="lightCancel" class="soft" title="Zamknij bez zmian (Esc)">Anuluj</button><button id="lightKeep" class="main" title="Zapamiętaj korektę przy zdjęciu, bez zmiany pliku (Enter)">Zapisz ustawienia</button></div>
-      <div class="twin"><span class="split"><button id="lightCopy" title="Zapisz od razu osobny plik obok oryginału">Zapisz kopię</button><button id="webOpen" aria-expanded="false" aria-controls="webMenu" aria-label="Zapisz jako WebP albo PNG" title="Zapisz jako WebP albo PNG z przezroczystym tłem"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 14l5-5 5 5"/></svg></button></span><button id="lightOver" class="soft" title="Poprzednia wersja trafi do Kosza Windows. RAW się nie zmieni.">Nadpisz JPG</button></div>
+      <div class="twin"><span class="split"><button id="lightCopy" title="Zapisz od razu osobny plik obok oryginału">Zapisz kopię</button><button id="webOpen" class="arrow" aria-expanded="false" aria-controls="webMenu" aria-label="Zapisz jako WebP albo PNG" title="Zapisz jako WebP albo PNG z przezroczystym tłem"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 14l5-5 5 5"/></svg></button></span><button id="lightOver" class="soft" title="Poprzednia wersja trafi do Kosza Windows. RAW się nie zmieni.">Nadpisz JPG</button></div>
       <div id="webSaid" role="status" hidden><span></span><button id="webShow" class="soft">Pokaż plik</button></div>
       <div id="webMenu" class="panel" role="group" aria-label="Plik na stronę internetową" hidden><h3>Plik na stronę internetową</h3><p id="webNote" class="dim"></p>
         <div class="seg" role="group" aria-label="Dłuższy bok"><button data-side="0">Pełny</button><button data-side="2560">2560 px</button><button data-side="1600">1600 px</button></div>
@@ -147,6 +147,7 @@
   <h2>Przenieść zdjęcia do Kosza?</h2>
   <p id="summary"></p>
   <p class="dim">Pliki z listy trafią do Kosza systemu Windows.</p>
+  <p id="copiesNote" class="note" role="status" hidden></p>
   <div class="actions"><button id="cancel" class="soft" autofocus>Anuluj</button><button id="confirmPurge" class="warn">Przenieś do Kosza</button></div>
 </dialog>
 <dialog id="ask" aria-labelledby="askTitle">
@@ -158,6 +159,11 @@
   <h2 id="tellTitle"></h2>
   <div id="tellText"></div>
   <div class="actions"><button id="tellClose" class="main" autofocus>Rozumiem</button></div>
+</dialog>
+<dialog id="newsBox" aria-labelledby="newsTitle">
+  <h2 id="newsTitle"></h2>
+  <div id="newsAll" tabindex="0"></div>
+  <div class="actions"><button id="newsClose" class="main" autofocus>Zamknij</button></div>
 </dialog>
 <dialog id="past" aria-labelledby="pastTitle">
   <div class="pastTop"><div><h2 id="pastTitle">Historia</h2><p id="pastOf" class="dim"></p></div><button id="pastUndo" class="soft" title="Ctrl+Z">Cofnij</button><button id="pastRedo" class="soft" title="Ctrl+Y">Ponów</button></div>
@@ -180,7 +186,14 @@
 </dialog>
 <dialog id="covers" aria-labelledby="coversTitle">
   <div class="ends"><div><h2 id="coversTitle">Wybierz okładkę</h2><p id="coversOf" class="dim"></p></div><button id="coversAuto" class="soft">Dobieraj automatycznie</button><button id="coversClose" class="soft">Zamknij</button></div>
-  <div id="coversAll" role="group" aria-label="Zdjęcia sesji"></div>
+  <div id="coversAll" class="shots" role="group" aria-label="Zdjęcia sesji"></div>
+</dialog>
+<dialog id="take" aria-labelledby="takeTitle">
+  <div class="ends"><div><h2 id="takeTitle">Kopiuj zdjęcia</h2><p id="takeOf" class="dim" role="status"></p></div><button id="takeAll" class="soft"></button><button id="takeClose" class="soft">Zamknij</button></div>
+  <div id="takeList" class="shots" role="group" aria-label="Zdjęcia sesji"></div>
+  <div class="how"><div><b>Rozmiar w schowku</b><div id="takeSide" class="lseg" role="group" aria-label="Rozmiar w schowku"><button data-share="2048" title="Dłuższy bok 2048 punktów, w sam raz na Facebooka">2048 px</button><button data-share="0" title="Tyle punktów, ile ma zdjęcie">Pełny</button></div></div>
+    <div id="takeHoles"><b>Zdjęcia z ramką</b><div class="lseg" role="group" aria-label="Zdjęcia z ramką"><button data-holes="jpg" title="Jeden zwykły obraz z białym tłem">JPG</button><button data-holes="webp" title="Przezroczyste tło, mały plik">WebP</button><button data-holes="png" title="Przezroczyste tło, duży plik">PNG</button></div></div>
+    <div class="go"><button id="takeInto" class="soft" title="Całe pliki, JPG razem z RAW">Do folderu…</button><button id="takeClip" class="main" title="Potem wkleisz je klawiszami Ctrl+V"></button></div></div>
 </dialog>
 <dialog id="into" aria-labelledby="intoTitle">
   <div class="pics"></div>
@@ -207,7 +220,7 @@
 <script src="app.js"></script>
 <script src="panel.js"></script>
 <script src="crop.js"></script>
-<script src="light.js"></script>
+<script src="light.js"></script><script src="luts.js"></script>
 <script src="effects.js"></script>
 <script src="folders.js"></script>
 <script src="zoom.js"></script>
@@ -216,6 +229,7 @@
 <script src="many.js"></script>
 <script src="import.js"></script>
 <script src="phone.js"></script>
+<script src="news.js"></script>
 <script src="library.js"></script>
 </body>
 </html>

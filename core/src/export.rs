@@ -20,10 +20,37 @@ impl Format {
             Self::Png => "png",
         }
     }
+    /// Największy dłuższy bok pliku. Zero w `side` oznacza pełny rozmiar.
+    pub(crate) fn most(self, side: u32) -> u32 {
+        let most = if side == 0 { u32::MAX } else { side.max(64) };
+        if self == Self::Webp { most.min(MOST) } else { most }
+    }
 }
 /// Dłuższy bok razem z ramką. WebP nie może mieć więcej.
 pub const MOST: u32 = 16_383;
 const QUALITY: f32 = 90.0;
+
+/// Zdjęcie z poprawką jako zwykły JPG. Bez zmian i w pełnym rozmiarze to dokładnie ten sam plik.
+pub fn jpg(edit: &Edit, path: &Path, kit: &Kit, side: u32) -> Result<Vec<u8>, String> {
+    if !meta::is_jpg(path) || !edit.valid() {
+        return Err("Nieprawidłowe ustawienia korekty".into());
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let (img, icc) = analyze::upright(&bytes)?;
+    let most = if side == 0 { u32::MAX } else { side.max(64) };
+    if edit.is_plain() && img.width().max(img.height()) <= most {
+        return Ok(bytes);
+    }
+    let img = match &edit.crop {
+        Some(c) => crop::cut(&img, c)?,
+        None => img,
+    };
+    let whole = Edit { crop: None, ..edit.clone() };
+    let img = whole.apply(whole.fitted(img, most)?, kit)?;
+    let exif = meta::exif_for_copy(&bytes, img.width(), img.height());
+    // 92 jak w plikach na stronę: różnicy nie widać, a plik jest kilka razy mniejszy
+    analyze::encode_fast(&img, icc.as_deref(), exif.as_deref(), 92, false)
+}
 
 /// Gotowy plik i jego rozmiar w punktach.
 pub struct Ready {
@@ -52,18 +79,12 @@ impl Edit {
             Some(c) => crop::cut(&img, c)?,
             None => img,
         };
-        let most = if side == 0 { u32::MAX } else { side.max(64) };
         // zdjęcie zmniejszamy przed efektami, żeby ziarno i ząbki pasowały do gotowego rozmiaru
-        let img = self.fitted(img, if format == Format::Webp { most.min(MOST) } else { most })?;
-        let img = self.apply_clear(img, kit)?;
-        let data = match format {
-            Format::Png => png(&img, icc)?,
-            Format::Webp => webp(&img, icc.as_deref())?,
-        };
-        Ok(Ready { data, size: img.dimensions() })
+        let img = self.fitted(img, format.most(side))?;
+        format.pack(&self.apply_clear(img, kit)?, icc)
     }
     /// Zmniejsza zdjęcie tak, żeby razem z ramką zmieściło się w `most`.
-    fn fitted(&self, img: RgbImage, most: u32) -> Result<RgbImage, String> {
+    pub(crate) fn fitted(&self, img: RgbImage, most: u32) -> Result<RgbImage, String> {
         let (w, h) = img.dimensions();
         let long = |w: u32, h: u32| {
             let [l, t, r, b] = self.effects.margins(w, h);
@@ -83,7 +104,7 @@ impl Edit {
     }
 }
 
-fn png(img: &RgbaImage, icc: Option<Vec<u8>>) -> Result<Vec<u8>, String> {
+pub(crate) fn png(img: &RgbaImage, icc: Option<Vec<u8>>) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut to = PngEncoder::new(&mut out);
     if let Some(p) = icc {
@@ -100,7 +121,7 @@ fn png(img: &RgbaImage, icc: Option<Vec<u8>>) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn webp(img: &RgbaImage, icc: Option<&[u8]>) -> Result<Vec<u8>, String> {
+pub(crate) fn webp(img: &RgbaImage, icc: Option<&[u8]>) -> Result<Vec<u8>, String> {
     let (w, h) = img.dimensions();
     let bad = |e: String| format!("Nie udało się zapisać WebP: {e}");
     let mut c = webp::WebPConfig::new().map_err(|()| bad("nieznana wersja biblioteki".into()))?;

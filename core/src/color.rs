@@ -28,6 +28,15 @@ const STEP: f32 = 0.045;
 pub struct Color {
     pub style: String,
     pub power: f32,
+    /// Drugi styl. Pusty napis to jeden styl, a wtedy dwa następne pola nic nie znaczą.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub second: String,
+    /// Oba style zmieszane ze sobą. Bez tego drugi nakłada się na zdjęcie zmienione już przez pierwszy.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mix: bool,
+    /// Siła drugiego stylu, a w mieszance jego udział. Siłą całej mieszanki jest `power`.
+    #[serde(skip_serializing_if = "whole")]
+    pub share: f32,
     /// Chłodniej albo cieplej.
     pub warm: f32,
     /// Bardziej zielono albo bardziej różowo.
@@ -44,22 +53,59 @@ pub struct Color {
     pub vignette: f32,
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // tak woła to serde
+fn whole(v: &f32) -> bool {
+    *v == 1.0
+}
+
 impl Default for Color {
     fn default() -> Self {
-        Self { style: String::new(), power: 1.0, warm: 0.0, tint: 0.0, red: 0.0, blue: 0.0, contrast: 0.0, saturation: 0.0, clarity: 0.0, vignette: 0.0 }
+        Self {
+            style: String::new(),
+            power: 1.0,
+            second: String::new(),
+            mix: false,
+            share: 1.0,
+            warm: 0.0,
+            tint: 0.0,
+            red: 0.0,
+            blue: 0.0,
+            contrast: 0.0,
+            saturation: 0.0,
+            clarity: 0.0,
+            vignette: 0.0,
+        }
     }
 }
 
 impl Color {
     pub fn valid(&self) -> bool {
-        (0.0..=1.0).contains(&self.power)
+        [self.power, self.share].iter().all(|v| (0.0..=1.0).contains(v))
             && [self.red, self.blue].iter().all(|v| v.abs() <= SHIFT)
             && [self.warm, self.tint, self.contrast, self.saturation, self.clarity, self.vignette].iter().all(|v| v.abs() <= 1.0)
     }
 
-    /// Składa ustawienia w coś, co da się szybko nałożyć na zdjęcie. `lut` to plik wskazany w `style`.
-    pub fn grade(&self, lut: Option<&Cube>) -> Grade {
-        let styled = !self.style.is_empty() && self.power > 0.0;
+    /// Kolor punktu po obu stylach.
+    fn styled(&self, c: [f32; 3], luts: Option<&Pair>) -> [f32; 3] {
+        let one = |id: &str, lut: Option<&Arc<Cube>>, c| lut.map_or_else(|| style(id, c), |l| l.at(c));
+        let (first, second) = luts.map_or((None, None), |l| (l.0.as_ref(), l.1.as_ref()));
+        let between = |a: [f32; 3], b: [f32; 3], k: f32| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k);
+        let s = one(&self.style, first, c);
+        if self.second.is_empty() {
+            between(c, s, self.power)
+        } else if self.mix {
+            between(c, between(s, one(&self.second, second, c), self.share), self.power)
+        } else {
+            // tak samo jak drugi styl na zdjęciu zapisanym z pierwszym
+            let c = between(c, s, self.power).map(|v| v.clamp(0.0, 1.0));
+            between(c, one(&self.second, second, c), self.share)
+        }
+    }
+
+    /// Składa ustawienia w coś, co da się szybko nałożyć na zdjęcie. `luts` to pliki wskazane w stylach.
+    pub fn grade(&self, luts: Option<&Pair>) -> Grade {
+        let (first, second) = (!self.style.is_empty(), !self.second.is_empty());
+        let styled = (first || second && self.mix) && self.power > 0.0 || second && !self.mix && self.share > 0.0;
         let toned = [self.warm, self.tint, self.red, self.blue].iter().any(|v| *v != 0.0);
         let plain = !toned && [self.contrast, self.saturation].iter().all(|v| *v == 0.0);
         let cube = (styled || !plain).then(|| {
@@ -72,8 +118,7 @@ impl Color {
                     c = c.map(|v| curve(v, self.contrast));
                 }
                 if styled {
-                    let s = lut.map_or_else(|| style(&self.style, c), |l| l.at(c));
-                    c = std::array::from_fn(|i| c[i] + (s[i] - c[i]) * self.power);
+                    c = self.styled(c, luts);
                 }
                 saturated(c, self.saturation)
             })
@@ -411,6 +456,10 @@ impl Cube {
     }
 }
 
+/// Wczytane pliki pierwszego i drugiego stylu. Przy stylach wbudowanych puste.
+#[derive(Clone, Default)]
+pub struct Pair(pub Option<Arc<Cube>>, pub Option<Arc<Cube>>);
+
 /// Największy plik, który warto w ogóle czytać.
 const FILE: u64 = 24_000_000;
 
@@ -450,13 +499,17 @@ impl Luts {
         Ok(c)
     }
 
-    /// Styl z ustawień: plik użytkownika albo `None` dla wbudowanego.
-    pub fn of(&self, color: &Color) -> Result<Option<Arc<Cube>>, String> {
-        match color.style.strip_prefix(OWN) {
+    /// Jeden styl: plik użytkownika albo `None` dla wbudowanego.
+    pub fn one(&self, style: &str) -> Result<Option<Arc<Cube>>, String> {
+        match style.strip_prefix(OWN) {
             Some(name) => self.get(name).map(Some),
-            None if color.style.is_empty() || STYLES.contains(&color.style.as_str()) => Ok(None),
+            None if style.is_empty() || STYLES.contains(&style) => Ok(None),
             None => Err("Nieznany styl".into()),
         }
+    }
+    /// Oba style z ustawień.
+    pub fn of(&self, color: &Color) -> Result<Pair, String> {
+        Ok(Pair(self.one(&color.style)?, self.one(&color.second)?))
     }
 
     /// Sprawdza plik i kopiuje go do danych programu. Ten sam plik wczytany drugi raz nie tworzy drugiego stylu.
@@ -509,10 +562,18 @@ mod tests {
             })
         })
     }
-    fn done(c: &Color, lut: Option<&Cube>) -> RgbImage {
-        let mut img = wheel();
+    fn done(c: &Color, lut: Option<&Pair>) -> RgbImage {
+        over(wheel(), c, lut)
+    }
+    fn over(mut img: RgbImage, c: &Color, lut: Option<&Pair>) -> RgbImage {
         develop(&mut img, &Light::default(), &c.grade(lut));
         img
+    }
+    fn file(text: &str) -> Pair {
+        Pair(Some(Arc::new(Cube::parse(text).unwrap())), None)
+    }
+    fn far(a: &RgbImage, b: &RgbImage) -> u8 {
+        a.as_raw().iter().zip(b.as_raw()).map(|(a, b)| a.abs_diff(*b)).max().unwrap()
     }
     fn gray(img: &RgbImage) -> Vec<[u8; 3]> {
         img.rows().next().unwrap().map(|p| p.0).collect()
@@ -532,8 +593,38 @@ mod tests {
         // tablica, która nic nie zmienia, nie psuje kolorów nawet o jeden poziom
         let c = Color { style: "lut:x".into(), ..Color::default() };
         for n in [2, 17, 33] {
-            assert_eq!(done(&c, Some(&Cube::parse(&same(n)).unwrap())), wheel(), "{n}");
+            assert_eq!(done(&c, Some(&file(&same(n)))), wheel(), "{n}");
         }
+    }
+
+    #[test]
+    fn two_styles_go_one_on_top_of_the_other_or_mix() {
+        let one = |id: &str, power: f32| Color { style: id.into(), power, ..Color::default() };
+        let (film, retro) = (done(&one("film", 0.7), None), done(&one("retro", 1.0), None));
+        // nałożenie to to samo co drugi styl na zapisanej kopii z pierwszym, a kolejność ma znaczenie
+        let stack = Color { second: "retro".into(), share: 0.8, ..one("film", 0.7) };
+        assert!(far(&done(&stack, None), &over(film.clone(), &one("retro", 0.8), None)) <= 3);
+        let back = Color { second: "film".into(), power: 0.8, share: 0.7, ..one("retro", 0.8) };
+        assert!(far(&done(&stack, None), &done(&back, None)) > 3);
+        // mieszanka leży między stylami, a jej końce to same style
+        let mix = |share: f32, power: f32| done(&Color { second: "retro".into(), mix: true, share, ..one("film", power) }, None);
+        let full = done(&one("film", 1.0), None);
+        assert_eq!((far(&mix(0.0, 1.0), &full), far(&mix(1.0, 1.0), &retro), mix(0.5, 0.0)), (0, 0, wheel()));
+        for ((m, a), b) in mix(0.25, 1.0).as_raw().iter().zip(full.as_raw()).zip(retro.as_raw()) {
+            assert!((f32::from(*m) - 0.75 * f32::from(*a) - 0.25 * f32::from(*b)).abs() <= 1.01);
+        }
+        // drugi styl z siłą zero niczego nie zmienia, a sam działa nawet bez pierwszego
+        assert_eq!(done(&Color { second: "retro".into(), share: 0.0, ..one("film", 0.7) }, None), film);
+        assert_eq!(done(&Color { second: "retro".into(), ..Color::default() }, None), retro);
+        assert!(!Color { share: 1.1, ..stack.clone() }.valid());
+        // plik LUT działa też jako drugi
+        let own = Color { second: "lut:x".into(), ..one("film", 1.0) };
+        let dark = Pair(None, file("LUT_1D_SIZE 2\n0 0 0\n0.5 0.5 0.5\n").0);
+        assert!(done(&own, Some(&dark)).pixels().all(|p| p.0.iter().all(|v| *v <= 128)));
+        // jeden styl zapisuje się tak jak dawniej
+        let text = serde_json::to_string(&one("film", 0.7)).unwrap();
+        assert!(!text.contains("second") && !text.contains("mix") && !text.contains("share"), "{text}");
+        assert_eq!(serde_json::from_str::<Color>(&serde_json::to_string(&stack).unwrap()).unwrap(), stack);
     }
 
     #[test]
@@ -595,11 +686,12 @@ mod tests {
     #[test]
     fn the_table_is_precise() {
         for c in [
+            Color { style: "film".into(), second: "retro".into(), ..Color::default() },
             Color { warm: 0.7, contrast: 0.8, saturation: 0.5, ..Color::default() },
             Color { tint: -0.8, contrast: -0.7, saturation: -0.4, ..Color::default() },
             Color { red: SHIFT, blue: -SHIFT, ..Color::default() },
         ] {
-            let exact = |p: [f32; 3]| saturated(balance(p, &c).map(|v| curve(v, c.contrast)), c.saturation);
+            let exact = |p: [f32; 3]| saturated(c.styled(balance(p, &c).map(|v| curve(v, c.contrast)), None), c.saturation);
             let cube = c.grade(None).cube.unwrap();
             let (mut worst, mut sum, mut n) = (0.0f32, 0.0f32, 0.0f32);
             for i in 0..20_000u64 {
@@ -662,7 +754,9 @@ mod tests {
         std::fs::remove_file(&a).unwrap();
         let again = Luts::new(&store);
         assert_eq!(again.get("klisza (2)").unwrap().n, 3);
-        let of = |s: &str| again.of(&Color { style: s.into(), ..Color::default() });
+        let of = |s: &str| again.one(s);
+        assert!(again.of(&Color { style: "mono".into(), second: "lut:Klisza".into(), ..Color::default() }).unwrap().1.is_some());
+        assert!(again.of(&Color { second: "lut:brak".into(), ..Color::default() }).is_err());
         assert!(of("lut:Klisza").unwrap().is_some() && of("mono").unwrap().is_none() && of("").unwrap().is_none());
         assert!(of("lut:..\\Klisza").is_err() && of("lut:brak").is_err() && of("obcy").is_err());
         // usunięcie da się cofnąć raz; po próbie sprzątamy z Kosza tylko plik tego testu

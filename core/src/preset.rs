@@ -2,7 +2,7 @@
 //!
 //! Efekt to jedno ustawienie, na przykład własne ziarno. Preset łączy kolor z efektami, a gdy używa stylu z pliku LUT,
 //! niesie go w sobie, więc działa też na innym komputerze.
-use crate::color::{Color, Cube, Luts, OWN, STYLES};
+use crate::color::{Color, Cube, Luts, OWN, Pair, STYLES};
 use crate::effect::{Effects, NAMES};
 use crate::lock;
 use crate::shelf::Shelf;
@@ -21,7 +21,9 @@ pub enum Kind {
 pub const EFFECT: &str = "psfx";
 pub const PRESET: &str = "pspreset";
 /// Podnieść, gdy starszy program nie poradzi sobie z nowym plikiem.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+/// Pliki bez drugiego stylu czytają też programy sprzed 0.12.0.
+const ONE_STYLE: u32 = 1;
 /// Preset może zawierać cały plik LUT.
 const MOST: u64 = 32_000_000;
 
@@ -45,9 +47,9 @@ impl Kind {
 pub struct Look {
     pub color: Color,
     pub effects: Effects,
-    /// Treść pliku LUT, którego używa kolor.
+    /// Treść plików LUT, których używają pierwszy i drugi styl.
     #[serde(skip)]
-    pub lut: Option<String>,
+    pub luts: [Option<String>; 2],
 }
 
 #[derive(Serialize)]
@@ -59,6 +61,8 @@ struct Out<'a> {
     effects: Map<String, Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     lut: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    second_lut: Option<&'a str>,
 }
 #[derive(Deserialize)]
 struct In {
@@ -70,6 +74,8 @@ struct In {
     effects: Map<String, Value>,
     #[serde(default)]
     lut: Option<String>,
+    #[serde(default)]
+    second_lut: Option<String>,
 }
 
 /// Ustawienia bez numeru zdjęcia i układu: każde zdjęcie ma dostać własny.
@@ -92,12 +98,15 @@ impl Look {
             return Err("Plik efektu zawiera dokładnie jeden efekt.".into());
         }
         let preset = kind == Kind::Preset;
+        let own = |lut: &'_ Option<String>, style: &str| lut.clone().filter(|_| preset && style.starts_with(OWN));
+        let [lut, second_lut] = [own(&self.luts[0], &self.color.style), own(&self.luts[1], &self.color.second)];
         serde_json::to_vec_pretty(&Out {
             format: kind.format(),
-            version: VERSION,
+            version: if preset && !self.color.second.is_empty() { VERSION } else { ONE_STYLE },
             color: preset.then_some(&self.color),
             effects,
-            lut: self.lut.as_deref().filter(|_| preset && self.color.style.starts_with(OWN)),
+            lut: lut.as_deref(),
+            second_lut: second_lut.as_deref(),
         })
         .map_err(|e| e.to_string())
     }
@@ -125,10 +134,10 @@ impl Look {
             }
         }
         let effects: Effects = serde_json::from_value(Value::Object(good)).map_err(|_| other())?;
-        let mut look = Self { color: f.color, effects, lut: f.lut };
+        let mut look = Self { color: f.color, effects, luts: [f.lut, f.second_lut] };
         if kind == Kind::Effect {
             look.color = Color::default();
-            look.lut = None;
+            look.luts = [None, None];
             if plain(&look.effects)?.len() != 1 {
                 return Err(if skipped.is_empty() { other() } else { "Ten program nie zna efektu z tego pliku.".into() });
             }
@@ -136,24 +145,24 @@ impl Look {
         if !look.color.valid() {
             return Err(other());
         }
-        let own = look.color.style.starts_with(OWN);
-        if !own && !look.color.style.is_empty() && !STYLES.contains(&look.color.style.as_str()) {
-            return Err("Ten program nie zna stylu z tego pliku.".into());
-        }
-        if let Some(t) = look.lut.as_deref().filter(|_| own) {
-            Cube::parse(t)?;
-        }
-        if !own {
-            look.lut = None;
+        for (style, lut) in [&look.color.style, &look.color.second].into_iter().zip(&mut look.luts) {
+            if style.starts_with(OWN) {
+                lut.as_deref().map(Cube::parse).transpose()?;
+            } else if style.is_empty() || STYLES.contains(&style.as_str()) {
+                *lut = None;
+            } else {
+                return Err("Ten program nie zna stylu z tego pliku.".into());
+            }
         }
         Ok((look, skipped))
     }
-    /// Styl z pliku LUT: ten, który preset niesie w sobie, a gdy go nie ma, wczytany wcześniej do programu.
-    pub fn cube(&self, luts: &Luts) -> Result<Option<Arc<Cube>>, String> {
-        match &self.lut {
+    /// Style z plików LUT: te, które preset niesie w sobie, a gdy ich nie ma, wczytane wcześniej do programu.
+    pub fn cubes(&self, luts: &Luts) -> Result<Pair, String> {
+        let one = |text: &Option<String>, style: &str| match text {
             Some(t) => Ok(Some(Arc::new(Cube::parse(t)?))),
-            None => luts.of(&self.color),
-        }
+            None => luts.one(style),
+        };
+        Ok(Pair(one(&self.luts[0], &self.color.style)?, one(&self.luts[1], &self.color.second)?))
     }
 }
 
@@ -233,7 +242,7 @@ mod tests {
                 paper: Some(Paper { layout: 5, ..Paper::default() }),
                 ..Effects::default()
             },
-            lut: None,
+            luts: [None, None],
         }
     }
     const CUBE: &str = "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
@@ -257,13 +266,24 @@ mod tests {
 
     #[test]
     fn a_preset_carries_its_own_lut() {
-        let own = Look { color: Color { style: "lut:Moja".into(), ..Color::default() }, lut: Some(CUBE.into()), ..Look::default() };
+        let own = Look { color: Color { style: "lut:Moja".into(), ..Color::default() }, luts: [Some(CUBE.into()), None], ..Look::default() };
         let (back, _) = Look::read(Kind::Preset, &own.to_bytes(Kind::Preset).unwrap()).unwrap();
         assert_eq!(back, own);
-        let bad = Look { lut: Some("LUT_3D_SIZE 2\n".into()), ..own };
+        let bad = Look { luts: [Some("LUT_3D_SIZE 2\n".into()), None], ..own };
+        assert!(Look::read(Kind::Preset, &bad.to_bytes(Kind::Preset).unwrap()).is_err());
+        // drugi styl też niesie swój plik, a starszy program ma wtedy poprosić o aktualizację
+        let color = Color { style: "film".into(), second: "lut:Moja".into(), mix: true, share: 0.4, ..Color::default() };
+        let two = Look { color, luts: [None, Some(CUBE.into())], ..Look::default() };
+        let data = two.to_bytes(Kind::Preset).unwrap();
+        assert_eq!(Look::read(Kind::Preset, &data).unwrap().0, two);
+        assert!(
+            String::from_utf8(data).unwrap().contains("\"version\": 2")
+                && String::from_utf8(look().to_bytes(Kind::Preset).unwrap()).unwrap().contains("\"version\": 1")
+        );
+        let bad = Look { luts: [None, Some("LUT_3D_SIZE 2\n".into())], ..two };
         assert!(Look::read(Kind::Preset, &bad.to_bytes(Kind::Preset).unwrap()).is_err());
         // LUT, którego nikt nie używa, nie trafia do pliku
-        let none = Look { lut: Some(CUBE.into()), ..look() };
+        let none = Look { luts: [Some(CUBE.into()), Some(CUBE.into())], ..look() };
         assert!(!String::from_utf8(none.to_bytes(Kind::Preset).unwrap()).unwrap().contains("LUT_3D"));
     }
 
@@ -273,7 +293,7 @@ mod tests {
         for bad in ["", "{}", "[]", "{", r#"{"format":"inny","version":1}"#, r#"{"format":"photoselector-effect","version":1,"effects":{"grain":{}}}"#] {
             assert!(read(bad).err().unwrap().contains("nie jest plik presetu"), "{bad}");
         }
-        assert!(read(r#"{"format":"photoselector-preset","version":2}"#).err().unwrap().contains("nowsza wersja"));
+        assert!(read(r#"{"format":"photoselector-preset","version":3}"#).err().unwrap().contains("nowsza wersja"));
         assert!(read(r#"{"format":"photoselector-preset","version":1,"color":{"warm":9}}"#).is_err());
         assert!(read(r#"{"format":"photoselector-preset","version":1,"color":{"style":"obcy"}}"#).err().unwrap().contains("nie zna stylu"));
         // nieznany efekt i złe ustawienie nie psują reszty

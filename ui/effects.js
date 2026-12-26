@@ -44,7 +44,7 @@ const active = () => Object.keys(FX).filter(k => L.fx[k]?.on);
 const looked = () => lookOf(L);
 function lookOf({ strength: k, c: color, fx: all, seed }) {
   const c = { ...color }, fx = {};
-  if (k < 1) for (const n in DULL) if (n !== 'style' && (n !== 'power' || c.style)) c[n] = isShift(n) ? Math.round(c[n] * k) : near(c[n] * k);
+  if (k < 1) for (const n in DULL) if (n !== 'style' && (n !== 'power' || c.style) && (!(n in ONE) || n === 'share' && c.second && !c.mix)) c[n] = isShift(n) ? Math.round(c[n] * k) : near(c[n] * k);
   if (k > 0) for (const n of Object.keys(FX).filter(n => all[n]?.on)) {
     const { on: _, ...e } = all[n];
     if (k < 1 && n !== 'frame') for (const a of n === 'stain' ? ['power'] : ['amount', 'yellow', 'texture', 'wear', 'dark']) if (a in e) e[a] = near(e[a] * k);
@@ -72,7 +72,7 @@ function lookTiles() {
   return L.kind === 'lut' ? [first, ...ordered(rest, S.order.lut)] : ordered([first, ...rest], S.order[L.kind]);
 }
 function rawTiles() {
-  if (L.kind === 'lut') return (L.looks ?? Object.keys(LOOKS)).map(id => ({ id, data: 'look', name: lookName(id), on: id === L.c.style, own: id in LOOKS ? null : ['lut', id] }));
+  if (L.kind === 'lut') return lutTiles();
   if (L.kind === 'fx') {
     const color = looked().color, tile = (k, e) => { const { on: _, ...s } = { ...FX[k].start, ...e }; return { color, effects: { seed: L.seed, [k]: s }, zoom: FX[k].zoom ?? 1 }; };
     return [...Object.keys(FX).map(k => ({ id: 'fx:' + k, data: 'fx', name: FX[k].name, on: L.pick === k && !!L.fx[k]?.on, tick: k, tile: tile(k, L.fx[k]) })),
@@ -87,12 +87,13 @@ function drawTiles() {
   strip.style.setProperty('--q', photoAspect(L.id).toFixed(4));
   put(strip, stripHtml(all));
   const n = active().length;
-  put($('lookKinds'), `<button id="lookLoad" title="Wczytaj pliki .cube, .psfx albo .pspreset">${icon('plus')}<span>Wczytaj</span></button>` + Object.entries(SHELVES).map(([k, [t, i, tip]]) => `<button data-kind="${k}" title="${tip}">${icon(i)}<span>${t}</span>${k === 'lut' && L.c.style ? '<i title="Styl jest włączony">1</i>' : k === 'fx' && n ? `<i title="Włączone efekty: ${n}">${n}</i>` : ''}</button>`).join(''));
+  put($('lookKinds'), `<button id="lookLoad" title="Wczytaj pliki .cube, .psfx albo .pspreset">${icon('plus')}<span>Wczytaj</span></button>` + Object.entries(SHELVES).map(([k, [t, i, tip]]) => `<button data-kind="${k}" title="${tip}">${icon(i)}<span>${t}</span>${k === 'lut' && L.c.style ? `<i title="${L.c.second ? 'Włączone są dwa LUT-y' : 'Styl jest włączony'}">${L.c.second ? 2 : 1}</i>` : k === 'fx' && n ? `<i title="Włączone efekty: ${n}">${n}</i>` : ''}</button>`).join(''));
   for (const b of $('lookKinds').querySelectorAll('[data-kind]')) b.setAttribute('aria-pressed', b.dataset.kind === L.kind);
   const by = new Map(all.map(t => [t.id, t]));
   for (const el of strip.querySelectorAll('.cell')) {
     const t = by.get(el.dataset.cell);
     el.firstElementChild.setAttribute('aria-pressed', t.on);
+    el.dataset.nth = t.nth ?? '';
     if (t.tick) el.querySelector('.tick').setAttribute('aria-checked', lit(t));
   }
   // nowe kafelki dostają obrazek dopiero z następnym arkuszem
@@ -124,7 +125,7 @@ function drawPanel() {
   $('colorPick').textContent = p ? p.name : 'Presety';
   $('colorAbout').textContent = L.said || (p ? p.about ?? 'Twój preset.' : 'Gotowe połączenia stylu i efektów. Kliknij jeden, a potem zmień w nim, co chcesz.');
   const any = L.c.style || active().length;
-  put(box, `${p ? fxSlider('preset-strength', 'Siła presetu', 'Osłabia styl i efekty naraz, a ramka zostaje') : ''}${any ? `<p class="dim">Z czego się składa. Kliknij, żeby zmienić:</p><div class="partsOf">${L.c.style ? `<button data-go="lut">LUT: ${esc(lookName(L.c.style))}</button>` : ''}${active().map(k => `<button data-go="${k}" title="${FX[k].kinds?.[L.fx[k].kind] ?? FX[k].name}">${FX[k].name}</button>`).join('')}</div>` : ''}
+  put(box, `${p ? fxSlider('preset-strength', 'Siła presetu', 'Osłabia styl i efekty naraz, a ramka zostaje') : ''}${any ? `<p class="dim">Z czego się składa. Kliknij, żeby zmienić:</p><div class="partsOf">${L.c.style ? `<button data-go="lut">LUT: ${esc(lookNames(L.c))}</button>` : ''}${active().map(k => `<button data-go="${k}" title="${FX[k].kinds?.[L.fx[k].kind] ?? FX[k].name}">${FX[k].name}</button>`).join('')}</div>` : ''}
     <div class="only"><button id="presetSave" class="soft" title="Zapisz obecny styl i efekty do pliku .pspreset i dodaj do swoich presetów"${any || !dull(L.c) ? '' : ' disabled'}>Zapisz preset</button></div>`);
   if (p) set('preset-strength', L.strength);
 }
@@ -171,7 +172,7 @@ async function pickPreset(id) {
     L.wait = false;
   }
   bake();
-  Object.assign(L, { under: L.preset ? L.under : structuredClone({ c: L.c, fx: L.fx }), preset: id, strength: 1, c: { ...DULL, ...p.color }, fx: fxState(p.effects), pick: null });
+  Object.assign(L, { under: L.preset ? L.under : structuredClone({ c: L.c, fx: L.fx }), preset: id, strength: 1, arm: '', c: { ...DULL, ...p.color }, fx: fxState(p.effects), pick: null });
   relook();
 }
 /** Wczytuje pliki użytkownika i od razu używa ostatniego. */
@@ -187,7 +188,7 @@ async function loadLook() {
     if (L !== mine) return;
     if (r.presets.length) { showKind('preset'); await pickPreset('own-preset:' + r.presets.at(-1)); }
     else if (r.effects.length) { showKind('fx'); pickFx('own-fx:' + r.effects.at(-1)); }
-    else if (r.styles.length) { showKind('lut'); bake(); L.c = { ...L.c, style: r.styles.at(-1), power: 1 }; relook(); }
+    else if (r.styles.length) { showKind('lut'); bake(); L.c = { ...L.c, ...(lutSlot() ? withSecond(r.styles.at(-1)) : { style: r.styles.at(-1), power: 1 }) }; relook(); }
     if (L === mine) { L.said ||= said; drawLight(); showPicked(); }
   } catch (e) { if (L !== mine) return; L.wait = false; L.said = String(e); drawLight(); }
 }
