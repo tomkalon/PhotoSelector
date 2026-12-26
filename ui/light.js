@@ -20,6 +20,8 @@ const LOOKS = {
   cool: ['Chłodny', 'Czyste, chłodne światło. Dobry na zimę i miasto.'],
   faded: ['Wyblakły', 'Jasne cienie i delikatne kolory.'],
   mono: ['Czarno-biały', 'Bez koloru, z jasną skórą i wyraźnym światłem.'],
+  plain: ['Monochrom', 'Czysta szarość bez dodatków, dobra do dalszej obróbki.'],
+  silver: ['Srebrny', 'Głęboka czerń, twardy środek i miękkie światła, jak z drobnoziarnistej kliszy.'],
 };
 /** Suwaki koloru: [nazwa, podpowiedź, czy pod „Więcej”]. */
 const HUES = {

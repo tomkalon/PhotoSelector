@@ -10,11 +10,11 @@ const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && 
 /** Zapamiętywane między uruchomieniami. Pojedyncza wartość spoza listy nie psuje pozostałych. */
 /** Foldery na start, w kolejności kafelków. Użytkownik może je zmienić albo usunąć. */
 const FOLDERS = {
-  lut: { list: [{ name: 'Ciepłe', ids: ['warm', 'retro'] }, { name: 'Naturalne', ids: ['film', 'negative', 'portrait', 'bold'] }, { name: 'Stonowane', ids: ['cool', 'faded', 'mono'] }], rest: false },
+  lut: { list: [{ name: 'Ciepłe', ids: ['warm', 'retro'] }, { name: 'Naturalne', ids: ['film', 'negative', 'portrait', 'bold'] }, { name: 'Stonowane', ids: ['cool', 'faded', 'mono', 'plain', 'silver'] }], rest: false },
   fx: { list: [{ name: 'Klisza', ids: ['fx:grain', 'fx:leak', 'fx:glow', 'fx:dust'] }, { name: 'Papier i brzegi', ids: ['fx:paper', 'fx:stain', 'fx:chips', 'fx:frame'] }], rest: false },
   preset: { list: [{ name: 'Kolorowe', ids: ['preset:album', 'preset:instant', 'preset:slide', 'preset:portrait'] }, { name: 'Czarno-białe', ids: ['preset:drawer', 'preset:attic', 'preset:report'] }], rest: false },
 };
-const DEFAULTS = { folders: FOLDERS, side: 0, met: 2, grouped: true, low: false, shelf: 'lut', order: { lut: [], fx: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+const DEFAULTS = { folders: FOLDERS, side: 0, met: 3, grouped: true, low: false, shelf: 'lut', order: { lut: [], fx: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
 /** @type {SelectionState} */
 const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
@@ -816,7 +816,7 @@ function recall() {
     S.folders = { ...S.folders, [k]: { rest: old.folders[k].rest === true, list: old.folders[k].list.filter(f => typeof f?.name === 'string').map(f => ({ name: f.name.slice(0, 40), ids: ids(f), shut: f.shut === true })) } };
   }
   // nowy kafelek raz staje obok podobnego, a potem każdy układa go po swojemu
-  for (const [n, shelf, near, id] of /** @type {[number, 'fx' | 'lut', string, string][]} */ ([[1, 'fx', 'fx:paper', 'fx:stain'], [2, 'lut', 'film', 'negative']])) {
+  for (const [n, shelf, near, id] of /** @type {[number, 'fx' | 'lut', string, string][]} */ ([[1, 'fx', 'fx:paper', 'fx:stain'], [2, 'lut', 'film', 'negative'], [3, 'lut', 'mono', 'plain'], [3, 'lut', 'plain', 'silver']])) {
     const list = S.folders[shelf].list, home = list.find(f => f.ids.includes(near));
     if (!(old.met >= n) && home && !list.some(f => f.ids.includes(id))) home.ids.splice(home.ids.indexOf(near) + 1, 0, id);
   }

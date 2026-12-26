@@ -281,7 +281,7 @@ i przycisk **Nowy folder** otwierają okno, w którym zaznacza się zawartość.
 Przyciski z prawej włączają i wyłączają widok folderów oraz zmieniają wysokość paska. Program pamięta cały ten układ
 i ostatnio otwartą półkę, a **Przywróć domyślne** nie rusza folderów.
 
-Gotowe style to Ciepły, Retro, Klisza, Negatyw 90 (szmaragdowa zieleń i twardy kontrast), Portret, Wyrazisty, Chłodny, Wyblakły i Czarno-biały. **Wczytaj** dodaje własne style z plików `.cube`, takich jak w DaVinci Resolve, Photoshopie
+Gotowe style to Ciepły, Retro, Klisza, Negatyw 90 (szmaragdowa zieleń i twardy kontrast), Portret, Wyrazisty, Chłodny, Wyblakły i trzy czarno-białe: Czarno-biały (jasna skóra), Monochrom (czysta szarość) i Srebrny (głęboka czerń i miękkie światła). **Wczytaj** dodaje własne style z plików `.cube`, takich jak w DaVinci Resolve, Photoshopie
 czy LightCraft. Program kopiuje je do swoich danych, więc plik źródłowy nie musi zostać na miejscu, a kopia danych
 z ustawień też je obejmuje. Krzyżyk na kafelku usuwa wczytany styl do Kosza, a **Cofnij**
 u góry zdjęcia (Ctrl+Z) przez kilka sekund pozwala go przywrócić. Wybieraj LUT-y do zwykłych zdjęć

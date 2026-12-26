@@ -55,7 +55,7 @@ async function start(browser) {
       }
       if (m === 'light_plan') { const e = a.exposure ?? .5; return { exposure: e, faces: 1, light: { exposure: e, highlights: 0, shadows: 0 } }; }
       if (m === 'light_view') return new TextEncoder().encode('obraz').buffer;
-      if (m === 'color_styles') return ['', 'warm', 'retro', 'film', 'negative', 'portrait', 'faded', 'bold', 'cool', 'mono'];
+      if (m === 'color_styles') return ['', 'warm', 'retro', 'film', 'negative', 'portrait', 'faded', 'bold', 'cool', 'mono', 'plain', 'silver'];
       if (m === 'preset_list') return { effects: [], presets: [] };
       if (m === 'color_sheet' || m === 'look_sheet') return new TextEncoder().encode('style').buffer;
       if (m === 'version') return '0.8.0';

@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// Style wbudowane, w kolejności na pasku. Pusty napis to zdjęcie bez stylu.
-pub const STYLES: [&str; 9] = ["warm", "retro", "film", "negative", "portrait", "bold", "cool", "faded", "mono"];
+pub const STYLES: [&str; 11] = ["warm", "retro", "film", "negative", "portrait", "bold", "cool", "faded", "mono", "plain", "silver"];
 /// Początek nazwy stylu z pliku wczytanego przez użytkownika.
 pub const OWN: &str = "lut:";
 /// Tyle kroków w każdą stronę mają przesunięcia czerwieni i błękitu.
@@ -172,6 +172,14 @@ fn style(id: &str, c: [f32; 3]) -> [f32; 3] {
             // więcej czerwieni niż widzi oko: skóra jest jaśniejsza i gładsza
             let x = c.map(linear);
             [curve(encoded(0.34 * x[0] + 0.56 * x[1] + 0.1 * x[2]), 0.4); 3]
+        }
+        // jasność taka, jaką widzi oko, bez żadnych dodatków
+        "plain" => [encoded(luma3(c.map(linear))); 3],
+        "silver" => {
+            // klisza słabiej widzi czerwień: usta i cegła są ciemniejsze, czerń głęboka, a światła miękko gasną
+            let x = c.map(linear);
+            let v = curve(encoded(0.12 * x[0] + 0.72 * x[1] + 0.16 * x[2]), 0.95);
+            [v * (1.0 - 0.045 * step(0.6, 1.0, v)); 3]
         }
         "retro" => {
             // bursztynowe światła, brązowe cienie, a zieleń w stronę oliwki
@@ -578,8 +586,9 @@ mod tests {
             }
             seen.push(out);
         }
-        assert!(seen[STYLES.len()].pixels().all(|p| p[0] == p[1] && p[1] == p[2]));
-        assert_eq!(STYLES.last(), Some(&"mono"));
+        for (id, out) in STYLES.iter().zip(&seen[1..]) {
+            assert_eq!(out.pixels().all(|p| p[0] == p[1] && p[1] == p[2]), ["mono", "plain", "silver"].contains(id), "{id}");
+        }
     }
 
     /// Tablica zamiast dokładnego wzoru może się pomylić najwyżej o tyle, ile nie widać.
