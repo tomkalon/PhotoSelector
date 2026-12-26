@@ -161,16 +161,8 @@ pub fn preset_save(kind: Kind, name: String, color: Color, effects: Effects, app
     let ext = kind.ext();
     let (title, filter) = if kind == Kind::Effect { ("Zapisz efekt", "Efekt PhotoSelectora") } else { ("Zapisz preset", "Preset PhotoSelectora") };
     let dialog = rfd::FileDialog::new().set_title(title).add_filter(format!("{filter} (.{ext})"), &[ext]);
-    let Some(mut path) = dialog.set_file_name(format!("{name}.{ext}")).save_file() else { return Ok(None) };
-    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
-        let mut full = path.into_os_string();
-        full.push(format!(".{ext}"));
-        path = full.into();
-        // o zastąpienie tego pliku okno zapisu nie pytało
-        if path.exists() {
-            return Err(format!("Plik {} już istnieje. Podaj inną nazwę.", path.display()));
-        }
-    }
+    let Some(path) = dialog.set_file_name(format!("{name}.{ext}")).save_file() else { return Ok(None) };
+    let path = crate::edits::with_ext(path, ext)?;
     let name = app.presets.save(kind, &path, &look, path.exists())?;
     log::write("STYL", &format!("zapisano {}", path.display()));
     Ok(Some(name))

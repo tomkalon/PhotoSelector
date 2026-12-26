@@ -5,6 +5,7 @@ use photoselector_core::{
     color::Color,
     edit::{Edit, Kit},
     effect::Effects,
+    export::Format,
     light::Light,
     lock,
     pattern::{self, Look, Measure, Parts},
@@ -14,11 +15,12 @@ use photoselector_core::{
     trashing,
 };
 use rayon::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use tauri::Manager;
 
 #[derive(Default)]
 pub struct Edits {
@@ -27,6 +29,8 @@ pub struct Edits {
     done: AtomicUsize,
     total: AtomicUsize,
     stop: AtomicBool,
+    /// Ostatni plik na stronę, do pokazania w Eksploratorze.
+    web: Mutex<Option<PathBuf>>,
 }
 
 /// Poprawki otwartego katalogu według numerów ujęć.
@@ -103,6 +107,64 @@ pub fn show(app: &App, bytes: &[u8], mut e: Edit, full: bool) -> Result<Vec<u8>,
     let (img, icc) = analyze::upright(bytes)?;
     let img = e.apply(img, &kit)?;
     if full { analyze::encode_copy(&img, icc.as_deref(), None) } else { analyze::encode_live(&img, icc.as_deref()) }
+}
+
+const WEB: &str = "export.json";
+/// Folder, do którego ostatnio trafił plik na stronę.
+#[derive(Serialize, Deserialize)]
+struct Web {
+    dir: PathBuf,
+}
+/// Zapisany plik na stronę.
+#[derive(Serialize)]
+pub struct Exported {
+    name: String,
+    bytes: usize,
+    size: (u32, u32),
+}
+
+/// Pyta o miejsce i zapisuje tam plik na stronę internetową. Zdjęcie i biblioteka się nie zmieniają, a bez
+/// wybranego miejsca nie dzieje się nic.
+#[tauri::command(async)]
+pub fn export(turn: u64, id: usize, edit: Edit, format: Format, side: u32, app: Shared, window: tauri::AppHandle) -> Result<Option<Exported>, String> {
+    let (root, file) = jpg(&app, turn, id)?;
+    let path = root.join(&file.rel);
+    let kit = kit(&app, &edit)?;
+    let ext = format.ext();
+    // zły zapis folderu nie może zatrzymać zapisu zdjęcia
+    let last = app.store.read_file::<Web>(WEB).ok().flatten().map(|w| w.dir).filter(|d| d.is_dir());
+    let mut dialog = rfd::FileDialog::new().set_title("Zapisz plik na stronę").add_filter(format!("Obraz {} (.{ext})", ext.to_uppercase()), &[ext]);
+    if let Some(d) = last.or_else(|| window.path().desktop_dir().ok()) {
+        dialog = dialog.set_directory(d);
+    }
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let Some(to) = dialog.set_file_name(format!("{name}.{ext}")).save_file() else { return Ok(None) };
+    let to = with_ext(to, ext)?;
+    let ready = edit.export(&path, &kit, format, side)?;
+    ready.save(&to)?;
+    log::write("ZAPIS", &format!("{} na stronę: {}", file.rel, to.display()));
+    if let Some(dir) = to.parent() {
+        let _ = app.store.save_file(WEB, &Web { dir: dir.into() }, false);
+    }
+    let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    *lock(&app.edits.web) = Some(to);
+    Ok(Some(Exported { name, bytes: ready.data.len(), size: ready.size }))
+}
+/// Dopisuje brakujące rozszerzenie. O zastąpienie takiego pliku okno zapisu nie pytało, więc musi go jeszcze nie być.
+pub fn with_ext(path: PathBuf, ext: &str) -> Result<PathBuf, String> {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+        return Ok(path);
+    }
+    let mut full = path.into_os_string();
+    full.push(format!(".{ext}"));
+    let path = PathBuf::from(full);
+    if path.exists() { Err(format!("Plik {} już istnieje. Podaj inną nazwę.", path.display())) } else { Ok(path) }
+}
+/// Pokazuje w Eksploratorze ostatni plik na stronę.
+#[tauri::command(async)]
+pub fn export_show(app: Shared) -> Result<(), String> {
+    let Some(path) = lock(&app.edits.web).clone() else { return Ok(()) };
+    crate::shell::reveal(&[path]).map(|_| ())
 }
 
 /// Kafelek z poprawką, która nie jest jeszcze zapamiętana.

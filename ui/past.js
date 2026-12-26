@@ -42,7 +42,7 @@ function describe(a, b) {
   if (a.ev !== b.ev) add('Ekspozycja', `${evText(a.ev)} → ${evText(b.ev)} EV`);
   if (!out.length && JSON.stringify(a.v) !== JSON.stringify(b.v)) add('Światło');
   if (a.c.style !== b.c.style) add(b.c.style ? 'Styl: ' + lookName(b.c.style) : 'Bez stylu', a.c.style ? 'zamiast: ' + lookName(a.c.style) : '');
-  for (const k in HUES) if (a.c[k] !== b.c[k] && !(k === 'power' && a.c.style !== b.c.style)) add(HUES[k][0], k === 'power' ? `${pct(a.c[k])} → ${pct(b.c[k])}` : `${percent(a.c[k])} → ${percent(b.c[k])}`);
+  for (const k in HUES) if (a.c[k] !== b.c[k] && !(k === 'power' && a.c.style !== b.c.style)) add(HUES[k][0], `${hueText(k, a.c[k])} → ${hueText(k, b.c[k])}`);
   for (const k in FX) {
     const x = a.fx[k], y = b.fx[k], f = FX[k], from = out.length;
     if (!!x?.on !== !!y?.on) { add(f.name, y?.on ? 'włączone' : 'wyłączone'); continue; }

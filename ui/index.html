@@ -133,7 +133,13 @@
     <button id="lightHold" class="soft" title="Przytrzymaj przycisk albo spację">Przytrzymaj, aby zobaczyć oryginał</button>
     <div class="last"><p id="lightNote" class="dim">„Zapisz ustawienia” zapamiętuje korektę przy zdjęciu i nie zmienia pliku. Kopię lub nadpisanie możesz zrobić później w „Poprawki”.</p>
       <div class="twin lead2"><button id="lightCancel" class="soft" title="Zamknij bez zmian (Esc)">Anuluj</button><button id="lightKeep" class="main" title="Zapamiętaj korektę przy zdjęciu, bez zmiany pliku (Enter)">Zapisz ustawienia</button></div>
-      <div class="twin"><button id="lightCopy" class="soft" title="Zapisz od razu osobny plik obok oryginału">Zapisz kopię</button><button id="lightOver" class="soft" title="Poprzednia wersja trafi do Kosza Windows. RAW się nie zmieni.">Nadpisz JPG</button></div></div>
+      <div class="twin"><span class="split"><button id="lightCopy" title="Zapisz od razu osobny plik obok oryginału">Zapisz kopię</button><button id="webOpen" aria-expanded="false" aria-controls="webMenu" aria-label="Zapisz jako WebP albo PNG" title="Zapisz jako WebP albo PNG z przezroczystym tłem"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 14l5-5 5 5"/></svg></button></span><button id="lightOver" class="soft" title="Poprzednia wersja trafi do Kosza Windows. RAW się nie zmieni.">Nadpisz JPG</button></div>
+      <div id="webSaid" role="status" hidden><span></span><button id="webShow" class="soft">Pokaż plik</button></div>
+      <div id="webMenu" class="panel" role="group" aria-label="Plik na stronę internetową" hidden><h3>Plik na stronę internetową</h3><p id="webNote" class="dim"></p>
+        <div class="seg" role="group" aria-label="Dłuższy bok"><button data-side="0">Pełny</button><button data-side="2560">2560 px</button><button data-side="1600">1600 px</button></div>
+        <button data-web="webp" class="kind"><b>WebP z przezroczystym tłem</b><small>Mały plik, najlepszy na strony</small></button>
+        <button data-web="png" class="kind"><b>PNG z przezroczystym tłem</b><small>Bez utraty jakości, ale kilka razy większy</small></button>
+        <p class="dim">Zapiszesz go w dowolnym miejscu. Program nie dodaje go do biblioteki.</p></div></div>
   </aside>
 </div>
 <div id="many" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="manyTitle" hidden></div>

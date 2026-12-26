@@ -470,9 +470,15 @@ async function covers(page, { at, calls, key, shot }) {
   for (const layout of ['wall', 'scene']) for (const [w, h] of [[1440, 900], [900, 600]]) {
     await page.setViewportSize({ width: w, height: h });
     await at(l => { B.view = 'sessions'; B.layout = l; renderLib(); }, layout);
+    if (layout === 'scene') {
+      await page.click(go('menu:stage')); await shot('wiecej-' + w);
+      assert.ok(await page.locator('#library .stage .pop').evaluate(e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && document.elementFromPoint(r.left + 40, r.bottom - 30).closest('.bad')?.textContent === 'Usuń sesję'; }), 'menu sesji ' + w);
+    }
     const b = page.locator(`#library [data-a^="title:"]`).first(), id = +(await b.getAttribute('data-a')).slice(6);
     await b.hover(); await shot(`okladka-${layout}-${w}`);
+    if (layout === 'scene') await key('Escape');
     if (layout === 'scene') assert.ok(await page.locator('#library .acts').evaluate(e => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth), 'przyciski sesji ' + w);
+    if (layout === 'scene') await page.click(go('menu:stage'));
     await b.click();
     assert.ok(await page.locator('#covers').isVisible());
     assert.equal(await page.locator('#coversAuto').isVisible(), false);
@@ -482,6 +488,7 @@ async function covers(page, { at, calls, key, shot }) {
     await page.click(`#coversAll [data-p="${pick}"]`);
     assert.equal(await page.locator('#covers').isVisible(), false);
     assert.deepEqual([(await calls('library_cover')).at(-1), await cur(id)], [{ id: +pick, on: true }, [+pick, +pick]]);
+    if (layout === 'scene') await page.click(go('menu:stage'));
     await b.click(); await page.click('#coversAuto');
     assert.deepEqual([(await calls('library_cover')).at(-1), (await cur(id))[0]], [{ id: +pick, on: false }, null]);
   }
@@ -929,7 +936,9 @@ async function settings(browser) {
   // RAW-y sesji: 340 zdjęć, z tego 27 „Do edycji”, a dwa RAW-y nie mają JPG
   await at(() => { for (const x of T.shots.filter(x => x[2] === 0).slice(-2)) Object.assign(x, { 11: 2, 12: 0 }); T.bump(); return again(); });
   const asked = async () => { await page.waitForSelector('#ask[open]'); return text('#askText'); };
-  await page.click(go('raws:100000'));
+  // na scenie usuwanie jest pod „Więcej”
+  const pickMore = async a => { await page.click(go('menu:stage')); await page.click(go(a)); };
+  await pickMore('raws:100000');
   const said = await asked(), n = await at(() => B.sessions[0].raws.length);
   assert.ok(said.includes('Ania i Marek') && said.includes(`${n} plik`) && said.includes('„Do edycji” (27)') && said.includes('RAW-y bez JPG (2)'), said);
   assert.equal(n, 340 - 27 - 2);
@@ -937,17 +946,17 @@ async function settings(browser) {
   // Esc i Anuluj niczego nie ruszają, a skróty biblioteki pod oknem nie działają
   await key('2'); await key('Escape');
   await page.waitForSelector('#ask:not([open])', { state: 'attached' });
-  await page.click(go('raws:100000')); await asked(); await page.click('#askNo');
+  await pickMore('raws:100000'); await asked(); await page.click('#askNo');
   assert.deepEqual([(await calls('library_purge_raws')).length, await at(() => B.view)], [0, 'sessions']);
-  await page.click(go('raws:100000')); await asked(); await page.click('#askYes');
+  await pickMore('raws:100000'); await asked(); await page.click('#askYes');
   await page.waitForSelector('#library .slot');
   assert.equal((await calls('library_purge_raws'))[0].ids.length, n);
   assert.ok((await text('#library .slot')).startsWith(`W Koszu Windows: ${n} plik`));
-  await page.waitForSelector(go('raws:100000'), { state: 'detached' });
+  await page.click(go('menu:stage')); await page.waitForSelector(go('whole:100000')); assert.equal(await page.locator(go('raws:100000')).count(), 0); await key('Escape');
   await shot('raw-usuniete');
   await page.evaluate(() => { B.restorable = true; renderLib(); });
   await page.click(go('unbin'));
-  await page.waitForSelector(go('raws:100000'));
+  await page.waitForFunction(() => rawsOf(session(100000)));
   assert.equal(await page.locator('#library .slot').count(), 0);
   // ten sam przycisk przy sesji na liście zdjęć, także w najmniejszym oknie
   for (const [w, h] of [[1440, 900], [900, 600]]) for (const l of ['scene', 'wall']) {
@@ -964,19 +973,19 @@ async function settings(browser) {
   await at(() => { B.layout = 'scene'; renderLib(); });
 
   // cała sesja: najpierw ostrzeżenie, potem Kosz i „Cofnij”
-  const last = async m => (await calls(m)).at(-1), whole = go('whole:100001');
+  const last = async m => (await calls(m)).at(-1), whole = 'whole:100001';
   await at(() => { ACTS.sel(100001); renderLib(); });
-  await page.click(whole);
+  await pickMore(whole);
   const warned = await asked(), own = await at(() => { const p = B.sessions.find(s => s.id === 100001).photos, n = f => p.filter(f).length; return [p.length, n(x => x.mark === 'keep'), n(x => x.mark === 'edit'), n(x => x.fav)]; });
   assert.ok(warned.includes('Urodziny Zosi') && warned.includes(`${own[0]} uję`) && warned.includes(`„Zostaje” (${own[1]}), „Do edycji” (${own[2]}) i ulubione (${own[3]})`) && warned.includes('Pusty folder zniknie'), warned);
   assert.deepEqual([await page.locator('#askText .hot').count(), await at(() => document.activeElement.id)], [1, 'askNo']);
   await shot('sesja-pytanie');
   // Enter na otwartym pytaniu to „Anuluj”, tak samo Esc
   await key('Enter'); await page.waitForSelector('#ask:not([open])', { state: 'attached' });
-  await page.click(whole); await asked(); await key('Escape'); await page.waitForSelector('#ask:not([open])', { state: 'attached' });
+  await pickMore(whole); await asked(); await key('Escape'); await page.waitForSelector('#ask:not([open])', { state: 'attached' });
   assert.equal(await last('library_purge_session'), undefined);
   await at(() => { window.whole = { crowded: true, others: 3, inner: 2, folder: false }; });
-  await page.click(whole);
+  await pickMore(whole);
   const more = await asked();
   assert.ok(more.includes('na stałe najstarsze') && more.includes('Zostaną: inne pliki z tego folderu (3) i sesje w podfolderach (2)') && !more.includes('Pusty folder'), more);
   await shot('sesja-ostrzezenia');
@@ -986,7 +995,7 @@ async function settings(browser) {
   assert.ok(await at(() => B.sessions.some(s => s.id === 100001)));
   await page.click('#dismiss');
   await at(() => { window.whole = null; });
-  await page.click(whole); await asked(); await page.click('#askYes');
+  await pickMore(whole); await asked(); await page.click('#askYes');
   await page.waitForFunction(() => !B.sessions.some(s => s.id === 100001));
   assert.ok((await text('#library .slot')).startsWith('Sesja „Urodziny Zosi” jest w Koszu Windows'));
   await page.evaluate(() => { B.restorable = true; renderLib(); }); await shot('sesja-usunieta');

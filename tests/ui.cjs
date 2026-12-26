@@ -8,18 +8,71 @@ const path = require('node:path');
 const fs = require('node:fs');
 
 /** Foldery w pasku kafelków: zwijanie, przeciąganie, okno folderu, cofnięcie usunięcia i pamięć. */
+async function onTheWeb(page, { key, text, calls, slide }) {
+  const shot = async name => { if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: `target/${name}.png` }); };
+  await key('b'); await page.click('[data-kind=fx]');
+  // plamy: rodzaj i trzy suwaki, a siła presetu osłabia je bez zmiany ich liczby
+  await page.click('[data-fx="fx:stain"]'); await page.click('[data-fxkind=water]'); await slide('fx-power', .8);
+  assert.deepEqual(await page.evaluate(() => { const e = lookOf({ ...L, strength: .5 }).effects.stain; return [e.kind, e.amount, e.size, e.power]; }), ['water', .5, .5, .4]);
+  assert.deepEqual(await page.locator('.modes.fit .h').evaluateAll(b => b.filter(x => x.scrollWidth > x.clientWidth).map(x => x.textContent)), []);
+  await shot('plamy');
+  await page.click('[data-fx="fx:dust"]'); await slide('fx-size', .9);
+  assert.equal(await page.evaluate(() => looked().effects.dust.size), .9);
+  await page.click('[data-tick=dust]');
+  // menu obok „Zapisz kopię”: mówi, czy będzie co prześwitywać, i zamyka się klawiszem Esc albo klikiem obok
+  await page.click('#webOpen');
+  assert.ok((await text('#webNote')).includes('wypełnia cały'));
+  await key('Escape'); assert.ok(await page.locator('#webMenu').isHidden() && await page.locator('#light').isVisible());
+  await page.click('[data-fx="fx:frame"]'); await page.click('[data-fxkind=deckle]');
+  for (const [w, h] of [[1440, 900], [900, 600]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.click('#webOpen');
+    assert.ok((await text('#webNote')).includes('będzie przezroczyste'));
+    assert.ok(await page.evaluate(() => { const r = $('webMenu').getBoundingClientRect(), c = $('lightCopy'); return r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && c.scrollWidth <= c.clientWidth && document.elementFromPoint(r.left + 40, r.top + 30).closest('#webMenu'); }), 'menu zapisu ' + w);
+    await shot('na-strone-' + w);
+    await page.click('#lightName'); assert.ok(await page.locator('#webMenu').isHidden());
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // zapis idzie z tym, co widać, a korekta zostaje otwarta i zdjęcie się nie zmienia
+  const other = (await calls('approve')).length + (await calls('set_edits')).length;
+  await page.click('#webOpen'); await page.click('[data-side="1600"]'); await page.click('[data-web=webp]');
+  assert.ok((await text('#webSaid')).includes('Zapisuję plik WebP') && await page.locator('#lightKeep').isDisabled());
+  await page.waitForSelector('#webShow');
+  const { format, side, edit } = (await calls('export')).at(-1).args ?? (await calls('export')).at(-1);
+  assert.deepEqual([format, side, edit.effects.frame.kind, edit.effects.stain.kind, edit.effects.dust], ['webp', 1600, 'deckle', 'water', undefined]);
+  assert.ok((await text('#webSaid')).includes('Zapisano A.webp: 1600 × 1090 px, 812 kB') || (await text('#webSaid')).includes('Zapisano A.webp: 1600 × 1090 px, 813 kB'));
+  await shot('na-strone-zapisane');
+  await page.click('#webShow'); assert.equal((await calls('export_show')).length, 1);
+  // rezygnacja w oknie zapisu i błąd niczego nie psują, a rozmiar jest zapamiętany
+  await page.evaluate(() => { window.cancel = true; }); await page.click('#webOpen'); await page.click('[data-web=png]');
+  await page.waitForFunction(() => !L.wait); assert.ok(await page.locator('#webSaid').isHidden());
+  await page.evaluate(() => { window.cancel = false; window.fail = true; }); await page.click('#webOpen'); await page.click('[data-web=png]');
+  await page.waitForFunction(() => document.querySelector('#webSaid').textContent.includes('test pliku na stronę')); assert.ok(await page.locator('#webShow').isHidden());
+  await page.evaluate(() => { window.fail = false; });
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('settings')).side), 1600);
+  assert.equal((await calls('approve')).length + (await calls('set_edits')).length, other);
+  await page.click('[data-kind=lut]'); await key('Escape');
+  // plamy i nowy styl dochodzą raz do folderów ułożonych przed 0.11.0
+  assert.deepEqual(await page.evaluate(() => {
+    const had = localStorage.getItem('settings'), now = S.folders, see = change => { const o = JSON.parse(had); change(o); localStorage.setItem('settings', JSON.stringify(o)); S.folders = structuredClone(FOLDERS); recall(); return [...S.folders.fx.list, ...S.folders.lut.list].map(f => f.ids.join()); };
+    const old = [{ name: 'Moje', ids: ['fx:grain', 'fx:paper', 'fx:frame'] }], luts = [{ name: 'Moje', ids: ['film', 'mono'] }];
+    const r = [undefined, 1, 2].map(met => see(o => { o.met = met; o.folders.fx.list = old; o.folders.lut.list = luts; }));
+    localStorage.setItem('settings', had); S.folders = now; return r;
+  }), [['fx:grain,fx:paper,fx:stain,fx:frame', 'film,negative,mono'], ['fx:grain,fx:paper,fx:frame', 'film,negative,mono'], ['fx:grain,fx:paper,fx:frame', 'film,mono']]);
+}
+
 async function folders(page, row, drag, usual) {
   const names = () => page.locator('.fold .tab span').allTextContents(), saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('settings')).folders.lut), tall = async () => (await page.locator('#looks').boundingBox()).height;
   const before = await tall();
   // zwinięty folder pokazuje zawartość na jednym kafelku i nie rusza wysokości paska
   await page.click('.fold[data-n="1"] .tab [data-fold]');
-  assert.deepEqual([await row(), await page.locator('.pile').count(), await page.locator('.pile [data-at]').count(), await tall()], [['', 'warm', 'retro', 'cool', 'faded', 'mono'], 1, 3, before]);
+  assert.deepEqual([await row(), await page.locator('.pile').count(), await page.locator('.pile [data-at]').count(), await tall()], [['', 'warm', 'retro', 'cool', 'faded', 'mono'], 1, 4, before]);
   assert.equal((await saved()).list[1].shut, true);
   // kafelek upuszczony na zwinięty folder trafia do środka, a w otwartym staje tam, gdzie kreska
   await drag('[data-look=warm]', '.pile');
-  assert.deepEqual((await saved()).list.map(f => f.ids.length), [1, 4, 3]);
+  assert.deepEqual((await saved()).list.map(f => f.ids.length), [1, 5, 3]);
   await page.click('.pile');
-  assert.deepEqual(await row(), ['', 'retro', 'film', 'portrait', 'bold', 'warm', 'cool', 'faded', 'mono']);
+  assert.deepEqual(await row(), ['', 'retro', 'film', 'negative', 'portrait', 'bold', 'warm', 'cool', 'faded', 'mono']);
   await drag('[data-look=warm]', '[data-look=retro]', -20);
   assert.deepEqual([await row(), await page.evaluate(() => L.c.style)], [usual, '']);
   await drag('.fold[data-n="2"] .tab [data-fold]', '.fold[data-n="0"]', -60);
@@ -563,7 +616,7 @@ async function extras(browser) {
       }
       if (method === 'frame') return { crop: { angle: -2, x: 0, y: 0, w: .9, h: .9 }, faces: 3, kept: args.ratio === 1 ? 2 : 3 };
       if (method === 'light_plan') { if (window.slow) await new Promise(r => setTimeout(r, 150)); const e = args.exposure ?? .5, v = t => t.own ?? { plain: 0, keep: -.4, auto: .3 }[t]; return { exposure: e, faces: 2, light: { exposure: e, highlights: v(args.tones.highlights), shadows: v(args.tones.shadows) } }; }
-      if (method === 'color_styles') return ['', 'warm', 'retro', 'film', 'portrait', 'bold', 'cool', 'faded', 'mono', ...(window.luts ?? [])];
+      if (method === 'color_styles') return ['', 'warm', 'retro', 'film', 'negative', 'portrait', 'bold', 'cool', 'faded', 'mono', ...(window.luts ?? [])];
       if (method === 'preset_list') return { effects: window.ownFx ?? [], presets: window.ownPresets ?? [] };
       if (method === 'preset_use') return { ...window.ownPresets.find(p => p.name === args.name), lut: null };
       if (method === 'preset_save') {
@@ -574,13 +627,14 @@ async function extras(browser) {
       if (method === 'preset_remove') { window.binned = window.ownPresets; window.ownPresets = []; return null; }
       if (method === 'preset_undo') { window.ownPresets = window.binned; return args.name; }
       if (method === 'color_sheet' || method === 'look_sheet') { if (window.fail) throw new Error('test miniatur'); return new TextEncoder().encode('style').buffer; }
-      if (method === 'color_plan') return { style: '', power: 1, warm: -.2, tint: .1, contrast: 0, saturation: 0, clarity: 0, vignette: 0 };
+      if (method === 'color_plan') return { style: '', power: 1, warm: -.2, tint: .1, red: 0, blue: 0, contrast: 0, saturation: 0, clarity: 0, vignette: 0 };
       if (method === 'look_load') { window.luts = ['lut:Kodak <2383>']; return { styles: window.luts, effects: [], presets: [], errors: ['zly.cube: Plik LUT jest niepełny albo uszkodzony.'] }; }
       if (method === 'lut_remove') { window.luts = []; return null; }
       if (method === 'lut_undo') { if (window.fail) throw new Error('test cofania'); window.luts = [args.style]; return args.style; }
       if (method === 'light_view' && args.color.style === 'faded') { await new Promise(r => setTimeout(r, 60)); throw new Error('test zepsutego stylu'); }
       if (method === 'light_part') { const at = args.at.map((v, i) => Math.round(v * [6000, 4000][i] - args.size[i] / 2)), head = [...at.map(v => Math.max(0, v)), ...args.size, 6000, 4000]; return new Uint8Array(new Uint32Array(head).buffer).buffer; }
       if (method === 'steps') return window.past ?? [];
+      if (method === 'export') { if (window.fail) throw new Error('test pliku na stronę'); await new Promise(r => setTimeout(r, 80)); return window.cancel ? null : { name: 'A.' + args.format, bytes: 812345, size: [1600, 1090] }; }
       if (method === 'keep_steps') { window.past = args.steps; return null; }
       if (method === 'light_view') return new TextEncoder().encode('obraz').buffer;
       if (method === 'set_edits') { if (window.fail) throw new Error('test zapisu poprawki'); return null; }
@@ -862,19 +916,22 @@ async function extras(browser) {
   assert.ok(await page.locator('#looks').isHidden() && await page.locator('#color-warm').isHidden());
   await page.click('#lightTabs [data-tab=color]');
   assert.ok(await page.locator('#looks').isVisible() && await page.locator('#light-exposure').isHidden() && await page.locator('#color-power').isDisabled());
-  await page.waitForFunction(() => L.tiles.size === 9 && [...document.querySelectorAll('#looks [data-at]')].every(s => s.style.background.includes('blob:')));
+  await page.waitForFunction(() => L.tiles.size === 10 && [...document.querySelectorAll('#looks [data-at]')].every(s => s.style.background.includes('blob:')));
   assert.deepEqual((await calls('color_sheet')).at(-1).light, { exposure: .8, highlights: -.4, shadows: -.2 });
   await page.click('[data-look=warm]');
   assert.deepEqual([await text('#colorPick'), await page.locator('#lookTiles [aria-pressed=true]').count(), await page.locator('#color-power').isEnabled()], ['Ciepły', 1, true]);
   await slide('color-power', .6); await slide('color-tint', -.25);
-  assert.deepEqual([await text('#color-power-text'), await text('#color-tint-text')], ['60%', '−25']);
+  // R i B chodzą po całych krokach, jak w aparacie
+  await slide('color-red', 3); await slide('color-blue', -4.4);
+  assert.deepEqual(await page.evaluate(() => [L.c.red, L.c.blue]), [3, -4]);
+  assert.deepEqual([await text('#color-power-text'), await text('#color-tint-text'), await text('#color-red-text'), await text('#color-blue-text')], ['60%', '−25', '+3', '−4']);
   // dwa rzadsze suwaki są pod „Więcej”, a program pamięta, że je pokazano
   assert.ok(await page.locator('#color-clarity').isHidden() && await page.locator('#color-vignette').isHidden());
   await page.click('#colorMore');
   await slide('color-clarity', .4); await slide('color-vignette', .3);
   assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem('settings')).more));
   await page.waitForFunction(() => !L.busy);
-  assert.deepEqual((await calls('light_view')).at(-1).color, { style: 'warm', power: .6, warm: 0, tint: -.25, contrast: 0, saturation: 0, clarity: .4, vignette: .3 });
+  assert.deepEqual((await calls('light_view')).at(-1).color, { style: 'warm', power: .6, warm: 0, tint: -.25, red: 3, blue: -4, contrast: 0, saturation: 0, clarity: .4, vignette: .3 });
   // w ruchu suwaka mały podgląd, a po chwili pełny
   await page.waitForFunction(() => { const v = window.calls.filter(c => c.method === 'light_view'); return v.some(c => c.args.quick) && !v.at(-1).args.quick; });
   if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/color.png' });
@@ -885,14 +942,14 @@ async function extras(browser) {
   assert.equal(await page.evaluate(() => L.c.clarity), 0);
   // własny LUT od razu działa, błędny plik mówi dlaczego, a usunięty wraca do zdjęcia bez stylu
   await page.click('#lookLoad');
-  await page.waitForFunction(() => L.c.style === 'lut:Kodak <2383>' && !L.wait && L.tiles.size === 10);
+  await page.waitForFunction(() => L.c.style === 'lut:Kodak <2383>' && !L.wait && L.tiles.size === 11);
   assert.ok((await text('#colorAbout')).includes('zly.cube') && await text('#colorPick') === 'Kodak <2383>');
   await page.hover('[data-look^="lut:"]');
   await page.click('[data-forget]');
-  await page.waitForFunction(() => L.c.style === '' && document.querySelectorAll('#looks [data-look]').length === 9);
+  await page.waitForFunction(() => L.c.style === '' && document.querySelectorAll('#looks [data-look]').length === 10);
   assert.equal((await calls('lut_remove')).at(-1).style, 'lut:Kodak <2383>');
   // usunięcie można przez chwilę cofnąć, przyciskiem albo Ctrl+Z, i wraca też wybór stylu
-  const back = () => page.waitForFunction(() => L.c.style === 'lut:Kodak <2383>' && document.querySelectorAll('#looks [data-look]').length === 10);
+  const back = () => page.waitForFunction(() => L.c.style === 'lut:Kodak <2383>' && document.querySelectorAll('#looks [data-look]').length === 11);
   assert.equal(await text('#lutGone span'), 'Styl „Kodak <2383>” jest w Koszu');
   if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/undo.png' });
   // nieudane cofnięcie można powtórzyć
@@ -969,7 +1026,7 @@ async function extras(browser) {
     if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/przeciaganie.png' });
     await page.mouse.up();
   };
-  const usual = ['', 'warm', 'retro', 'film', 'portrait', 'bold', 'cool', 'faded', 'mono'];
+  const usual = ['', 'warm', 'retro', 'film', 'negative', 'portrait', 'bold', 'cool', 'faded', 'mono'];
   await page.waitForFunction(() => L.looks);
   assert.deepEqual([await row(), await page.locator('.fold .tab span').allTextContents()], [usual, ['Ciepłe', 'Naturalne', 'Stonowane']]);
   await folders(page, row, drag, usual);
@@ -977,7 +1034,7 @@ async function extras(browser) {
   assert.equal(await page.locator('.fold').count(), 0);
   assert.deepEqual(await row(), usual);
   await drag('[data-look=mono]', '[data-look=retro]', -20);
-  assert.deepEqual([await row(), await page.evaluate(() => L.c.style)], [['', 'warm', 'mono', 'retro', 'film', 'portrait', 'bold', 'cool', 'faded'], '']);
+  assert.deepEqual([await row(), await page.evaluate(() => L.c.style)], [['', 'warm', 'mono', 'retro', 'film', 'negative', 'portrait', 'bold', 'cool', 'faded'], '']);
   // „Bez stylu” zostaje pierwszy, także gdy kafelek wyjedzie poza pasek
   await drag('[data-look=film]', '[data-look=""]', -60);
   assert.deepEqual((await row()).slice(0, 3), ['', 'film', 'warm']);
@@ -997,7 +1054,7 @@ async function extras(browser) {
   // efekty: klik włącza i pokazuje suwaki, a ptaszek wyłącza bez utraty ustawień
   const shown = async () => { await page.waitForTimeout(200); await page.waitForFunction(() => !L.busy); return (await calls('light_view')).at(-1).effects; };
   await page.click('[data-kind=fx]');
-  assert.deepEqual([await page.locator('[data-fx]').count(), await page.locator('#colorLut').isHidden(), await page.locator('#lightAuto').isHidden()], [7, true, true]);
+  assert.deepEqual([await page.locator('[data-fx]').count(), await page.locator('#colorLut').isHidden(), await page.locator('#lightAuto').isHidden()], [8, true, true]);
   await page.waitForFunction(() => [...document.querySelectorAll('#lookTiles [data-at]')].every(s => s.style.background.includes('blob:')));
   await page.click('[data-fx="fx:grain"]');
   await slide('fx-amount', .8); await page.click('[data-fxkind=coarse]');
@@ -1057,6 +1114,7 @@ async function extras(browser) {
   await key('Enter'); await page.waitForSelector('#light', { state: 'hidden' });
   assert.ok(!await page.evaluate(() => S.edits[0]?.effects));
   await history(page, key, slide);
+  await onTheWeb(page, { key, text, calls, slide });
   // pytajnik przy ocenie tłumaczy miarę i mówi o tym zdjęciu, a skróty klawiszowe pod oknem nie działają
   await page.evaluate(() => { S.use.comp = true; S.pattern = 'thirds'; render(); });
   await page.locator('[data-tell=comp]').first().click();

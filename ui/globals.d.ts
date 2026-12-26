@@ -26,7 +26,7 @@ interface Event { shiftKey: any; deltaY: any; deltaX: any }
 type SelectionState = Partial<Record<
   'act' | 'asked' | 'back' | 'caps' | 'charts' | 'cur' | 'dirty' | 'edits' | 'failed' | 'folders' | 'front' | 'full' | 'gone' | 'grouped' | 'groups' | 'help' | 'hist' |
   'info' | 'keyNote' | 'keys' | 'legacy' | 'level' | 'lib' | 'low' | 'marks' | 'more' | 'note' | 'only' | 'order' | 'other' | 'over' | 'pairs' | 'pattern' | 'pre' |
-  'ratio' | 'restorable' | 'root' | 'series' | 'session' | 'shelf' | 'shots' | 'show' | 'skip' | 'solo' | 'sort' | 'tones' | 'turn' | 'updates' | 'use' |
+  'ratio' | 'restorable' | 'root' | 'series' | 'session' | 'shelf' | 'side' | 'shots' | 'show' | 'skip' | 'solo' | 'sort' | 'tones' | 'turn' | 'updates' | 'use' |
   'version' | 'view' | 'win' | 'zoom', any>>;
 
 /** Stan biblioteki, `B`. */

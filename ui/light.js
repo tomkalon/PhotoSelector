@@ -7,13 +7,14 @@ const TONES = {
 };
 const FLAT = { exposure: 0, highlights: 0, shadows: 0 };
 /** Kolor bez zmian. */
-const DULL = { style: '', power: 1, warm: 0, tint: 0, contrast: 0, saturation: 0, clarity: 0, vignette: 0 };
+const DULL = { style: '', power: 1, warm: 0, tint: 0, red: 0, blue: 0, contrast: 0, saturation: 0, clarity: 0, vignette: 0 };
 /** Style od ciepłych, przez neutralne i chłodne, do czarno-białego, żeby podobne były obok siebie. */
 const LOOKS = {
   '': ['Bez stylu', 'Kolory tak, jak zapisał je aparat.'],
   warm: ['Ciepły', 'Złote światło. Dobry na wieczór i wnętrza.'],
   retro: ['Retro', 'Bursztynowe światła, brązowe cienie i oliwkowa zieleń.'],
   film: ['Klisza', 'Lekko przygaszone barwy i cieplejsze światła, jak na odbitce.'],
+  negative: ['Negatyw 90', 'Szmaragdowa zieleń, twardy kontrast i neutralne szarości, jak z amatorskiej kliszy.'],
   portrait: ['Portret', 'Jaśniejsza, równa skóra i spokojniejsze tło.'],
   bold: ['Wyrazisty', 'Mocniejszy kontrast i pełniejsze kolory.'],
   cool: ['Chłodny', 'Czyste, chłodne światło. Dobry na zimę i miasto.'],
@@ -23,6 +24,7 @@ const LOOKS = {
 /** Suwaki koloru: [nazwa, podpowiedź, czy pod „Więcej”]. */
 const HUES = {
   power: ['Siła stylu', 'Jak mocno widać wybrany styl'], warm: ['Ciepło', 'W lewo chłodniej, w prawo cieplej'], tint: ['Odcień', 'W lewo bardziej zielono, w prawo bardziej różowo'],
+  red: ['Czerwony (R)', 'Przesunięcie balansu bieli jak w Fuji: w prawo czerwony, w lewo cyjan'], blue: ['Niebieski (B)', 'Przesunięcie balansu bieli jak w Fuji: w prawo niebieski, w lewo żółty'],
   contrast: ['Kontrast', 'Różnica między jasnymi i ciemnymi miejscami'], saturation: ['Nasycenie', 'Mocne kolory zmieniają się słabiej'],
   clarity: ['Klarowność', 'W prawo wyraźniejsze szczegóły, w lewo miękkie zdjęcie', true], vignette: ['Winieta', 'W prawo ciemniejsze rogi, w lewo jaśniejsze', true],
 };
@@ -31,6 +33,9 @@ let L = null;
 
 const sign = v => v > 0 ? '+' : v < 0 ? '−' : '';
 const percent = v => sign(v) + Math.round(Math.abs(v) * 100);
+/** Czerwień i błękit mają kroki od −9 do 9, tak jak w aparacie. */
+const isShift = k => k === 'red' || k === 'blue';
+const hueText = (k, v) => k === 'power' ? Math.round(v * 100) + '%' : isShift(k) ? sign(v) + Math.abs(v) : percent(v);
 const lookName = id => LOOKS[id]?.[0] ?? id.slice(4);
 /** Styl z siłą zero i zerowe suwaki to zdjęcie bez zmian. */
 const dull = c => (!c.style || !c.power) && Object.keys(DULL).every(k => k === 'style' || k === 'power' || !c[k]);
@@ -60,6 +65,7 @@ function drawLight() {
   $('lightSaid').textContent = L.said;
   const m = patternOf(), mine = m && key(L.id) === m.key;
   $('lightCopy').disabled = $('lightOver').disabled = L.wait || emptyEdit(lightEdit());
+  drawWeb();
   // zdjęcie z poprawką można też przywrócić do stanu z pliku
   $('lightKeep').disabled = L.wait || untouched() && !hasLook(S.edits[L.id]);
   $('lightPattern').textContent = mine ? 'Popraw wzór' : 'Ustaw jako wzór';
@@ -78,7 +84,7 @@ function drawColor() {
   $('colorAbout').classList.toggle('dim', !L.said);
   for (const k in HUES) {
     $('color-' + k).value = L.c[k];
-    $('color-' + k + '-text').textContent = k === 'power' ? Math.round(L.c.power * 100) + '%' : percent(L.c[k]);
+    $('color-' + k + '-text').textContent = hueText(k, L.c[k]);
   }
   $('color-power').disabled = !L.c.style;
   put($('colorMore'), (S.more ? 'Mniej' : 'Więcej') + icon('chevron'));
@@ -274,7 +280,7 @@ function openLight(id, tab = 'light', look = S.edits[id]) {
   // zdjęcie, które ma już poprawkę, otwiera się z jej ustawieniami
   const old = hasLook(look) ? look : null, v = { ...FLAT, ...old?.light }, c = { ...DULL, ...old?.color };
   const own = k => v[k] ? 'own' : 'plain';
-  L = { id, tab, v, c, fx: fxState(old?.effects), seed: old?.effects?.seed ?? seedOf(id), kind: S.shelf, pick: null, preset: null, strength: 1, own: { effects: [], presets: [] }, start: '', tones: old ? { highlights: own('highlights'), shadows: own('shadows') } : { ...S.tones }, hues: 0, sheets: 0, tiles: new Map(), ev: v.exposure, hand: { highlights: v.highlights, shadows: v.shadows }, said: '', seq: 0, src: null, original: url('cview', id), zoom: null, parts: {}, steps: [], step: 0, shots: new Map(), why: '' };
+  L = { id, tab, v, c, web: false, webSaid: '', webDone: false, fx: fxState(old?.effects), seed: old?.effects?.seed ?? seedOf(id), kind: S.shelf, pick: null, preset: null, strength: 1, own: { effects: [], presets: [] }, start: '', tones: old ? { highlights: own('highlights'), shadows: own('shadows') } : { ...S.tones }, hues: 0, sheets: 0, tiles: new Map(), ev: v.exposure, hand: { highlights: v.highlights, shadows: v.shadows }, said: '', seq: 0, src: null, original: url('cview', id), zoom: null, parts: {}, steps: [], step: 0, shots: new Map(), why: '' };
   L.start = JSON.stringify([v, looked()]);
   startPast(old);
   readOwn().then(() => L?.id === id && L.kind !== 'lut' && drawSheet());
@@ -300,6 +306,34 @@ function closeLight() {
   $('light').hidden = true;
   $('lightPhoto').removeAttribute('src');
   render();
+}
+/** Plik na stronę: WebP albo PNG, przezroczysty tam, gdzie odbitki już nie ma. */
+function drawWeb() {
+  const e = /** @type {any} */ (looked().effects), holes = e?.chips?.amount > 0 || ['deckle', 'instant'].includes(e?.frame?.kind);
+  $('webOpen').disabled = L.wait;
+  $('webOpen').setAttribute('aria-expanded', L.web);
+  $('webMenu').hidden = !L.web;
+  $('webNote').textContent = holes ? 'Na podglądzie tło jest białe, a w pliku będzie przezroczyste.' : 'Teraz zdjęcie wypełnia cały prostokąt. Przezroczyste miejsca dają: wykruszone brzegi oraz ramka ząbkowana i natychmiastowa.';
+  for (const b of $('webMenu').querySelectorAll('[data-side]')) b.setAttribute('aria-pressed', +b.dataset.side === S.side);
+  $('webSaid').hidden = !L.webSaid; $('webSaid').firstElementChild.textContent = L.webSaid; $('webShow').hidden = !L.webDone;
+}
+function openWeb(on) { L.web = on; if (on) { L.webSaid = ''; L.webDone = false; } drawWeb(); }
+/** Zapisuje plik tam, gdzie wskaże użytkownik. Korekta zostaje otwarta, a zdjęcie i ustawienia się nie zmieniają. */
+async function saveWeb(format) {
+  if (L.wait) return;
+  const mine = L;
+  Object.assign(L, { wait: true, web: false, webDone: false, webSaid: `Zapisuję plik ${format === 'png' ? 'PNG' : 'WebP'}…` }); drawLight();
+  try {
+    await L.planned;
+    if (L !== mine) return;
+    const r = await invoke('export', { turn: S.turn, id: L.id, edit: lightEdit(), format, side: S.side });
+    Object.assign(mine, r ? { webDone: true, webSaid: `Zapisano ${r.name}: ${r.size.join(' × ')} px, ${mb(r.bytes)}` } : { webSaid: '' });
+  } catch (e) {
+    report('plik na stronę: ' + e);
+    mine.webSaid = String(e?.message ?? e);
+  }
+  mine.wait = false;
+  if (L === mine) { drawLight(); if (mine.webDone) $('webShow').focus(); }
 }
 /** `over`: „keep” zostawia poprawkę do zatwierdzenia, `true` nadpisuje plik, `false` zapisuje kopię. */
 async function saveLight(over) {
@@ -357,7 +391,7 @@ const holdLight = on => { if (L && !!L.hold !== on) { L.hold = on; drawLight(); 
 
 for (const rest of [false, true]) {
   put($(rest ? 'colorRest' : 'colorSlides'), Object.entries(HUES).filter(([, h]) => !!h[2] === rest).map(([k, [name, tip]]) => `<div class="slide" title="${tip}. Dwa kliknięcia wracają do początku."><label for="color-${k}"><span>${name}</span><b id="color-${k}-text"></b></label>
-    <input id="color-${k}" type="range" min="${k === 'power' ? 0 : -1}" max="1" step="0.01"></div>`).join(''));
+    <input id="color-${k}" type="range" min="${k === 'power' ? 0 : isShift(k) ? -9 : -1}" max="${isShift(k) ? 9 : 1}" step="${isShift(k) ? 1 : .01}"></div>`).join(''));
 }
 $('light').addEventListener('input', e => {
   if (!L || L.wait) return;
@@ -383,6 +417,10 @@ $('light').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !L || L.wait) return;
   // po kliknięciu myszą spacja i Enter mają znów dotyczyć całego okna, a nie przycisku
   if (e.detail) b.blur();
+  if (b.id === 'webOpen') return openWeb(!L.web);
+  if ('side' in b.dataset) { S.side = +b.dataset.side; remember(); return drawWeb(); }
+  if (b.dataset.web) return saveWeb(b.dataset.web);
+  if (b.id === 'webShow') return invoke('export_show').catch(x => { L.webSaid = String(x); L.webDone = false; drawWeb(); });
   if ('mode' in b.dataset) {
     const k = b.parentNode.dataset.tone;
     // suwak zaczyna od tego, co widać, więc przejście na „Ręcznie” nie zmienia zdjęcia
@@ -410,6 +448,8 @@ $('light').addEventListener('click', e => {
   else if (b.id === 'pastOpen') openPast();
   else if (b.id === 'lightCancel') closeLight();
 });
+// klik obok zamyka menu zapisu na stronę
+document.addEventListener('pointerdown', e => { if (L?.web && !e.target.closest('#webMenu,#webOpen')) openWeb(false); });
 $('lightHold').addEventListener('pointerdown', e => { e.currentTarget.setPointerCapture(e.pointerId); holdLight(true); });
 for (const t of ['pointerup', 'pointercancel']) $('lightHold').addEventListener(t, () => holdLight(false));
 document.addEventListener('keydown', e => {
@@ -423,7 +463,7 @@ document.addEventListener('keydown', e => {
     return back && L.gone ? undoLut() : back ? undoStep() : redoStep();
   }
   if (L.wait || $('past').open || e.ctrlKey || e.altKey || e.metaKey) return;
-  const k = e.key.toLowerCase(), act = { escape: () => L.zoom ? zoomTo(0) : closeLight(), [S.keys.zoom]: zoomKey, enter: () => saveLight('keep'), a: autoLight, ' ': () => holdLight(true), [S.keys.light]: () => showTab('light'), [S.keys.color]: () => showTab('color') }[k];
+  const k = e.key.toLowerCase(), act = { escape: () => L.web ? openWeb(false) : L.zoom ? zoomTo(0) : closeLight(), [S.keys.zoom]: zoomKey, enter: () => saveLight('keep'), a: autoLight, ' ': () => holdLight(true), [S.keys.light]: () => showTab('light'), [S.keys.color]: () => showTab('color') }[k];
   // strzałki przypisane do skrótów nie zabierają ich suwakom
   if (!act || k.startsWith('arrow') && e.target.tagName === 'INPUT' || k === 'enter' && e.target.closest('button') || k === ' ' && e.target.closest('button:not(#lightHold)')) return;
   e.preventDefault(); if (!e.repeat) act();

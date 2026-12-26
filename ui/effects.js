@@ -7,11 +7,12 @@
 const FX = {
   grain: { name: 'Ziarno', about: 'Jak na kliszy: najmocniejsze w średnich tonach, słabsze w bieli i czerni.', kinds: { fine: 'Drobne', classic: 'Klasyczne', coarse: 'Grube', colour: 'Kolorowe', emulsion: 'Popękana emulsja' }, sliders: [['amount', 'Ilość'], ['size', 'Wielkość']], start: { kind: 'classic', amount: .5, size: .4 }, zoom: 3.3 },
   paper: { name: 'Stara kartka', about: 'Odbitka, która przeleżała lata w szufladzie. Obejmuje też ramkę.', sliders: [['yellow', 'Pożółknięcie'], ['texture', 'Plamy i faktura'], ['wear', 'Zagięcia i przetarcia']], random: true, start: { yellow: .6, texture: .5, wear: .45 } },
+  stain: { name: 'Brud i plamy', about: 'Zacieki po wodzie i drobne rdzawe plamki, jak piasek. Leżą też na ramce.', kinds: { mixed: 'Mieszane', water: 'Zacieki', rust: 'Piasek' }, sliders: [['amount', 'Ilość'], ['size', 'Wielkość'], ['power', 'Siła']], random: true, start: { kind: 'mixed', amount: .5, size: .5, power: .6 } },
   chips: { name: 'Wykruszone brzegi', about: 'Emulsja odpada od brzegów, a rogi ciemnieją. Każde zdjęcie dostaje inny kształt.', sliders: [['amount', 'Wykruszenie'], ['size', 'Jak głęboko'], ['dark', 'Ciemne brzegi']], random: true, start: { amount: .55, size: .4, dark: .5 } },
   frame: { name: 'Ramka', about: 'Dokładana na zewnątrz, więc nie zasłania zdjęcia. Plik robi się trochę większy.', kinds: { print: 'Odbitka', instant: 'Natychmiastowa', deckle: 'Ząbkowana', film: 'Klisza' }, colors: { white: 'Biała', cream: 'Kremowa', black: 'Czarna' }, sliders: [['width', 'Szerokość']], start: { kind: 'print', color: 'white', width: .45 } },
   leak: { name: 'Zacieki światła', about: 'Światło, które wpadło do aparatu. Każde zdjęcie dostaje własny układ.', kinds: { orange: 'Pomarańcz', red: 'Czerwień', gold: 'Złoto' }, sliders: [['amount', 'Siła'], ['size', 'Szerokość']], random: true, start: { kind: 'orange', amount: .6, size: .5 } },
   glow: { name: 'Poświata', about: 'Jasne miejsca lekko się rozlewają. Filmowa ma czerwoną obwódkę, miękka działa jak filtr mgiełkowy.', kinds: { film: 'Filmowa', soft: 'Miękka' }, sliders: [['amount', 'Siła'], ['size', 'Zasięg']], start: { kind: 'film', amount: .55, size: .4 } },
-  dust: { name: 'Kurz i rysy', about: 'Pyłki, włoski i rysy ze skanowanego negatywu.', kinds: { dust: 'Kurz', scratch: 'Rysy', both: 'Oba' }, sliders: [['amount', 'Ilość']], random: true, start: { kind: 'both', amount: .45 }, zoom: 1.8 },
+  dust: { name: 'Kurz i rysy', about: 'Pyłki, włoski i rysy ze skanowanego negatywu.', kinds: { dust: 'Kurz', scratch: 'Rysy', both: 'Oba' }, sliders: [['amount', 'Ilość'], ['size', 'Wielkość']], random: true, start: { kind: 'both', amount: .45, size: .5 }, zoom: 1.8 },
 };
 /** Gotowe presety: skrót, nazwa, opis, kolor i efekty, od ciepłych do czarno-białych. Światła zdjęcia żaden z nich nie zmienia. */
 const PRESETS = Object.fromEntries(/** @type {[string, string, string, object, object][]} */ ([
@@ -41,10 +42,10 @@ const active = () => Object.keys(FX).filter(k => L.fx[k]?.on);
 const looked = () => lookOf(L);
 function lookOf({ strength: k, c: color, fx: all, seed }) {
   const c = { ...color }, fx = {};
-  if (k < 1) for (const n in DULL) if (n !== 'style' && (n !== 'power' || c.style)) c[n] = near(c[n] * k);
+  if (k < 1) for (const n in DULL) if (n !== 'style' && (n !== 'power' || c.style)) c[n] = isShift(n) ? Math.round(c[n] * k) : near(c[n] * k);
   if (k > 0) for (const n of Object.keys(FX).filter(n => all[n]?.on)) {
     const { on: _, ...e } = all[n];
-    if (k < 1 && n !== 'frame') for (const a of ['amount', 'yellow', 'texture', 'wear', 'dark']) if (a in e) e[a] = near(e[a] * k);
+    if (k < 1 && n !== 'frame') for (const a of n === 'stain' ? ['power'] : ['amount', 'yellow', 'texture', 'wear', 'dark']) if (a in e) e[a] = near(e[a] * k);
     fx[n] = e;
   }
   return { color: c, effects: Object.keys(fx).length ? { seed, ...fx } : undefined };

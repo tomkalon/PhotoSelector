@@ -935,6 +935,8 @@ fn main() {
             edits::keep_steps,
             edits::set_edits,
             edits::edit_view,
+            edits::export,
+            edits::export_show,
             edits::match_plan,
             edits::approve,
             edits::approve_state,

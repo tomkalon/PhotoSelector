@@ -1,13 +1,16 @@
-//! Efekty na zdjęciu: ziarno, stara kartka, wykruszone brzegi, ramka, zacieki światła, poświata, kurz i rysy.
+//! Efekty na zdjęciu: ziarno, stara kartka, brud i plamy, wykruszone brzegi, ramka, zacieki światła, poświata, kurz i rysy.
 //!
 //! Wszystko liczy się z ustawień i z numeru układu, bez żadnych obrazków. Wymiary są względne, więc podgląd i pełny
 //! plik wyglądają tak samo, a ten sam numer zawsze daje ten sam układ.
 use crate::analyze::shrink_rgb_fast;
 use crate::light::{Around, blur, luma, step};
-use image::RgbImage;
+use image::{RgbImage, RgbaImage};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
+
+mod stain;
+use stain::Stains;
 
 /// Rodzaj z krótką nazwą w pliku.
 macro_rules! kinds {
@@ -24,6 +27,16 @@ kinds! {
     LeakKind { Orange, Red, Gold }
     GlowKind { Film, Soft }
     DustKind { Both, Dust, Scratch }
+}
+/// Odciski i smugi były tylko w próbnej wersji. Zapisane z nimi ustawienia nadal się wczytują.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StainKind {
+    #[default]
+    #[serde(alias = "print", alias = "smudge")]
+    Mixed,
+    Water,
+    Rust,
 }
 
 /// Ustawienia efektu. Wszystkie suwaki od 0 do 1, a `layout` to kolejny losowy układ.
@@ -42,10 +55,11 @@ effects! {
     Frame { kind: FrameKind = FrameKind::Print, color: FrameColor = FrameColor::White, width: f32 = 0.45 }
     Leak { kind: LeakKind = LeakKind::Orange, amount: f32 = 0.6, size: f32 = 0.5, layout: u32 = 0 }
     Glow { kind: GlowKind = GlowKind::Film, amount: f32 = 0.55, size: f32 = 0.4 }
-    Dust { kind: DustKind = DustKind::Both, amount: f32 = 0.45, layout: u32 = 0 }
+    Dust { kind: DustKind = DustKind::Both, amount: f32 = 0.45, size: f32 = 0.5, layout: u32 = 0 }
+    Stain { kind: StainKind = StainKind::Mixed, amount: f32 = 0.5, size: f32 = 0.5, power: f32 = 0.6, layout: u32 = 0 }
 }
 
-/// Włączone efekty. Kolejność nakładania jest stała: poświata, kolor, zacieki, kurz, ziarno, ramka, kartka, brzegi.
+/// Włączone efekty. Kolejność nakładania jest stała: poświata, kolor, zacieki, kurz, ziarno, ramka, kartka, plamy, brzegi.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Effects {
@@ -65,10 +79,12 @@ pub struct Effects {
     pub glow: Option<Glow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dust: Option<Dust>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stain: Option<Stain>,
 }
 
 /// Nazwy efektów w plikach.
-pub const NAMES: [&str; 7] = ["grain", "paper", "chips", "frame", "leak", "glow", "dust"];
+pub const NAMES: [&str; 8] = ["grain", "paper", "chips", "frame", "leak", "glow", "dust", "stain"];
 
 fn hash(x: i32, y: i32, seed: u32) -> u32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ seed.wrapping_mul(0xC2B2_AE3D);
@@ -341,6 +357,8 @@ struct Dirt {
 impl Dirt {
     fn new(d: &Dust, s: Size, seed: u32) -> Self {
         let mut specks = Vec::new();
+        // w połowie suwaka jest rozmiar sprzed jego dodania
+        let big = 6.0f32.powf(d.size - 0.5);
         if d.kind != DustKind::Scratch {
             for (l, n) in [26.0f32, 11.0].into_iter().enumerate() {
                 let (cell, chance) = (s.long / n, d.amount * if l == 0 { 0.5 } else { 0.42 });
@@ -351,8 +369,10 @@ impl Dirt {
                             continue;
                         }
                         let at = [(i as f32 + r(2)) * cell, (j as f32 + r(3)) * cell];
-                        let size = if l == 0 { 0.028 } else { 0.012 } * (0.4 + 1.4 * r(4) * r(5)) * cell;
-                        let hair = (l == 1).then(|| ((r(8) * std::f32::consts::TAU).sin_cos().into(), (r(9) - 0.5) * 3.5 / cell, (0.12 + 0.24 * r(10)) * cell));
+                        let size = if l == 0 { 0.028 } else { 0.012 } * (0.4 + 1.4 * r(4) * r(5)) * cell * big;
+                        let hair = (l == 1).then(|| {
+                            ((r(8) * std::f32::consts::TAU).sin_cos().into(), (r(9) - 0.5) * 3.5 / cell / big.sqrt(), (0.12 + 0.24 * r(10)) * cell * big.sqrt())
+                        });
                         let room = hair.map_or(size + 0.05 * cell, |(_, _, half)| half * 1.4) + 2.0;
                         specks.push(Speck {
                             from: at.map(|v| v - room),
@@ -377,7 +397,7 @@ impl Dirt {
                     at: r(51) * s.short,
                     from: from * s.long,
                     to: (from + 0.25 + 0.75 * r(54)) * s.long,
-                    w: (0.000_35 + 0.0007 * r(55)) * s.short,
+                    w: (0.000_35 + 0.0007 * r(55)) * s.short * big,
                     drift: Wave::new(3.0 / s.long, 0.0, n, 0.004 * s.short),
                     gaps: Wave::new(60.0 / s.long, 0.0, n + 20, 1.0),
                 }
@@ -441,6 +461,7 @@ struct Sheet {
     h: f32,
     short: f32,
     paper: Option<Aged>,
+    stains: Option<Stains>,
     chips: Option<Crumbs>,
 }
 struct Aged {
@@ -529,17 +550,20 @@ impl Sheet {
                 corner: (0.02 + 0.05 * p.amount) * short,
             }
         });
-        Self { w, h, short, paper, chips }
+        let stains = e.stain.filter(|s| s.amount > 0.0 && s.power > 0.0).map(|s| Stains::new(&s, w, h, mixed(e.seed, s.layout, 7)));
+        Self { w, h, short, paper, stains, chips }
     }
 
-    fn put(&self, c: &mut [f32; 3], x: f32, y: f32) {
+    /// Zwraca, ile papieru zostało: 1 to całość, a 0 dziura po wykruszeniu. Z `clear` dziura nie dostaje koloru papieru.
+    fn put(&self, c: &mut [f32; 3], stains: &stain::Row, x: f32, y: f32, clear: bool) -> f32 {
         let (ex, ey) = (x.min(self.w - x), y.min(self.h - y));
         if let Some(a) = &self.paper {
             a.put(c, x, y, ex, ey, self.short);
         }
-        if let Some(k) = &self.chips {
-            k.put(c, x, y, ex, ey);
+        if let Some(s) = &self.stains {
+            s.put(c, stains, x, y);
         }
+        self.chips.as_ref().map_or(1.0, |k| k.put(c, x, y, ex, ey, clear))
     }
 }
 
@@ -598,12 +622,13 @@ impl Aged {
 }
 
 impl Crumbs {
-    fn put(&self, c: &mut [f32; 3], x: f32, y: f32, ex: f32, ey: f32) {
+    fn put(&self, c: &mut [f32; 3], x: f32, y: f32, ex: f32, ey: f32, clear: bool) -> f32 {
         // rogi kruszą się pierwsze, więc odległość liczymy od zaokrąglonego kształtu
         let r = self.corner;
         let near = if ex < r && ey < r { r - (r - ex).hypot(r - ey) } else { ex.min(ey) };
+        let mut left = 1.0;
         if near > self.deep * 5.0 {
-            return;
+            return left;
         }
         let d = near / self.deep;
         if self.p.dark > 0.0 {
@@ -613,17 +638,20 @@ impl Crumbs {
             *c = [c[0] * (1.0 - 0.91 * k), c[1] * (1.0 - k), c[2] * (1.0 - 1.07 * k)];
         }
         if self.p.amount == 0.0 {
-            return;
+            return left;
         }
         // okruchy leżą skupiskami i rzedną w stronę środka
         let rare = 1.05 + 0.42 * d.max(0.0) + 0.55 * (1.0 - self.p.amount);
         let crumb = self.grit.at(x, y);
         if crumb + 0.75 > rare {
             let m = step(rare, rare + 0.3, crumb + 0.55 * self.heaps.at(x, y));
-            *c = blend(*c, BARE, m * 0.8);
+            left -= m * 0.8;
+            if !clear {
+                *c = blend(*c, BARE, m * 0.8);
+            }
         }
         if d > 3.4 {
-            return;
+            return left;
         }
         let bits: f32 = self.bits.iter().map(|w| w.at(x, y)).sum();
         // przy samym brzegu odpada prawie wszystko, dalej tylko pojedyncze odpryski
@@ -634,9 +662,10 @@ impl Crumbs {
         // tuż przy ubytku emulsja jest przypalona
         let rim = step(hold - 0.55, hold, v) * 0.45;
         *c = c.map(|v| v * (1.0 - rim * (1.0 - m)));
-        if m > 0.0 {
+        if m > 0.0 && !clear {
             *c = blend(*c, BARE.map(|v| v * (0.97 + 0.03 * bits)), m * 0.95);
         }
+        left * (1.0 - m)
     }
 }
 
@@ -690,8 +719,9 @@ impl Effects {
         let f = self.frame.map(|e| [e.width, 0.0, 0.0]);
         let l = self.leak.map(|e| [e.amount, e.size, 0.0]);
         let w = self.glow.map(|e| [e.amount, e.size, 0.0]);
-        let d = self.dust.map(|e| [e.amount, 0.0, 0.0]);
-        [g, p, c, f, l, w, d].into_iter().flatten().flatten().all(|v| (0.0..=1.0).contains(&v))
+        let d = self.dust.map(|e| [e.amount, e.size, 0.0]);
+        let s = self.stain.map(|e| [e.amount, e.size, e.power]);
+        [g, p, c, f, l, w, d, s].into_iter().flatten().flatten().all(|v| (0.0..=1.0).contains(&v))
     }
     /// Te same efekty słabiej. Ramka zostaje, a przy sile zero nie zostaje nic.
     #[must_use]
@@ -704,6 +734,8 @@ impl Effects {
         e.leak.iter_mut().for_each(|e| e.amount *= k);
         e.glow.iter_mut().for_each(|e| e.amount *= k);
         e.dust.iter_mut().for_each(|e| e.amount *= k);
+        // słabsze plamy, a nie mniej plam, bo inaczej znikałyby skokami
+        e.stain.iter_mut().for_each(|e| e.power *= k);
         if let Some(p) = &mut e.paper {
             (p.yellow, p.texture, p.wear) = (p.yellow * k, p.texture * k, p.wear * k);
         }
@@ -814,6 +846,22 @@ impl Effects {
     /// Wycinek `area` gotowego obrazu: od lewej, od góry, szerokość i wysokość, już z ramką. `img` to potrzebna
     /// do niego część zdjęcia o rozmiarze `size`, zaczynająca się w `from`.
     fn finish_part(&self, img: &RgbImage, from: [u32; 2], size: (u32, u32), area: [u32; 4], zoom: f32) -> RgbImage {
+        RgbImage::from_raw(area[2], area[3], self.paint::<3>(img, from, size, area, zoom)).unwrap_or_default()
+    }
+    /// Jak `finish`, ale tam, gdzie odbitki już nie ma, obraz jest przezroczysty.
+    pub fn finish_clear(&self, img: &RgbImage) -> RgbaImage {
+        let (w, h) = img.dimensions();
+        let [left, top, right, low] = self.margins(w, h);
+        let (fw, fh) = (w + left + right, h + top + low);
+        RgbaImage::from_raw(fw, fh, self.paint::<4>(img, [0, 0], (w, h), [0, 0, fw, fh], 1.0)).unwrap_or_default()
+    }
+    /// Czy po tych efektach część obrazu będzie przezroczysta.
+    pub fn has_holes(&self) -> bool {
+        self.chips.is_some_and(|c| c.amount > 0.0) || self.frame.is_some_and(|f| matches!(f.kind, FrameKind::Deckle | FrameKind::Instant))
+    }
+    /// `N` to 3 dla zwykłego obrazu albo 4 z przezroczystością.
+    fn paint<const N: usize>(&self, img: &RgbImage, from: [u32; 2], size: (u32, u32), area: [u32; 4], zoom: f32) -> Vec<u8> {
+        let clear = N == 4;
         let (w, h) = size;
         let [left, top, right, low] = self.margins(w, h);
         let (fw, fh) = (w + left + right, h + top + low);
@@ -824,15 +872,16 @@ impl Effects {
         let dirt = self.dust.filter(|d| d.amount > 0.0).map(|d| Dirt::new(&d, near, mixed(self.seed, d.layout, 4)));
         let sheet = Sheet::new(self, fw as f32, fh as f32);
         let frame = self.frame.map(|f| Border::new(&f, [left, top, right, low], s, (fw as f32, fh as f32), mixed(self.seed, 0, 6)));
-        let mut out = RgbImage::new(area[2], area[3]);
-        out.as_flat_samples_mut().samples.par_chunks_exact_mut(area[2] as usize * 3).enumerate().for_each(|(row, line)| {
+        let mut out = vec![0u8; area[2] as usize * area[3] as usize * N];
+        out.par_chunks_exact_mut((area[2] as usize * N).max(1)).enumerate().for_each(|(row, line)| {
             let row = row as u32 + area[1];
             let y = row as f32 + 0.5;
             let py = y - top as f32;
             let specks = dirt.as_ref().map(|d| d.row(py)).unwrap_or_default();
+            let stains = sheet.stains.as_ref().map(|s| s.row(y)).unwrap_or_default();
             // pod zaokrąglonym rogiem ramki zdjęcie też musi być
             let inside = (top..top + h).contains(&row);
-            for (col, px) in line.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            for (col, px) in line.as_chunks_mut::<N>().0.iter_mut().enumerate() {
                 let col = col as u32 + area[0];
                 let x = col as f32 + 0.5;
                 let at = x - left as f32;
@@ -852,11 +901,15 @@ impl Effects {
                 if let Some(f) = &frame {
                     f.put(&mut c, x, y, at, py);
                 }
-                sheet.put(&mut c, x, y);
+                let mut left = sheet.put(&mut c, &stains, x, y, clear);
                 if let Some(f) = &frame {
-                    f.cut(&mut c, x, y);
+                    left *= f.cut(&mut c, x, y, clear);
                 }
-                *px = c.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+                let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                px[..3].copy_from_slice(&c.map(byte));
+                if clear {
+                    px[3] = byte(left);
+                }
             }
         });
         out
@@ -922,20 +975,29 @@ impl Border {
         }
         *c = blend(board, *c, k);
     }
-    /// Ząbkowany brzeg: poza odbitką jest biel z lekkim cieniem.
-    fn cut(&self, c: &mut [f32; 3], x: f32, y: f32) {
+    /// Ząbkowany brzeg: poza odbitką jest biel z lekkim cieniem, a z `clear` nic. Zwraca, ile odbitki zostało.
+    fn cut(&self, c: &mut [f32; 3], x: f32, y: f32, clear: bool) -> f32 {
+        if clear && self.kind == FrameKind::Instant {
+            // prawdziwa odbitka ma zaokrąglone rogi, a w zwykłym pliku nie ma czego za nimi pokazać
+            let (w, h) = (self.full.0 / 2.0, self.full.1 / 2.0);
+            return 1.0 - step(-0.7, 0.7, rounded(x - w, y - h, w, h, self.size.short * 0.028));
+        }
         if self.kind != FrameKind::Deckle {
-            return;
+            return 1.0;
         }
         let (ex, ey, w) = (x.min(self.full.0 - x), y.min(self.full.1 - y), self.tooth);
         if ex.min(ey) > w * 2.5 {
-            return;
+            return 1.0;
         }
         let (along, long, side) = if ex < ey { (y, self.full.1, 1) } else { (x, self.full.0, 2) };
         let t = along / (long / (long / (w * 2.0)).round().max(1.0));
         let wave = (std::f32::consts::PI * t).sin().abs();
         let d = ex.min(ey) - w * (0.75 + 0.55 * (1.0 - wave)) - w * 0.16 * normal(t as i32, side, self.seed);
-        *c = blend([1.0 - 0.32 * (d.min(0.0) / (w * 0.55)).exp(); 3], *c, step(-0.7, 0.7, d));
+        let left = step(-0.7, 0.7, d);
+        if !clear {
+            *c = blend([1.0 - 0.32 * (d.min(0.0) / (w * 0.55)).exp(); 3], *c, left);
+        }
+        left
     }
 }
 
@@ -956,6 +1018,9 @@ mod tests {
             Effects { leak: Some(Leak::default()), ..e },
             Effects { glow: Some(Glow::default()), ..e },
             Effects { dust: Some(Dust::default()), ..e },
+            Effects { stain: Some(Stain::default()), ..e },
+            Effects { stain: Some(Stain { kind: StainKind::Water, ..Stain::default() }), ..e },
+            Effects { stain: Some(Stain { kind: StainKind::Rust, ..Stain::default() }), ..e },
         ]
     }
     fn done(e: &Effects, mut img: RgbImage) -> RgbImage {
@@ -1042,6 +1107,7 @@ mod tests {
             leak: Some(Leak::default()),
             glow: Some(Glow::default()),
             dust: Some(Dust { amount: 1.0, ..Dust::default() }),
+            stain: Some(Stain { amount: 1.0, size: 1.0, power: 1.0, ..Stain::default() }),
         };
         assert!(all.valid());
         for (w, h) in [(1, 1), (1, 400), (400, 1), (3, 2), (640, 7)] {
@@ -1055,7 +1121,8 @@ mod tests {
         // plik z samą nazwą efektu dostaje jego ustawienia początkowe, a zapis nie zawiera wyłączonych
         let e: Effects = serde_json::from_str(r#"{"dust":{}}"#).unwrap();
         assert_eq!(e.dust, Some(Dust::default()));
-        assert_eq!(serde_json::to_string(&e).unwrap(), r#"{"seed":0,"dust":{"kind":"both","amount":0.45,"layout":0}}"#);
+        assert_eq!(serde_json::from_str::<Effects>(r#"{"stain":{"kind":"smudge"}}"#).unwrap().stain, Some(Stain::default()));
+        assert_eq!(serde_json::to_string(&e).unwrap(), r#"{"seed":0,"dust":{"kind":"both","amount":0.45,"size":0.5,"layout":0}}"#);
         assert!(serde_json::to_value(all).unwrap().as_object().unwrap().keys().filter(|k| *k != "seed").all(|k| NAMES.contains(&k.as_str())));
     }
 

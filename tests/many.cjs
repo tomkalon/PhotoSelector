@@ -30,7 +30,7 @@ async function start(browser) {
       if (m === 'snapshot') return { turn: 1, info: [...info], failed: {}, series: [[0, 1, 2], [3], [4], [5], [6, 7], ...shots.slice(8).map(s => [s.id])] };
       if (m === 'charts') return null;
       if (m === 'set_edits') { const kept = window.kept; for (const [id, e] of a.changes) if (e) kept[id] = e; else delete kept[id]; sessionStorage.setItem('kept', JSON.stringify(kept)); return null; }
-      if (m === 'match_plan') { await wait(5); return a.ids.map(id => id === 5 ? { light: { exposure: 0, highlights: 0, shadows: 0 }, color: { style: '', power: 1, warm: 0, tint: 0, contrast: 0, saturation: 0, clarity: 0, vignette: 0 } } : { light: { exposure: a.parts.light ? -.1 * id * a.power : 0, highlights: 0, shadows: 0 }, color: { ...a.look.color, warm: a.parts.warm ? -.2 : 0 } }); }
+      if (m === 'match_plan') { await wait(5); return a.ids.map(id => id === 5 ? { light: { exposure: 0, highlights: 0, shadows: 0 }, color: { style: '', power: 1, warm: 0, tint: 0, red: 0, blue: 0, contrast: 0, saturation: 0, clarity: 0, vignette: 0 } } : { light: { exposure: a.parts.light ? -.1 * id * a.power : 0, highlights: 0, shadows: 0 }, color: { ...a.look.color, warm: a.parts.warm ? -.2 : 0 } }); }
       if (m === 'edit_view') return Uint8Array.from(atob('/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=='), c => c.charCodeAt(0)).buffer;
       if (m === 'crop_ideas') { await wait(5); return { best: a.id === 5 ? 'keep' : 'thirds', faces: 1, list: [{ kind: 'thirds', crop: { angle: a.id, x: .05, y: 0, w: .8, h: .8 }, spot: [.3, .3] }, ...(a.id === 3 ? [] : [{ kind: 'wide', crop: { angle: 0, x: 0, y: 0, w: 1, h: .8 }, spot: [.3, .3] }]), { kind: 'keep', crop: { angle: 0, x: 0, y: 0, w: 1, h: 1 }, spot: [.3, .3] }] }; }
       if (m === 'sign_list') return Object.keys(window.pngs);
@@ -55,7 +55,7 @@ async function start(browser) {
       }
       if (m === 'light_plan') { const e = a.exposure ?? .5; return { exposure: e, faces: 1, light: { exposure: e, highlights: 0, shadows: 0 } }; }
       if (m === 'light_view') return new TextEncoder().encode('obraz').buffer;
-      if (m === 'color_styles') return ['', 'warm', 'retro', 'film', 'portrait', 'faded', 'bold', 'cool', 'mono'];
+      if (m === 'color_styles') return ['', 'warm', 'retro', 'film', 'negative', 'portrait', 'faded', 'bold', 'cool', 'mono'];
       if (m === 'preset_list') return { effects: [], presets: [] };
       if (m === 'color_sheet' || m === 'look_sheet') return new TextEncoder().encode('style').buffer;
       if (m === 'version') return '0.8.0';

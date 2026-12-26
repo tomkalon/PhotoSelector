@@ -8,6 +8,7 @@ Object.assign(ICONS, {
   cam: 'M4 8.500h3.500L9 6h6l1.500 2.500H20V18H4zM12 10.300a2.900 2.900 0 1 0 0 5.800 2.900 2.900 0 0 0 0-5.800z', mark: 'M5 12.500l4.500 4.500L19 7.500',
   fav: 'M12 19.500S4.500 15 4.500 9.700A4 4 0 0 1 12 7.800a4 4 0 0 1 7.500 1.900C19.500 15 12 19.500 12 19.500z', open: 'M12 4a8 8 0 1 0 8 8M12 7.500V12l3 2',
   date: 'M4 6.500h16V20H4zM4 10.500h16M8 4v4M16 4v4', lens: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 8.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7z', score: 'M5 19v-5M12 19V9M19 19V5',
+  dots: 'M4.500 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0M11 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0M17.500 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0',
   set: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.800v4.400M9 14.800v4.400',
 });
 
@@ -263,15 +264,20 @@ function markNow() {
 const card2 = (s, { hero = false, wide = false } = {}) => ({ id: s.id, cls: `k${hero ? ' hero' : wide ? ' wide' : ''}${s.offline ? ' away' : ''}${B.view === 'favs' && !s.star ? ' out' : ''}`,
   html: `<img loading="lazy" decoding="async" alt="" src="${pic(s.cover, hero ? 'lview' : 'lthumb')}"><button class="hit" data-a="enter:${s.id}" aria-label="${action(s)}: ${esc(s.name)}"></button>${starButton(s, 'fv')}${cardTools(s)}<div class="lcap">${hero ? `<span class="eye">${eyebrow(s)}</span>` : ''}<h2>${esc(s.name)}</h2><span class="two"><span>${s.date}${s.cam ? ', ' + esc(s.cam) : ''}</span><span>${stateOf(s)}</span></span>${s.left ? segs(s) : ''}${hero ? `<span class="go"><button class="main" data-a="enter:${s.id}"${s.offline ? ' disabled' : ''}>${action(s)}${icon('next')}</button><span>Przejrzane ${s.done} z ${s.photos.length}</span></span>` : ''}</div>` });
 /** Usuwanie na karcie sesji. Widać je po najechaniu, tak jak serduszko. */
-const cardTools = s => B.view !== 'sessions' || s.offline ? '' : `<span class="wipe"><button ${act('whole:' + s.id, 'Usuń sesję ' + s.name)}>${icon('bin')}</button>${rawsOf(s) ? `<button ${act('raws:' + s.id, 'Usuń RAW-y, JPG-i zostaną: ' + s.name)}>${icon('raw')}</button>` : ''}<button ${act('title:' + s.id, 'Zmień okładkę: ' + s.name)}>${icon('title')}</button></span>`;
+const cardTools = s => B.view !== 'sessions' || s.offline ? '' : `<span class="wipe"><button class="bad" ${act('whole:' + s.id, 'Usuń sesję ' + s.name)}>${icon('bin')}</button>${rawsOf(s) ? `<button class="bad" ${act('raws:' + s.id, 'Usuń RAW-y, JPG-i zostaną: ' + s.name)}>${icon('raw')}</button>` : ''}<button ${act('title:' + s.id, 'Zmień okładkę: ' + s.name)}>${icon('title')}</button></span>`;
 function wall() {
   const rest = B.list.filter(s => s !== B.hero), many = [...rest].sort((a, b) => b.photos.length - a.photos.length)[Math.floor(rest.length / 8)]?.photos.length ?? Infinity;
   return [...(B.list.includes(B.hero) ? [card2(B.hero, { hero: true })] : []), ...rest.map(s => card2(s, { wide: rest.length > 5 && s.photos.length >= many }))];
 }
+/** Rzadsze czynności sesji: okładka, a pod kreską usuwanie. */
+function stageMore(s) {
+  const open = B.menu === 'stage';
+  return `<span class="chip"><button class="bar solo" data-a="menu:stage" aria-expanded="${open}">${icon('dots')}Więcej</button>${open ? `<span class="pop"><span class="opts"><button class="opt pic" data-a="title:${s.id}">${icon('title')}Zmień okładkę</button><i class="line"></i>${rawsOf(s) ? `<button class="opt pic bad" data-a="raws:${s.id}" title="Przenieś RAW-y tej sesji do Kosza. JPG-i zostaną">${icon('raw')}Usuń RAW-y</button>` : ''}<button class="opt pic bad" data-a="whole:${s.id}" title="Przenieś całą sesję do Kosza">${icon('bin')}Usuń sesję</button></span></span>` : ''}</span>`;
+}
 function stage(s) {
   return `<p class="eye">${eyebrow(s)}</p><h1>${esc(s.name)}</h1><p class="sub">${s.date}${s.cam ? ', ' + esc(s.cam) : ''}, ${pl(s.photos.length, 'ujęcie', 'ujęcia', 'ujęć')} ${s.types}</p>
     <div class="how">${segs(s)}<span class="two"><span>Przejrzane ${s.done} z ${s.photos.length}</span><span>${s.left ? 'Zostało ' + s.left : 'Gotowe'}</span></span></div>
-    <div class="acts"><button class="main" data-a="enter:${s.id}"${s.offline ? ' disabled' : ''}>${action(s)}${icon('next')}</button><button class="bar solo" data-a="see:${s.id}">${icon('tiles')}Zobacz zdjęcia</button>${s.offline ? '' : `<button class="bar solo tcv" ${act('title:' + s.id, 'Zmień okładkę')}>${icon('title')}<span>Zmień okładkę</span></button>`}${rawsOf(s) ? `<button class="bar solo" data-a="raws:${s.id}" title="Przenieś RAW-y tej sesji do Kosza. JPG-i zostaną">${icon('raw')}Usuń RAW-y</button>` : ''}${s.offline ? '' : `<button class="bar solo" data-a="whole:${s.id}" title="Przenieś całą sesję do Kosza">${icon('bin')}Usuń sesję</button>`}${starButton(s, 'bar round heart')}</div>`;
+    <div class="acts"><button class="main" data-a="enter:${s.id}"${s.offline ? ' disabled' : ''}>${action(s)}${icon('next')}</button><button class="bar solo" data-a="see:${s.id}">${icon('tiles')}Zobacz zdjęcia</button>${s.offline ? '' : stageMore(s)}${starButton(s, 'bar round heart')}</div>`;
 }
 /** Zdjęcie na całe okno. Kolejne adresy to coraz ostrzejsze wersje. */
 function curtain(box, id, urls) {
@@ -332,8 +338,8 @@ const mates = (a, b) => { const k = b && B.kin.get(a.id); return !!k && !k.folde
 const cell = (p, r, x) => `<span class="ph" data-p="${p.id}" style="left:${x.toFixed(1)}px;width:${(p.ratio * r.h).toFixed(1)}px"><img decoding="async" alt="" draggable="false" src="${pic(p)}"><button class="hit" data-a="look:${p.id}"></button><span class="mk"></span><button class="fv" data-a="fav:${p.id}">${icon('fav')}</button><button class="ck" data-a="pick:${p.id}"><span>${icon('keep')}</span></button></span>`;
 function groupHead(g) {
   const full = g.photos.every(p => B.picked.has(p.id)), many = `<button class="many" data-a="many:${g.s.id}">${full ? 'Odznacz sesję' : 'Zaznacz sesję'}</button>`;
-  const raws = B.view === 'photos' && rawsOf(g.s) ? `<button class="many" data-a="raws:${g.s.id}" title="Przenieś RAW-y tej sesji do Kosza. JPG-i zostaną">Usuń RAW-y</button>` : '';
-  const whole = B.view === 'photos' && !g.s.offline ? `<button class="many" data-a="whole:${g.s.id}" title="Przenieś całą sesję do Kosza">Usuń sesję</button>` : '';
+  const raws = B.view === 'photos' && rawsOf(g.s) ? `<button class="many bad" data-a="raws:${g.s.id}" title="Przenieś RAW-y tej sesji do Kosza. JPG-i zostaną">Usuń RAW-y</button>` : '';
+  const whole = B.view === 'photos' && !g.s.offline ? `<button class="many bad" data-a="whole:${g.s.id}" title="Przenieś całą sesję do Kosza">Usuń sesję</button>` : '';
   return B.view === 'favs' ? `<h2>${esc(g.s.name)}</h2><p>${g.s.date}</p><p>${esc(g.s.cam)}</p><p>${photosWord(g.photos.filter(p => p.fav).length)}</p>${many}` : `<h2>${g.s.date}<span>${esc([g.s.name, g.s.cam].filter(Boolean).join(', '))}</span></h2>${many}${raws}${whole}`;
 }
 function fill() {

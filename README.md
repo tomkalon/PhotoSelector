@@ -22,7 +22,7 @@ Sesja to jeden folder ze zdjęciami razem z podfolderami JPG i RAW. Para JPG + R
   filtra, a **Otwórz w selekcji** prowadzi do sesji od tego zdjęcia.
 - **Ulubione**: zdjęcia i sesje z serduszkiem.
 - **Okładka sesji**: program dobiera ją sam. Żeby wybrać własną, naciśnij **Zmień okładkę** na kafelku albo
-  w opisie sesji i kliknij zdjęcie. W selekcji i w podglądzie zdjęcia robi to klawisz **O**.
+  pod **Więcej** na scenie sesji i kliknij zdjęcie. W selekcji i w podglądzie zdjęcia robi to klawisz **O**.
   **Dobieraj automatycznie** przywraca wybór programu.
 
 Para JPG + RAW to zawsze jedno zdjęcie, pokazywane z JPG. **Pokazuj zdjęcia** w ustawieniach i pod **Więcej** ma trzy
@@ -219,7 +219,7 @@ dysku zostają na liście. **Przywróć ostatnio usunięte** działa do zamknię
 ### Usuwanie samych RAW-ów
 
 **Usuń RAW-y** przy sesji w bibliotece przenosi do Kosza RAW-y tej jednej sesji, a JPG-i zostawia razem z oznaczeniami.
-Przycisk jest na scenie sesji, na jej karcie na osi czasu i nad jej zdjęciami w widoku **Wszystkie zdjęcia**. Najpierw pojawia się pytanie z liczbą
+Przycisk jest na scenie sesji pod **Więcej**, na jej karcie na osi czasu i nad jej zdjęciami w widoku **Wszystkie zdjęcia**. Najpierw pojawia się pytanie z liczbą
 i rozmiarem plików. RAW-y zdjęć „Do edycji” i RAW-y bez JPG zostają zawsze. **Przywróć** cofa ostatnie usunięcie.
 
 ### Usuwanie całej sesji
@@ -281,7 +281,7 @@ i przycisk **Nowy folder** otwierają okno, w którym zaznacza się zawartość.
 Przyciski z prawej włączają i wyłączają widok folderów oraz zmieniają wysokość paska. Program pamięta cały ten układ
 i ostatnio otwartą półkę, a **Przywróć domyślne** nie rusza folderów.
 
-Gotowe style to Ciepły, Retro, Klisza, Portret, Wyrazisty, Chłodny, Wyblakły i Czarno-biały. **Wczytaj** dodaje własne style z plików `.cube`, takich jak w DaVinci Resolve, Photoshopie
+Gotowe style to Ciepły, Retro, Klisza, Negatyw 90 (szmaragdowa zieleń i twardy kontrast), Portret, Wyrazisty, Chłodny, Wyblakły i Czarno-biały. **Wczytaj** dodaje własne style z plików `.cube`, takich jak w DaVinci Resolve, Photoshopie
 czy LightCraft. Program kopiuje je do swoich danych, więc plik źródłowy nie musi zostać na miejscu, a kopia danych
 z ustawień też je obejmuje. Krzyżyk na kafelku usuwa wczytany styl do Kosza, a **Cofnij**
 u góry zdjęcia (Ctrl+Z) przez kilka sekund pozwala go przywrócić. Wybieraj LUT-y do zwykłych zdjęć
@@ -289,6 +289,9 @@ u góry zdjęcia (Ctrl+Z) przez kilka sekund pozwala go przywrócić. Wybieraj L
 
 - **Siła stylu** osłabia wybrany styl.
 - **Ciepło** i **Odcień** poprawiają barwę światła, na przykład żółtą od żarówek albo zieloną od świetlówek.
+- **Czerwony (R)** i **Niebieski (B)** przesuwają balans bieli tak jak w aparatach Fuji: od −9 do +9, co jeden krok.
+  W prawo zdjęcie idzie w czerwony i niebieski, a w lewo w cyjan i żółty. Kierunki i zakres są takie jak w aparacie,
+  a siła jednego kroku jest zbliżona.
 - **Kontrast** nie obcina czerni ani bieli, a **Nasycenie** słabiej zmienia kolory, które już są mocne.
 - Pod **Więcej** są jeszcze **Klarowność** (wyraźniejsze albo miększe szczegóły) i **Winieta** (ciemniejsze albo
   jaśniejsze rogi). Winieta układa się do gotowego kadru.
@@ -313,11 +316,12 @@ wyłącza efekt bez utraty ustawień.
 |---|---|
 | Ziarno | Drobne, klasyczne, grube, kolorowe albo popękana emulsja, z ilością i wielkością |
 | Stara kartka | Pożółknięcie, plamy i faktura papieru, zagięcia i przetarcia |
+| Brud i plamy | Zacieki po wodzie i piasek, czyli drobne rdzawe plamki, razem albo osobno. Leżą też na ramce |
 | Wykruszone brzegi | Odpadająca przy brzegach emulsja i ciemne rogi |
 | Ramka | Odbitka, natychmiastowa, ząbkowana albo klisza. Dokłada się na zewnątrz, więc plik robi się większy |
 | Zacieki światła | Światło, które wpadło do aparatu |
 | Poświata | Rozlane jasne miejsca: filmowa z czerwoną obwódką albo miękka mgiełka |
-| Kurz i rysy | Pyłki, włoski i rysy z negatywu |
+| Kurz i rysy | Pyłki, włoski i rysy z negatywu, z ilością i wielkością |
 
 Układ zagięć, wykruszeń, plam i kurzu jest losowy: każde zdjęcie ma własny i zawsze ten sam, a **Inny układ** losuje następny.
 
@@ -332,6 +336,15 @@ wysłać komuś innemu. Zapisane efekty i presety są na końcu paska, w „Bez 
 
 **Zapisz ustawienia** (Enter) zapamiętuje korektę przy zdjęciu i nie zmienia pliku. **Zapisz kopię** i **Nadpisz JPG**
 zapisują ją od razu.
+
+### Plik na stronę internetową
+
+Okrągła strzałka obok **Zapisz kopię** zapisuje zdjęcie jako **WebP** albo **PNG z przezroczystym tłem**, w pełnym rozmiarze albo
+z dłuższym bokiem 2560 lub 1600 px. Przezroczyste jest to, czego nie ma na odbitce: miejsca za ząbkami ramki, za wykruszonymi
+brzegami i za zaokrąglonymi rogami ramki natychmiastowej. Na podglądzie są białe.
+
+Miejsce wskazujesz sam, a za pierwszym razem jest to pulpit. W pliku nie ma danych aparatu ani położenia. Program takich plików
+nie pokazuje, nie ocenia i nie dodaje do biblioteki.
 
 ## Zapisane ustawienia
 

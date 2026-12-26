@@ -131,6 +131,7 @@ pub fn fit(m: &Measure, look: &Look, x: &Measure, parts: &Parts, power: f32) -> 
         }
     }
     let k = power.clamp(0.0, 1.0);
+    let shift = |v: f32| if parts.warm { (v * k).round() + 0.0 } else { 0.0 };
     let round = |v: f32| (v * k * 100.0).round() / 100.0 + 0.0;
     let own = lit(exposure);
     // drobnej różnicy nikt nie zobaczy, a zdjęcie nie potrzebuje wtedy kopii
@@ -145,6 +146,8 @@ pub fn fit(m: &Measure, look: &Look, x: &Measure, parts: &Parts, power: f32) -> 
             style: style.style,
             warm: round(warm),
             tint: round(tint),
+            red: shift(color.red),
+            blue: shift(color.blue),
             contrast: round(contrast),
             saturation: round(style.saturation),
             clarity: round(style.clarity),
@@ -183,7 +186,7 @@ mod tests {
         let m = Measure::new(&scene());
         let look = Look {
             light: Light { exposure: 0.4, highlights: -0.3, shadows: 0.2 },
-            color: Color { style: "warm".into(), power: 0.8, warm: 0.1, tint: -0.05, contrast: 0.15, vignette: 0.2, ..Color::default() },
+            color: Color { style: "warm".into(), power: 0.8, warm: 0.1, tint: -0.05, red: 3.0, blue: -4.0, contrast: 0.15, vignette: 0.2, ..Color::default() },
             effects: Effects { grain: Some(Grain::default()), frame: Some(Frame::default()), ..Effects::default() },
         };
         let same = fit(&m, &look, &m, &ALL, 1.0);
@@ -192,6 +195,7 @@ mod tests {
             (&same.color.style, same.color.power, same.color.warm, same.color.tint, same.color.vignette, same.light.shadows),
             (&"warm".to_string(), 0.8, 0.1, -0.05, 0.2, 0.2)
         );
+        assert_eq!((same.color.red, same.color.blue), (3.0, -4.0));
         // bez siły nic się nie zmienia, a wzór bez ustawień nie zmienia samego siebie
         let none = fit(&m, &look, &m, &ALL, 0.0);
         assert_eq!((none.light, none.color.grade(None).is_none(), none.effects), (Light::default(), true, Effects::default()));

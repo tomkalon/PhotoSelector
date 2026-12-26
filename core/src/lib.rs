@@ -7,6 +7,7 @@ pub mod color;
 pub mod crop;
 pub mod edit;
 pub mod effect;
+pub mod export;
 pub mod faces;
 pub mod library;
 pub mod light;

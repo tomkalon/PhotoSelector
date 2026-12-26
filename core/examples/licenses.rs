@@ -34,7 +34,9 @@ fn main() {
         writeln!(list, "{name}: {} {}", text(&p["license"]), text(&p["repository"])).unwrap();
         let manifest = text(&p["manifest_path"]);
         let mut found = false;
-        for f in std::fs::read_dir(Path::new(&manifest).parent().unwrap()).unwrap().flatten() {
+        // biblioteki w C mają własną licencję w `vendor`
+        let dir = Path::new(&manifest).parent().unwrap();
+        for f in [dir.to_path_buf(), dir.join("vendor")].iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten() {
             let file = f.file_name().to_string_lossy().to_lowercase();
             if ["license", "licence", "copying", "notice", "copyright", "unlicense"].iter().any(|n| file.starts_with(n)) && f.path().is_file() {
                 let t = String::from_utf8_lossy(&std::fs::read(f.path()).unwrap()).replace("\r\n", "\n");

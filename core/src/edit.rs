@@ -10,7 +10,7 @@ use crate::sign::Sign;
 use crate::store::{Store, write};
 use crate::under::{Under, least, most};
 use crate::{lock, trashing};
-use image::{RgbImage, RgbaImage};
+use image::{Pixel, RgbImage, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -87,6 +87,19 @@ impl Edit {
             image::imageops::replace(&mut img, &photo, left.into(), top.into());
         }
         Ok(img)
+    }
+    /// Jak `apply` na gotowym kadrze, ale miejsca poza odbitką są przezroczyste.
+    pub(crate) fn apply_clear(&self, img: RgbImage, kit: &Kit) -> Result<RgbaImage, String> {
+        let (w, h) = img.dimensions();
+        let mut out = self.effects.finish_clear(&self.tone(img, kit.lut.as_deref(), None));
+        let (Some(s), Some(m)) = (&self.sign, &kit.sign) else { return Ok(out) };
+        let [left, top, ..] = self.effects.margins(w, h);
+        let mut photo = RgbImage::from_fn(w, h, |x, y| out.get_pixel(x + left, y + top).to_rgb());
+        s.draw(&mut photo, m)?;
+        for (x, y, p) in photo.enumerate_pixels() {
+            out.get_pixel_mut(x + left, y + top).0[..3].copy_from_slice(&p.0);
+        }
+        Ok(out)
     }
     /// Światło, kolor i efekty na gotowym kadrze. `map` to mapa okolicy tego kadru, jeśli już jest,
     /// a `zoom` większy niż 1 oznacza, że obraz jest wycinkiem zdjęcia.
@@ -325,6 +338,7 @@ mod tests {
             leak: Some(Default::default()),
             glow: Some(Default::default()),
             dust: Some(Default::default()),
+            stain: Some(Default::default()),
             frame: frame.map(|kind| Frame { kind, ..Frame::default() }),
         };
         for e in [

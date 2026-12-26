@@ -551,6 +551,15 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 #light [data-part]{display:grid;gap:12px}#light .seg{border-radius:23px}#light .seg button{height:40px;border-radius:20px;font-size:15px}
 #light #colorWhy{gap:2px;min-height:65px;align-content:start}#colorPick{font-size:18px;letter-spacing:-.015em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #colorSlides,#colorRest{display:grid;gap:3px}
+/* „Zapisz kopię” z okrągłą strzałką, pod którą jest WebP i PNG */
+.split{display:flex;align-items:center;min-width:0;height:40px;padding-right:4px;border-radius:20px;background:rgba(255,255,255,.12)}
+.split #lightCopy{flex:1;min-width:0;height:40px;padding:0 2px 0 12px;border-radius:20px 0 0 20px;font-weight:700;white-space:nowrap}
+#webOpen{flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:rgba(255,255,255,.14)}#webOpen svg{width:18px;height:18px}
+.split button:hover:enabled{box-shadow:var(--hover)}#webOpen[aria-expanded=true]{background:#fff;color:var(--ink)}
+.split button:disabled{opacity:.45;cursor:default}
+#webMenu{position:absolute;z-index:2;left:14px;right:14px;bottom:calc(100% - 4px);display:grid;gap:10px;padding:18px;border-radius:24px;background:#2a2b32;box-shadow:var(--line),0 24px 60px rgba(0,0,0,.55)}#webMenu[hidden]{display:none}
+#webMenu .kind{display:grid;gap:2px;padding:11px 16px;border-radius:16px;background:rgba(255,255,255,.1);text-align:left}#webMenu .kind:hover{box-shadow:var(--hover)}#webMenu small{font-size:13px;color:#c9ccd2}
+#webSaid{display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:600}#webSaid[hidden]{display:none}#webSaid span{min-width:0;overflow-wrap:anywhere}#webSaid .soft{flex:none;height:36px;padding:0 14px}
 /* Zapis jest zawsze pod ręką, a przewija się tylko to, co nad nim. */
 #light aside{padding-bottom:0}#light .last{position:sticky;bottom:0;z-index:1;margin-inline:-22px;padding:10px 22px 20px;background:#1e1f24;border-radius:0 0 26px 26px}
 #light .slide input{margin-top:0}#colorMore{height:40px;gap:8px}#colorMore svg{transition:transform .2s}#colorMore[aria-expanded=true] svg{transform:rotate(180deg)}
@@ -558,6 +567,8 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 #color-power::-webkit-slider-runnable-track{background:#44464e}
 #color-warm::-webkit-slider-runnable-track{background:linear-gradient(90deg,#4d8fd6,#55565c 50%,#e0a23c)}
 #color-tint::-webkit-slider-runnable-track{background:linear-gradient(90deg,#55a868,#55565c 50%,#c862a8)}
+#color-red::-webkit-slider-runnable-track{background:linear-gradient(90deg,#3fa7ad,#55565c 50%,#d6574d)}
+#color-blue::-webkit-slider-runnable-track{background:linear-gradient(90deg,#d0b23f,#55565c 50%,#4d78dc)}
 #crop .last,#light .last{margin-top:auto;display:grid;gap:10px}
 #crop .last .twin,#light .lead2{grid-template-columns:1fr 1.6fr}
 #crop .last .twin button,#light .lead2 .soft,#light .lead2 .main{height:52px;border-radius:26px;font-size:16px}#cropCopy{height:40px}
@@ -677,7 +688,7 @@ dialog p+p{margin-top:6px}
   .seg button{font-size:12px}
   .chips svg{width:16px;height:16px}
   #crop,#light{grid-template-columns:minmax(0,1fr) 310px;gap:12px;padding:12px}
-  #crop aside,#light aside{padding:16px}
+  #crop aside,#light aside{padding:16px}#light aside{padding-bottom:0}#light .last{margin-inline:-16px;padding:10px 16px 16px}
   #pastOpen span{display:none}#past{width:310px;margin:12px 12px 12px auto;height:calc(100vh - 24px)}#past .pastTop .soft{font-size:0;gap:0;padding:0 11px}
   header{padding:0 14px;gap:10px}
   #work{grid-template-columns:184px minmax(0,1fr);gap:12px;padding:0 14px 14px}

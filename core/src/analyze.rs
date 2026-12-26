@@ -540,12 +540,16 @@ pub fn shrink_to(rgb: &RgbImage, side: u32) -> Result<Option<RgbImage>, String> 
         return Ok(None);
     }
     let k = f64::from(side) / f64::from(w.max(h));
-    let (nw, nh) = (((f64::from(w) * k) as u32).max(1), ((f64::from(h) * k) as u32).max(1));
+    resized(rgb, ((f64::from(w) * k) as u32).max(1), ((f64::from(h) * k) as u32).max(1)).map(Some)
+}
+/// Zdjęcie w dokładnie takim rozmiarze.
+pub(crate) fn resized(rgb: &RgbImage, nw: u32, nh: u32) -> Result<RgbImage, String> {
+    let (w, h) = rgb.dimensions();
     let src = fir::images::ImageRef::new(w, h, rgb.as_raw(), fir::PixelType::U8x3).map_err(|e| e.to_string())?;
     let mut dst = fir::images::Image::new(nw, nh, fir::PixelType::U8x3);
     let o = fir::ResizeOptions::new().resize_alg(fir::ResizeAlg::Convolution(fir::FilterType::Hamming));
     fir::Resizer::new().resize(&src, &mut dst, &o).map_err(|e| e.to_string())?;
-    Ok(RgbImage::from_raw(nw, nh, dst.into_vec()))
+    RgbImage::from_raw(nw, nh, dst.into_vec()).ok_or_else(|| "pusty obraz".into())
 }
 
 pub fn encode_view(img: RgbImage, icc: Option<&[u8]>, o: u16) -> Result<Vec<u8>, String> {

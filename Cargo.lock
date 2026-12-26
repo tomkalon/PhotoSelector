@@ -2088,6 +2088,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "libwebp-sys"
+version = "0.9.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54cd30df7c7165ce74a456e4ca9732c603e8dc5e60784558c1c6dc047f876733"
+dependencies = [
+ "cc",
+ "glob",
+]
+
+[[package]]
 name = "link-section"
 version = "0.19.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2898,7 +2908,7 @@ dependencies = [
 
 [[package]]
 name = "photoselector"
-version = "0.10.2"
+version = "0.11.0"
 dependencies = [
  "photoselector-camera",
  "photoselector-core",
@@ -2940,6 +2950,7 @@ dependencies = [
  "tract-onnx",
  "trash",
  "walkdir 2.5.1",
+ "webp",
  "windows-sys 0.61.2",
 ]
 
@@ -5102,6 +5113,15 @@ dependencies = [
  "pkg-config",
  "soup3-sys",
  "system-deps 9.0.1",
+]
+
+[[package]]
+name = "webp"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c071456adef4aca59bf6a583c46b90ff5eb0b4f758fc347cea81290288f37ce1"
+dependencies = [
+ "libwebp-sys",
 ]
 
 [[package]]

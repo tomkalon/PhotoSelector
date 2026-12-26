@@ -55,6 +55,10 @@ body:not(.lib) #places{display:none}
   .opt{height:44px;padding:0 14px;border-radius:14px;text-align:left;font-weight:600;white-space:nowrap}
   .opt:hover{background:rgba(255,255,255,.1)}
   .opt[aria-pressed=true]{background:#fff;color:var(--ink)}
+  .opt.pic{display:flex;align-items:center;gap:12px;padding-right:20px}
+  .opts .line{height:1px;margin:6px 14px;background:rgba(255,255,255,.12)}
+  /* usuwanie zawsze jest czerwone */
+  :is(.opt,.many).bad{color:#ff7466}.opt.bad:hover{background:rgba(255,116,102,.18)}.wipe .bad:is(:hover,:focus-visible){color:#ff7466}
 
   /* Zaznaczone zdjęcia i postęp przenoszenia */
   .slot{position:relative;align-items:center;overflow:hidden;border-radius:30px;background:rgba(38,39,46,.94)}
@@ -337,8 +341,6 @@ body:not(.lib) #places{display:none}
   #library .starred{grid-template-columns:168px minmax(0,1fr);gap:32px}
   #library.favs .gh{width:168px}
   #library .stage{left:32px;max-width:calc(100% - 64px)}
-  #library .tcv{width:56px;padding:0;justify-content:center}
-  #library .tcv span{display:none}
   #into[open]{grid-template-columns:240px minmax(0,1fr)}
   #look .view{inset-inline:20px}
   #look .tags .tag{display:none}

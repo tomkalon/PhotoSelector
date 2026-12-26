@@ -14,11 +14,15 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// Style wbudowane, w kolejności na pasku. Pusty napis to zdjęcie bez stylu.
-pub const STYLES: [&str; 8] = ["warm", "retro", "film", "portrait", "bold", "cool", "faded", "mono"];
+pub const STYLES: [&str; 9] = ["warm", "retro", "film", "negative", "portrait", "bold", "cool", "faded", "mono"];
 /// Początek nazwy stylu z pliku wczytanego przez użytkownika.
 pub const OWN: &str = "lut:";
+/// Tyle kroków w każdą stronę mają przesunięcia czerwieni i błękitu.
+pub const SHIFT: f32 = 9.0;
+/// O tyle EV zmienia swój kanał jeden krok.
+const STEP: f32 = 0.045;
 
-/// Siła stylu od 0 do 1, reszta od −1 do 1. Same zera bez stylu nie zmieniają ani jednego piksela.
+/// Siła stylu od 0 do 1, czerwień i błękit w krokach od −9 do 9, reszta od −1 do 1. Same zera bez stylu nie zmieniają ani jednego piksela.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Color {
@@ -28,6 +32,10 @@ pub struct Color {
     pub warm: f32,
     /// Bardziej zielono albo bardziej różowo.
     pub tint: f32,
+    /// Przesunięcie balansu bieli jak w aparatach Fuji: czerwień albo cyjan.
+    pub red: f32,
+    /// To samo dla drugiej osi: błękit albo żółty.
+    pub blue: f32,
     pub contrast: f32,
     pub saturation: f32,
     /// Wyrazistość szczegółów średniej wielkości. Na minusie zdjęcie robi się miękkie.
@@ -38,24 +46,27 @@ pub struct Color {
 
 impl Default for Color {
     fn default() -> Self {
-        Self { style: String::new(), power: 1.0, warm: 0.0, tint: 0.0, contrast: 0.0, saturation: 0.0, clarity: 0.0, vignette: 0.0 }
+        Self { style: String::new(), power: 1.0, warm: 0.0, tint: 0.0, red: 0.0, blue: 0.0, contrast: 0.0, saturation: 0.0, clarity: 0.0, vignette: 0.0 }
     }
 }
 
 impl Color {
     pub fn valid(&self) -> bool {
-        (0.0..=1.0).contains(&self.power) && [self.warm, self.tint, self.contrast, self.saturation, self.clarity, self.vignette].iter().all(|v| v.abs() <= 1.0)
+        (0.0..=1.0).contains(&self.power)
+            && [self.red, self.blue].iter().all(|v| v.abs() <= SHIFT)
+            && [self.warm, self.tint, self.contrast, self.saturation, self.clarity, self.vignette].iter().all(|v| v.abs() <= 1.0)
     }
 
     /// Składa ustawienia w coś, co da się szybko nałożyć na zdjęcie. `lut` to plik wskazany w `style`.
     pub fn grade(&self, lut: Option<&Cube>) -> Grade {
         let styled = !self.style.is_empty() && self.power > 0.0;
-        let plain = [self.warm, self.tint, self.contrast, self.saturation].iter().all(|v| *v == 0.0);
+        let toned = [self.warm, self.tint, self.red, self.blue].iter().any(|v| *v != 0.0);
+        let plain = !toned && [self.contrast, self.saturation].iter().all(|v| *v == 0.0);
         let cube = (styled || !plain).then(|| {
             Baked::new(|c| {
                 let mut c = c;
-                if self.warm != 0.0 || self.tint != 0.0 {
-                    c = balance(c, self.warm, self.tint);
+                if toned {
+                    c = balance(c, self);
                 }
                 if self.contrast != 0.0 {
                     c = c.map(|v| curve(v, self.contrast));
@@ -94,8 +105,8 @@ fn gains(c: [f32; 3], ev: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|i| encoded(soft(linear(c[i]), ev[i].exp2())))
 }
 /// Barwa światła. Szary punkt o średniej jasności zachowuje jasność.
-fn balance(c: [f32; 3], warm: f32, tint: f32) -> [f32; 3] {
-    let ev = [0.35 * warm + 0.22 * tint, -0.42 * tint, -0.45 * warm + 0.22 * tint];
+fn balance(c: [f32; 3], &Color { warm, tint, red, blue, .. }: &Color) -> [f32; 3] {
+    let ev = [0.35 * warm + 0.22 * tint + STEP * red, -0.42 * tint, -0.45 * warm + 0.22 * tint + STEP * blue];
     let y = (0.2126 * ev[0].exp2() + 0.7152 * ev[1].exp2() + 0.0722 * ev[2].exp2()).log2();
     gains(c, ev.map(|v| v - y))
 }
@@ -141,6 +152,18 @@ fn style(id: &str, c: [f32; 3]) -> [f32; 3] {
             let k = step(0.15, 0.75, luma3(c)) * 2.0 - 1.0;
             let c = gains(c.map(|v| curve(v, 0.3)), [0.09 * k, 0.01 * k, -0.13 * k]);
             print(saturated(c, -0.22), [0.035, 0.036, 0.05], [0.99, 0.972, 0.935])
+        }
+        "negative" => {
+            // amatorski negatyw z lat 90.: twardy, z przygaszonym kolorem, a barwa zależy od jasności
+            let leaf = (c[1] - c[2]).max(0.0) * step(0.82, 1.06, (c[1] + 0.02) / (c[0] + 0.02));
+            let (sky, brick) = ((c[2] - c[0]).max(0.0), (c[0] - c[1]).max(0.0) * step(0.0, 0.12, c[0] - c[2]));
+            // zieleń jest ciemna i szmaragdowa, bo znika z niej czerwień, a cegła i skóra idą lekko w róż
+            let c = [c[0] - 0.62 * leaf - 0.05 * sky + 0.04 * brick, c[1] - 0.06 * leaf - 0.06 * brick, c[2] + 0.36 * leaf - 0.05 * sky + 0.1 * brick];
+            let c = c.map(|v| curve(v.clamp(0.0, 1.0), 0.55));
+            let y = luma3(c);
+            let (dark, light) = (1.0 - step(0.0, 0.5, y), step(0.35, 0.85, y));
+            let c = gains(c, [0.05 * light - 0.14 * dark, 0.04 * dark - 0.02 * light, 0.03 * dark + 0.01 * light]);
+            print(saturated(c, -0.1), [0.026, 0.034, 0.034], [0.988, 0.98, 0.972])
         }
         "faded" => print(saturated(c.map(|v| curve(v, -0.35)), -0.45), [0.125, 0.115, 0.135], [0.965, 0.95, 0.93]),
         "cool" => print(saturated(gains(c, [-0.34, 0.0, 0.34]), -0.12), [0.0, 0.006, 0.016], [0.965, 0.985, 1.0]),
@@ -513,6 +536,15 @@ mod tests {
         assert!(r > 131 && b < 124 && (g - 128).abs() < 6 && r2 < 125 && b2 > 131, "{r} {g} {b} {r2} {b2}");
         let ([r, g, b], [_, g2, _]) = (at(Color { tint: 0.5, ..base.clone() }), at(Color { tint: -0.5, ..base.clone() }));
         assert!(g < 125 && r > 129 && b > 129 && g2 > 129, "{r} {g} {b} {g2}");
+        // R i B jak w Fuji: plus to czerwony i niebieski, minus to cyjan i żółty, a jeden krok ledwo widać
+        let shift = |red: f32, blue: f32| at(Color { red, blue, ..base.clone() });
+        let ([r, g, b], [r2, g2, b2]) = (shift(5.0, 0.0), shift(-5.0, 0.0));
+        assert!(r > 134 && g < 128 && g == b && r2 < 122 && g2 > 128 && g2 == b2, "{r} {g} {b} {r2} {g2} {b2}");
+        let ([r, g, b], [r2, g2, b2]) = (shift(0.0, 5.0), shift(0.0, -5.0));
+        assert!(b > 134 && r == g && (g - 128).abs() < 3 && b2 < 122 && r2 == g2, "{r} {g} {b} {r2} {g2} {b2}");
+        let [r, g, _] = shift(1.0, 0.0);
+        assert!((1..5).contains(&(r - g)), "{r} {g}");
+        assert!(Color { red: SHIFT, blue: -SHIFT, ..base.clone() }.valid() && !Color { red: 9.5, ..base.clone() }.valid());
         for warm in [-1.0, 1.0] {
             // czerń i biel nie dostają koloru
             let line = gray(&done(&Color { warm, tint: warm, ..base.clone() }, None));
@@ -556,8 +588,9 @@ mod tests {
         for c in [
             Color { warm: 0.7, contrast: 0.8, saturation: 0.5, ..Color::default() },
             Color { tint: -0.8, contrast: -0.7, saturation: -0.4, ..Color::default() },
+            Color { red: SHIFT, blue: -SHIFT, ..Color::default() },
         ] {
-            let exact = |p: [f32; 3]| saturated(balance(p, c.warm, c.tint).map(|v| curve(v, c.contrast)), c.saturation);
+            let exact = |p: [f32; 3]| saturated(balance(p, &c).map(|v| curve(v, c.contrast)), c.saturation);
             let cube = c.grade(None).cube.unwrap();
             let (mut worst, mut sum, mut n) = (0.0f32, 0.0f32, 0.0f32);
             for i in 0..20_000u64 {

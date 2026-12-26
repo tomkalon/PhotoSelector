@@ -18,7 +18,7 @@ const fixTag = id => S.edits[id] ? '<span class="tag fixed" title="To zapisane u
 /** Różnica w EV i barwie zwykłymi słowami, np. „−0,8 EV, chłodniej”. */
 function lookWords({ light: l, color: c }) {
   const ev = Math.abs(l?.exposure ?? 0) >= .05 && `${sign(l.exposure)}${decimal(Math.abs(l.exposure))} EV`;
-  const w = c?.warm ?? 0, t = c?.tint ?? 0;
+  const r = c?.red ?? 0, b = c?.blue ?? 0, w = (c?.warm ?? 0) + (r - b) * .055, t = (c?.tint ?? 0) + (r + b) * .035;
   return [ev, w >= .05 ? 'cieplej' : w <= -.05 ? 'chłodniej' : '', t >= .08 ? 'mniej zielono' : t <= -.08 ? 'mniej różowo' : '',
     Math.abs(c?.contrast ?? 0) >= .05 && (c.contrast > 0 ? 'większy kontrast' : 'mniejszy kontrast')].filter(Boolean).join(', ');
 }
