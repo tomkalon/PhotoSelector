@@ -175,6 +175,9 @@ Ujęcia bez pomiaru trafiają wtedy na koniec.
 
 Analiza dotyczy JPG lub osadzonego podglądu JPG z RAW-a. Kompresja, faktura,
 odszumianie i ziarno wpływają na wynik. Najlepiej porównywać podobne kadry.
+
+W kopiach z efektami oceniane jest samo zdjęcie: ramka jest pomijana, kurz i rysy nie podnoszą ostrości, a dodane ziarno
+obniża czystość. Kopie zapisane przed 0.10.2 program porównuje w tym celu z oryginałem z tego samego folderu.
 Po aktualizacji silnik jednorazowo przeliczy oceny przy otwieraniu zdjęć.
 
 Napis **Oczy 2/5** na miniaturze ostrzega, że dwie z pięciu osób mogą mieć zamknięte oczy.
