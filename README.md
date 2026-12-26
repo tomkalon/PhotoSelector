@@ -320,7 +320,7 @@ a ptaszek na kafelku od razu włącza go albo wyłącza.
 | Stara kartka | Pożółknięcie, plamy i faktura papieru, zagięcia i przetarcia |
 | Brud i plamy | Zacieki po wodzie i piasek, czyli drobne rdzawe plamki, razem albo osobno. Leżą też na ramce |
 | Wykruszone brzegi | Odpadająca przy brzegach emulsja i ciemne rogi. Cały brzeg jest miękki i postrzępiony, z szarymi przetarciami |
-| Ramka | Odbitka, natychmiastowa, ząbkowana albo klisza. Dokłada się na zewnątrz, więc plik robi się większy |
+| Ramka | Odbitka, natychmiastowa, ząbkowana albo klisza. Dokłada się na zewnątrz, więc plik robi się większy. Granica zdjęcia i białego brzegu jest lekko miękka i nierówna, jak na papierze |
 | Zacieki światła | Światło, które wpadło do aparatu |
 | Poświata | Rozlane jasne miejsca: filmowa z czerwoną obwódką albo miękka mgiełka |
 | Kurz i rysy | Pyłki, włoski i rysy z negatywu, z ilością i wielkością |

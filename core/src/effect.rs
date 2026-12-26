@@ -945,6 +945,34 @@ struct Border {
     /// Drobne nierówności ząbków i miejsca, w których są przetarte.
     rough: Wave,
     worn: Wave,
+    line: Line,
+}
+/// Granica zdjęcia i białego brzegu. Na prawdziwej odbitce robiła ją maska nad papierem, więc jest prosta, ale trochę
+/// miękka, lekko faluje, ma niepełne rogi, a papier leżał odrobinę krzywo.
+struct Line {
+    soft: f32,
+    /// Najdalej tyle punktów maska zachodzi na zdjęcie. Dalej nic się nie zmienia.
+    most: f32,
+    /// Przesunięcie na początku i na końcu każdego boku: lewy, prawy, górny, dolny.
+    skew: [[f32; 2]; 4],
+    waves: [Wave; 2],
+}
+impl Line {
+    fn new(short: f32, seed: u32) -> Self {
+        let one = short * 0.001;
+        let skew = std::array::from_fn(|i| [0, 1].map(|end| 2.6 * one * random(i as i32, end, seed)));
+        let waves = [Wave::new(9.0 / short, 0.6, seed.wrapping_add(1), 0.5 * one), Wave::new(70.0 / short, 1.0, seed.wrapping_add(2), 0.45 * one)];
+        Self { soft: (1.1 * one).max(0.6), most: 6.5 * one + 2.0, skew, waves }
+    }
+    /// Odległość od krawędzi widocznego zdjęcia, dodatnia w środku. Każdy bok ma swoją linię, a rogi promień `r`.
+    fn inside(&self, x: f32, y: f32, w: f32, h: f32, r: f32) -> f32 {
+        // za krawędzią pliku nie ma już zdjęcia, więc cała nierówność mieści się po jego stronie
+        let wave = self.waves[0].at(x, y) + self.waves[1].at(x, y);
+        let over = |side: usize, t: f32| (mix(self.skew[side][0], self.skew[side][1], t.clamp(0.0, 1.0)) + wave).max(0.0) + self.soft;
+        let ex = (x - over(0, y / h)).min(w - x - over(1, y / h));
+        let ey = (y - over(2, x / w)).min(h - y - over(3, x / w));
+        if ex < r && ey < r { r - (r - ex).hypot(r - ey) } else { ex.min(ey) }
+    }
 }
 impl Border {
     fn new(f: &Frame, m: [u32; 4], size: Size, full: (f32, f32), seed: u32) -> Self {
@@ -960,7 +988,7 @@ impl Border {
                 FrameColor::Black => [0.045, 0.043, 0.045],
             },
             shade: if film || f.color == FrameColor::Black { 0.0 } else { 0.07 },
-            round: if f.kind == FrameKind::Instant { size.short * 0.012 } else { 0.0 },
+            round: size.short * if f.kind == FrameKind::Instant { 0.012 } else { 0.005 },
             band,
             // otwory mają być całe na obu końcach
             gap: along / (along / (band * 0.92)).round().max(1.0),
@@ -970,16 +998,18 @@ impl Border {
             seed,
             rough: Wave::new(190.0 / size.short, 0.7, seed.wrapping_add(30), 1.0),
             worn: Wave::new(26.0 / size.short, 0.3, seed.wrapping_add(31), 1.0),
+            line: Line::new(size.short, seed.wrapping_add(40)),
         }
     }
     fn put(&self, c: &mut [f32; 3], x: f32, y: f32, px: f32, py: f32) {
         let s = &self.size;
-        let d = -rounded(px - s.w / 2.0, py - s.h / 2.0, s.w / 2.0, s.h / 2.0, self.round);
-        // zwykły prostokąt trafia dokładnie w punkty, a zaokrąglony potrzebuje wygładzenia
-        let k = if self.round > 0.0 { step(-0.6, 0.6, d) } else { f32::from(d > 0.0) };
-        if k >= 1.0 {
+        if px.min(s.w - px).min(py).min(s.h - py) > self.line.most + self.round {
             return;
         }
+        // klisza nie ma brzegu u góry i na dole, więc zdjęcie musi tam dochodzić do końca
+        let film = self.kind == FrameKind::Film;
+        let d = if film { px.min(s.w - px).min(py).min(s.h - py) } else { self.line.inside(px, py, s.w, s.h, self.round) };
+        let k = if film { f32::from(d > 0.0) } else { step(-self.line.soft, self.line.soft, d) };
         let mut board = self.board;
         if self.kind == FrameKind::Film {
             let (along, across, wide) = if self.full.1 > self.full.0 { (y, x, self.full.0) } else { (x, y, self.full.1) };
@@ -1081,6 +1111,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_photo_meets_the_white_border_softly() {
+        let (w, h) = (900, 600);
+        let img = RgbImage::from_pixel(w, h, image::Rgb([20; 3]));
+        let made = |kind, seed| Effects { seed, frame: Some(Frame { kind, ..Frame::default() }), ..Effects::default() }.finish(img.clone(), 1.0);
+        for kind in [FrameKind::Print, FrameKind::Instant, FrameKind::Deckle] {
+            let [left, top, ..] = Effects { frame: Some(Frame { kind, ..Frame::default() }), ..Effects::default() }.margins(w, h);
+            // gdzie w każdym wierszu zaczyna się zdjęcie, z ułamkiem punktu
+            let line = |out: &RgbImage| {
+                (60..h - 60).map(|y| (0..14).map(|x| f32::from(out.get_pixel(left + x, top + y).0[0] - 20) / 230.0).sum::<f32>()).collect::<Vec<_>>()
+            };
+            let (a, b) = (line(&made(kind, 7)), line(&made(kind, 8)));
+            let spread = |v: &[f32]| v.iter().copied().fold(f32::MIN, f32::max) - v.iter().copied().fold(f32::MAX, f32::min);
+            assert!(spread(&a) > 0.3 && a.iter().all(|v| (0.3..5.0).contains(v)), "{kind:?} {}", spread(&a));
+            // bez skoków między sąsiednimi wierszami, a każde zdjęcie ma swoją linię
+            assert!(a.windows(2).all(|p| (p[0] - p[1]).abs() < 0.35), "{kind:?}");
+            assert!(a.iter().zip(&b).any(|(a, b)| (a - b).abs() > 0.3), "{kind:?}");
+            // głębiej zdjęcie jest nietknięte
+            let out = made(kind, 7);
+            assert!((20..w - 20).all(|x| out.get_pixel(left + x, top + h / 2).0 == [20; 3]), "{kind:?}");
+        }
+    }
     #[test]
     fn frame_is_added_outside() {
         for (w, h) in [(300, 200), (200, 300), (211, 211)] {
