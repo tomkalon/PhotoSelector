@@ -492,6 +492,7 @@ struct Crumbs {
     heaps: Field,
     burn: Field,
     corner: f32,
+    short: f32,
 }
 
 /// Kierunek prostopadły do odcinka, o długości 1.
@@ -548,6 +549,7 @@ impl Sheet {
                 heaps: Field::wave(w, h, 17.0 / short, Wave::new(17.0 / short, 1.2, n(14), 0.8)),
                 burn: Field::cloud(w, h, 5.0 / short, n(20)),
                 corner: (0.02 + 0.05 * p.amount) * short,
+                short,
             }
         });
         let stains = e.stain.filter(|s| s.amount > 0.0 && s.power > 0.0).map(|s| Stains::new(&s, w, h, mixed(e.seed, s.layout, 7)));
@@ -568,6 +570,8 @@ impl Sheet {
 }
 
 const BARE: [f32; 3] = [0.93, 0.885, 0.79];
+/// Przetarta krawędź: widać szary środek papieru.
+const CORE: [f32; 3] = [0.66, 0.655, 0.645];
 
 impl Aged {
     fn put(&self, c: &mut [f32; 3], x: f32, y: f32, ex: f32, ey: f32, short: f32) {
@@ -662,10 +666,19 @@ impl Crumbs {
         // tuż przy ubytku emulsja jest przypalona
         let rim = step(hold - 0.55, hold, v) * 0.45;
         *c = c.map(|v| v * (1.0 - rim * (1.0 - m)));
-        if m > 0.0 && !clear {
-            *c = blend(*c, BARE.map(|v| v * (0.97 + 0.03 * bits)), m * 0.95);
+        // tam, gdzie nic nie odpadło, brzeg też jest postrzępiony, a nie ucięty od linijki
+        let [a, b, e] = self.bits.each_ref().map(|w| w.at(x, y));
+        let line = (3.4 + 1.6 * self.p.amount + 2.2 * a + 1.3 * b + 0.8 * e).max(1.6);
+        let over = near / self.short * 1000.0 - line;
+        let gone = m.max(1.0 - step(-0.7, 0.7, over));
+        // miejscami krawędź jest przetarta do szarego środka papieru
+        let worn = step(-0.45, 0.5, self.heaps.at(x, y) + 0.4 * b);
+        let core = (1.0 - step(0.4, 3.6 + 1.5 * a, over)).max(step(hold - 0.3, hold + 0.05, v) * 0.8);
+        *c = blend(*c, CORE.map(|v| v * (1.0 + 0.08 * e)), core * worn * 0.62);
+        if gone > 0.0 && !clear {
+            *c = blend(*c, BARE.map(|v| v * (0.97 + 0.03 * bits)), gone * 0.95);
         }
-        left * (1.0 - m)
+        left * (1.0 - gone)
     }
 }
 
@@ -929,6 +942,9 @@ struct Border {
     size: Size,
     full: (f32, f32),
     seed: u32,
+    /// Drobne nierówności ząbków i miejsca, w których są przetarte.
+    rough: Wave,
+    worn: Wave,
 }
 impl Border {
     fn new(f: &Frame, m: [u32; 4], size: Size, full: (f32, f32), seed: u32) -> Self {
@@ -952,6 +968,8 @@ impl Border {
             size,
             full,
             seed,
+            rough: Wave::new(190.0 / size.short, 0.7, seed.wrapping_add(30), 1.0),
+            worn: Wave::new(26.0 / size.short, 0.3, seed.wrapping_add(31), 1.0),
         }
     }
     fn put(&self, c: &mut [f32; 3], x: f32, y: f32, px: f32, py: f32) {
@@ -992,8 +1010,17 @@ impl Border {
         let (along, long, side) = if ex < ey { (y, self.full.1, 1) } else { (x, self.full.0, 2) };
         let t = along / (long / (long / (w * 2.0)).round().max(1.0));
         let wave = (std::f32::consts::PI * t).sin().abs();
-        let d = ex.min(ey) - w * (0.75 + 0.55 * (1.0 - wave)) - w * 0.16 * normal(t as i32, side, self.seed);
-        let left = step(-0.7, 0.7, d);
+        // każdy ząbek jest trochę inny, a między nimi nie ma uskoku
+        let i = (t - 0.5).floor();
+        let one = |i: f32| normal(i as i32, side, self.seed);
+        let tall = mix(one(i), one(i + 1.0), step(0.0, 1.0, t - 0.5 - i));
+        let rough = self.rough.at(x, y);
+        let d = ex.min(ey) - w * (0.75 + 0.55 * (1.0 - wave)) - w * 0.16 * tall - w * 0.07 * rough;
+        // miękka krawędź jest tak samo szeroka na małym i na dużym zdjęciu
+        let soft = (w * 0.075).max(0.7);
+        let left = step(-soft, soft, d);
+        let core = (1.0 - step(0.0, w * (0.38 + 0.12 * rough), d)) * mix(0.35, 1.0, step(-0.4, 0.7, self.worn.at(x, y)));
+        *c = blend(*c, CORE, core * 0.6);
         if !clear {
             *c = blend([1.0 - 0.32 * (d.min(0.0) / (w * 0.55)).exp(); 3], *c, left);
         }

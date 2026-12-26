@@ -317,7 +317,7 @@ wyłącza efekt bez utraty ustawień.
 | Ziarno | Drobne, klasyczne, grube, kolorowe albo popękana emulsja, z ilością i wielkością |
 | Stara kartka | Pożółknięcie, plamy i faktura papieru, zagięcia i przetarcia |
 | Brud i plamy | Zacieki po wodzie i piasek, czyli drobne rdzawe plamki, razem albo osobno. Leżą też na ramce |
-| Wykruszone brzegi | Odpadająca przy brzegach emulsja i ciemne rogi |
+| Wykruszone brzegi | Odpadająca przy brzegach emulsja i ciemne rogi. Cały brzeg jest miękki i postrzępiony, z szarymi przetarciami |
 | Ramka | Odbitka, natychmiastowa, ząbkowana albo klisza. Dokłada się na zewnątrz, więc plik robi się większy |
 | Zacieki światła | Światło, które wpadło do aparatu |
 | Poświata | Rozlane jasne miejsca: filmowa z czerwoną obwódką albo miękka mgiełka |

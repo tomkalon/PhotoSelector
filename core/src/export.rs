@@ -182,6 +182,12 @@ mod tests {
             let img = image::load_from_memory(&png.data).unwrap().into_rgba8();
             assert_eq!((img.dimensions(), png.size), (normal.dimensions(), normal.dimensions()));
             assert_eq!(img.pixels().any(|p| p.0[3] == 0), clear, "{kind:?} {chips}");
+            // żaden kawałek brzegu nie jest ucięty od linijki, a przejście jest miękkie
+            if chips || kind == Some(FrameKind::Deckle) {
+                let (w, h) = img.dimensions();
+                assert!(img.enumerate_pixels().all(|(x, y, p)| (x > 0 && y > 0 && x < w - 1 && y < h - 1) || p.0[3] == 0), "{kind:?} {chips}");
+                assert!(img.pixels().filter(|p| (1..255).contains(&p.0[3])).count() as u32 > w + h, "{kind:?} {chips}");
+            }
             // tam, gdzie odbitka jest cała, plik jest taki sam jak zwykła kopia
             assert!(img.pixels().zip(normal.pixels()).all(|(a, b)| a.0[3] < 255 || (0..3).all(|i| a.0[i].abs_diff(b.0[i]) <= 1)), "{kind:?} {chips}");
             assert!(img.pixels().filter(|p| p.0[3] == 255).count() * 10 > img.pixels().count() * 8);
