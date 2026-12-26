@@ -35,9 +35,10 @@ async function onTheWeb(page, { key, text, calls, slide }) {
   await page.setViewportSize({ width: 1440, height: 900 });
   // zapis idzie z tym, co widać, a korekta zostaje otwarta i zdjęcie się nie zmienia
   const other = (await calls('approve')).length + (await calls('set_edits')).length;
-  await page.click('#webOpen'); await page.click('[data-side="1600"]'); await page.click('[data-web=webp]');
+  await page.click('#webOpen'); await page.click('[data-side="1600"]');
+  await page.evaluate(() => { window.hold = new Promise(r => { window.letGo = r; }); }); await page.click('[data-web=webp]');
   assert.ok((await text('#webSaid')).includes('Zapisuję plik WebP') && await page.locator('#lightKeep').isDisabled());
-  await page.waitForSelector('#webShow');
+  await page.evaluate(() => window.letGo()); await page.waitForSelector('#webShow');
   const { format, side, edit } = (await calls('export')).at(-1).args ?? (await calls('export')).at(-1);
   assert.deepEqual([format, side, edit.effects.frame.kind, edit.effects.stain.kind, edit.effects.dust], ['webp', 1600, 'deckle', 'water', undefined]);
   assert.ok((await text('#webSaid')).includes('Zapisano A.webp: 1600 × 1090 px, 812 kB') || (await text('#webSaid')).includes('Zapisano A.webp: 1600 × 1090 px, 813 kB'));
@@ -634,7 +635,7 @@ async function extras(browser) {
       if (method === 'light_view' && args.color.style === 'faded') { await new Promise(r => setTimeout(r, 60)); throw new Error('test zepsutego stylu'); }
       if (method === 'light_part') { const at = args.at.map((v, i) => Math.round(v * [6000, 4000][i] - args.size[i] / 2)), head = [...at.map(v => Math.max(0, v)), ...args.size, 6000, 4000]; return new Uint8Array(new Uint32Array(head).buffer).buffer; }
       if (method === 'steps') return window.past ?? [];
-      if (method === 'export') { if (window.fail) throw new Error('test pliku na stronę'); await new Promise(r => setTimeout(r, 80)); return window.cancel ? null : { name: 'A.' + args.format, bytes: 812345, size: [1600, 1090] }; }
+      if (method === 'export') { if (window.fail) throw new Error('test pliku na stronę'); await window.hold; return window.cancel ? null : { name: 'A.' + args.format, bytes: 812345, size: [1600, 1090] }; }
       if (method === 'keep_steps') { window.past = args.steps; return null; }
       if (method === 'light_view') return new TextEncoder().encode('obraz').buffer;
       if (method === 'set_edits') { if (window.fail) throw new Error('test zapisu poprawki'); return null; }
@@ -1012,6 +1013,11 @@ async function extras(browser) {
   assert.ok(await page.locator('#lightCopy').isEnabled());
   await slide('color-power', 0);
   assert.ok(await page.locator('#lightCopy').isDisabled());
+  // drugi klik w styl go zdejmuje, a trzeci zakłada z tą samą siłą
+  await slide('color-power', .6); await page.click('[data-look=film]');
+  assert.deepEqual([await page.evaluate(() => L.c.style), await page.locator('[data-look=film]').getAttribute('aria-pressed')], ['', 'false']);
+  await page.click('[data-look=film]');
+  assert.deepEqual(await page.evaluate(() => [L.c.style, L.c.power]), ['film', .6]);
   await slide('color-power', 1); await page.click('#lightZero');
   assert.ok(await page.locator('#lightCopy').isDisabled() && await page.evaluate(() => L.c.style === '' && L.c.power === 1));
   await key('Escape');
@@ -1051,7 +1057,7 @@ async function extras(browser) {
   await page.click('[data-kind=lut]');
   assert.deepEqual(await row(), usual);
   await page.click('#lightZero');
-  // efekty: klik włącza i pokazuje suwaki, a ptaszek wyłącza bez utraty ustawień
+  // efekty: klik włącza i pokazuje suwaki, a drugi klik albo ptaszek wyłącza bez utraty ustawień
   const shown = async () => { await page.waitForTimeout(200); await page.waitForFunction(() => !L.busy); return (await calls('light_view')).at(-1).effects; };
   await page.click('[data-kind=fx]');
   assert.deepEqual([await page.locator('[data-fx]').count(), await page.locator('#colorLut').isHidden(), await page.locator('#lightAuto').isHidden()], [8, true, true]);
@@ -1069,6 +1075,14 @@ async function extras(browser) {
   assert.deepEqual([Object.keys(await shown()), await page.locator('[data-tick=grain]').getAttribute('aria-checked')], [['seed', 'chips'], 'false']);
   await page.click('[data-tick=grain]');
   assert.equal((await shown()).grain.amount, .8);
+  const grain = page.locator('[data-fx="fx:grain"]'), isOn = async t => [await t.getAttribute('aria-pressed'), await page.evaluate(() => L.fx.grain.on)];
+  await grain.click();
+  assert.deepEqual([await isOn(grain), Object.keys(await shown()), await page.locator('#fxOn').isChecked()], [['false', false], ['seed', 'chips'], false]);
+  await grain.click();
+  assert.deepEqual([await isOn(grain), (await shown()).grain.amount], [['true', true], .8]);
+  // włączony, ale nie wybrany efekt najpierw pokazuje swoje suwaki
+  await page.click('[data-fx="fx:chips"]'); await grain.click();
+  assert.deepEqual([await isOn(grain), await page.evaluate(() => [L.pick, L.fx.chips.on])], [['true', true], ['grain', true]]);
   await page.locator('#fx-amount').dblclick();
   assert.equal(await page.evaluate(() => L.fx.grain.amount), .5);
   if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/efekty.png' });
@@ -1077,11 +1091,28 @@ async function extras(browser) {
   await page.evaluate(() => window.cancel = false); await page.click('#fxSave');
   await page.waitForSelector('[data-fx^="own-fx:"]');
   assert.deepEqual((await calls('preset_save')).at(-1).effects, { seed: 0, grain: { kind: 'coarse', amount: .5, size: .4 } });
+  const mineFx = page.locator('[data-fx^="own-fx:"]');
+  if ((await isOn(mineFx))[0] === 'false') await mineFx.click();
+  assert.deepEqual(await isOn(mineFx), ['true', true]);
+  await mineFx.click(); assert.deepEqual(await isOn(mineFx), ['false', false]);
+  await mineFx.click(); assert.deepEqual(await isOn(mineFx), ['true', true]);
   // preset ustawia wszystko naraz, jego siła osłabia całość oprócz ramki, a zmiana jednego efektu zostawia resztę
   await page.click('[data-kind=preset]');
   assert.equal(await page.locator('[data-preset]').count(), 7);
   await page.click('[data-preset="preset:album"]');
   assert.deepEqual([await text('#colorPick'), await page.evaluate(() => L.c.style), await page.locator('.partsOf button').count()], ['Album 1974', 'retro', 5]);
+  // drugi klik zdejmuje preset i wraca to, co było przed nim, także po przejściu przez inny preset i po cofnięciu
+  const was = () => page.evaluate(() => [L.preset, L.c.style, active()]);
+  await page.click('[data-preset="preset:slide"]'); await page.click('[data-preset="preset:slide"]');
+  assert.deepEqual(await was(), [null, '', ['grain', 'chips']]);
+  await page.click('[data-preset="preset:album"]'); await page.waitForTimeout(500);
+  await page.click('[data-preset="preset:album"]'); await page.waitForTimeout(500);
+  assert.deepEqual([await was(), await page.evaluate(() => L.steps[L.step].what)], [[null, '', ['grain', 'chips']], 'Bez presetu']);
+  await key('Control+z');
+  assert.deepEqual((await was()).slice(0, 2), ['preset:album', 'retro']);
+  await page.click('[data-preset="preset:album"]');
+  assert.deepEqual(await was(), [null, '', ['grain', 'chips']]);
+  await page.click('[data-preset="preset:album"]');
   await slide('preset-strength', .5);
   const half = await shown();
   assert.deepEqual([half.grain.amount, half.leak.amount, half.frame.width, (await calls('light_view')).at(-1).color.power], [.21, .2, .4, .48]);
@@ -1093,6 +1124,9 @@ async function extras(browser) {
   await page.click('[data-kind=preset]'); await page.click('#presetSave');
   await page.waitForSelector('[data-preset^="own-preset:"]');
   assert.ok((await text('#colorAbout')).includes('„Mój <1>”'));
+  // zapisany preset jest od razu wybrany, więc pierwszy klik go zdejmuje
+  await page.click('[data-preset^="own-preset:"]');
+  assert.equal(await page.evaluate(() => L.preset), null);
   await page.click('[data-preset^="own-preset:"]');
   await page.waitForFunction(() => !L.wait && document.querySelector('#colorPick').textContent === 'Mój <1>');
   await page.hover('[data-preset^="own-preset:"]'); await page.click('[data-what=preset]');

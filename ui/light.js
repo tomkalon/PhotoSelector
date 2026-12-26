@@ -282,7 +282,7 @@ function openLight(id, tab = 'light', look = S.edits[id]) {
   // zdjęcie, które ma już poprawkę, otwiera się z jej ustawieniami
   const old = hasLook(look) ? look : null, v = { ...FLAT, ...old?.light }, c = { ...DULL, ...old?.color };
   const own = k => v[k] ? 'own' : 'plain';
-  L = { id, tab, v, c, web: false, webSaid: '', webDone: false, fx: fxState(old?.effects), seed: old?.effects?.seed ?? seedOf(id), kind: S.shelf, pick: null, preset: null, strength: 1, own: { effects: [], presets: [] }, start: '', tones: old ? { highlights: own('highlights'), shadows: own('shadows') } : { ...S.tones }, hues: 0, sheets: 0, tiles: new Map(), ev: v.exposure, hand: { highlights: v.highlights, shadows: v.shadows }, said: '', seq: 0, src: null, original: url('cview', id), zoom: null, parts: {}, steps: [], step: 0, shots: new Map(), why: '' };
+  L = { id, tab, v, c, web: false, webSaid: '', webDone: false, fx: fxState(old?.effects), seed: old?.effects?.seed ?? seedOf(id), kind: S.shelf, pick: null, preset: null, under: null, strength: 1, own: { effects: [], presets: [] }, start: '', tones: old ? { highlights: own('highlights'), shadows: own('shadows') } : { ...S.tones }, hues: 0, sheets: 0, tiles: new Map(), ev: v.exposure, hand: { highlights: v.highlights, shadows: v.shadows }, said: '', seq: 0, src: null, original: url('cview', id), zoom: null, parts: {}, steps: [], step: 0, shots: new Map(), why: '' };
   L.start = JSON.stringify([v, looked()]);
   startPast(old);
   readOwn().then(() => L?.id === id && L.kind !== 'lut' && drawSheet());
@@ -433,7 +433,7 @@ $('light').addEventListener('click', e => {
   }
   else if (b.dataset.tab) showTab(b.dataset.tab);
   else if (clickLook(b)) return;
-  else if ('look' in b.dataset) { L.hues++; tint({ style: b.dataset.look }); }
+  else if ('look' in b.dataset) { L.hues++; tint({ style: b.dataset.look === L.c.style ? '' : b.dataset.look }); }
   else if (b.dataset.forget) forgetOwn(b.dataset.what, b.dataset.forget);
   else if (b.id === 'lutUndo') undoLut();
   else if (b.id === 'colorMore') { S.more = !S.more; remember(); drawLight(); }

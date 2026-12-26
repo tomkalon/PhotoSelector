@@ -15,14 +15,14 @@ function canon({ light, color, effects }) {
   const fx = Object.keys(FX).filter(k => effects?.[k]).map(k => { const e = { layout: 0, ...FX[k].start, ...effects[k] }; return [k, ...Object.keys(e).sort().map(n => near5(e[n]))]; });
   return JSON.stringify([Object.keys(FLAT).map(k => near5(l[k])), Object.keys(DULL).map(k => near5(c[k])), fx]);
 }
-const STATE = ['v', 'ev', 'tones', 'hand', 'c', 'fx', 'strength', 'preset', 'pick'];
+const STATE = ['v', 'ev', 'tones', 'hand', 'c', 'fx', 'strength', 'preset', 'under', 'pick'];
 /** Obecny stan okna jako krok. */
 const takeStep = () => ({ at: Date.now(), what: '', how: '', light: { ...L.v }, ...looked(), state: JSON.stringify(Object.fromEntries(STATE.map(k => [k, L[k]]))) });
 /** Stan okna z kroku. Krok wczytany z dysku ma sam wygląd, więc resztę odtwarzamy. */
 function stepState(step) {
   if (step.state) return JSON.parse(step.state);
   const v = { ...FLAT, ...step.light }, own = k => v[k] ? 'own' : 'plain';
-  return { v, ev: v.exposure, tones: { highlights: own('highlights'), shadows: own('shadows') }, hand: { highlights: v.highlights, shadows: v.shadows }, c: { ...DULL, ...step.color }, fx: fxState(step.effects), strength: 1, preset: null, pick: null };
+  return { v, ev: v.exposure, tones: { highlights: own('highlights'), shadows: own('shadows') }, hand: { highlights: v.highlights, shadows: v.shadows }, c: { ...DULL, ...step.color }, fx: fxState(step.effects), strength: 1, preset: null, under: null, pick: null };
 }
 
 const evText = v => `${sign(near(v))}${Math.abs(v).toFixed(2).replace('.', ',')}`;

@@ -36,6 +36,8 @@ function seedOf(id) { let h = 0x811c9dc5; for (const c of key(id)) h = Math.imul
 const fxFor = (id, effects) => { const all = fxOf({ effects }); return all.length ? { effects: { seed: seedOf(id), ...Object.fromEntries(all.map(k => [k, effects[k]])) } } : { effects: undefined }; };
 /** Efekty z zapisu jako stan okna: każdy z pełnymi ustawieniami i włączony. */
 const fxState = effects => Object.fromEntries(fxOf({ effects }).map(k => [k, { on: true, ...FX[k].start, ...effects[k] }]));
+/** Czy wybrany efekt ma dokładnie takie ustawienia jak ten zapisany. */
+function wears(k, e) { const is = { layout: 0, ...L.fx[k] }; return L.pick === k && !!is.on && Object.entries({ layout: 0, ...FX[k].start, ...e }).every(([n, v]) => is[n] === v); }
 const active = () => Object.keys(FX).filter(k => L.fx[k]?.on);
 
 /** Kolor i efekty takie, jakie widać. Siła presetu osłabia wszystko naraz oprócz ramki. */
@@ -73,8 +75,8 @@ function rawTiles() {
   if (L.kind === 'lut') return (L.looks ?? Object.keys(LOOKS)).map(id => ({ id, data: 'look', name: lookName(id), on: id === L.c.style, own: id in LOOKS ? null : ['lut', id] }));
   if (L.kind === 'fx') {
     const color = looked().color, tile = (k, e) => { const { on: _, ...s } = { ...FX[k].start, ...e }; return { color, effects: { seed: L.seed, [k]: s }, zoom: FX[k].zoom ?? 1 }; };
-    return [...Object.keys(FX).map(k => ({ id: 'fx:' + k, data: 'fx', name: FX[k].name, on: L.pick === k, tick: k, tile: tile(k, L.fx[k]) })),
-      ...L.own.effects.map(({ name, effects }) => { const [k] = fxOf({ effects }); return { id: 'own-fx:' + name, data: 'fx', name, on: false, own: ['effect', name], tile: tile(k, effects[k]) }; })];
+    return [...Object.keys(FX).map(k => ({ id: 'fx:' + k, data: 'fx', name: FX[k].name, on: L.pick === k && !!L.fx[k]?.on, tick: k, tile: tile(k, L.fx[k]) })),
+      ...L.own.effects.map(({ name, effects }) => { const [k] = fxOf({ effects }); return { id: 'own-fx:' + name, data: 'fx', name, on: wears(k, effects[k]), own: ['effect', name], tile: tile(k, effects[k]) }; })];
   }
   return [...Object.entries(PRESETS).map(([k, p]) => ({ id: 'preset:' + k, data: 'preset', name: p.name, on: L.preset === 'preset:' + k, tile: { color: p.color, effects: { seed: L.seed, ...p.effects }, zoom: 1 } })),
     ...L.own.presets.map(({ name, color, effects }) => ({ id: 'own-preset:' + name, data: 'preset', name, on: L.preset === 'own-preset:' + name, own: ['preset', name], tile: { color, effects: { ...effects, seed: L.seed }, preset: name, zoom: 1 } }))];
@@ -109,7 +111,7 @@ function drawPanel() {
   const fx = L.kind === 'fx' && L.pick && FX[L.pick], e = L.fx[L.pick], set = (id, v) => { $(id).value = v; $(id + '-text').textContent = Math.round(v * 100) + '%'; };
   if (L.kind === 'fx') {
     $('colorPick').textContent = fx ? fx.name : 'Efekty';
-    $('colorAbout').textContent = L.said || (fx ? fx.about : 'Kliknij efekt, żeby go włączyć i ustawić. Można łączyć kilka, a ptaszek na kafelku wyłącza efekt bez utraty ustawień.');
+    $('colorAbout').textContent = L.said || (fx ? fx.about : 'Kliknij efekt, żeby go włączyć i ustawić, a drugi raz, żeby go wyłączyć. Można łączyć kilka, a wyłączony pamięta swoje ustawienia.');
     if (!fx) return put(box, '');
     put(box, `<label class="fxOn"><span>Włączony</span><input id="fxOn" type="checkbox"></label><div id="fxAll">${fx.kinds ? fxChoice('fxkind', fx.kinds, 'Rodzaj') : ''}${fx.colors ? fxChoice('fxcolor', fx.colors, 'Kolor ramki') : ''}${fx.sliders.map(([k, t]) => fxSlider('fx-' + k, t)).join('')}<div class="${fx.random ? 'twin' : 'only'}">${fx.random ? '<button id="fxRandom" class="soft" title="Wylosuj inny układ. Każde zdjęcie i tak ma własny.">Inny układ</button>' : ''}<button id="fxSave" class="soft" title="Zapisz te ustawienia do pliku .psfx i dodaj do swoich efektów">Zapisz efekt</button></div></div>`);
     $('fxOn').checked = e.on; $('fxAll').inert = !e.on;
@@ -134,12 +136,15 @@ function relook(said = '') { L.hues++; L.said = said; drawLight(); previewLight(
 function pickKind(kind) { showKind(kind); L.said = ''; L.gone && hideGone(); drawLight(); drawSheet(); showPicked(); }
 /** Następne zdjęcie otworzy się na tej samej półce. */
 function showKind(kind) { L.kind = kind; if (S.shelf !== kind) { S.shelf = kind; remember(); } }
+/** Klik włącza efekt albo pokazuje suwaki włączonego, a klik w podświetlony go wyłącza. */
 function pickFx(id) {
   bake();
   if (id.startsWith('own-fx:')) {
     const own = L.own.effects.find(e => 'own-fx:' + e.name === id), [k] = fxOf(own);
+    if (wears(k, own.effects[k])) return tickFx(k, false);
     L.pick = k; L.fx[k] = { on: true, ...FX[k].start, ...own.effects[k] };
-  } else { L.pick = id.slice(3); L.fx[L.pick] = { ...FX[L.pick].start, ...L.fx[L.pick], on: true }; }
+  } else if (L.pick === id.slice(3) && L.fx[L.pick]?.on) return tickFx(L.pick, false);
+  else { L.pick = id.slice(3); L.fx[L.pick] = { ...FX[L.pick].start, ...L.fx[L.pick], on: true }; }
   relook();
 }
 function tickFx(k, on = !L.fx[k]?.on) {
@@ -149,8 +154,13 @@ function tickFx(k, on = !L.fx[k]?.on) {
   relook();
 }
 function changeFx(change) { bake(); Object.assign(L.fx[L.pick], change); L.said = ''; drawLight(); previewLight(); }
+/** Klik w podświetlony preset go zdejmuje i wraca to, co było przed nim. */
 async function pickPreset(id) {
   const mine = L;
+  if (L.preset === id) {
+    Object.assign(L, { c: { ...DULL }, fx: {} }, structuredClone(L.under), { preset: null, under: null, strength: 1, pick: null, why: 'Bez presetu' });
+    return relook();
+  }
   let p = presetOf(id);
   if (!p) return;
   if (id.startsWith('own-preset:')) {
@@ -160,7 +170,8 @@ async function pickPreset(id) {
     if (L !== mine) return;
     L.wait = false;
   }
-  Object.assign(L, { preset: id, strength: 1, c: { ...DULL, ...p.color }, fx: fxState(p.effects), pick: null });
+  bake();
+  Object.assign(L, { under: L.preset ? L.under : structuredClone({ c: L.c, fx: L.fx }), preset: id, strength: 1, c: { ...DULL, ...p.color }, fx: fxState(p.effects), pick: null });
   relook();
 }
 /** Wczytuje pliki użytkownika i od razu używa ostatniego. */
@@ -199,7 +210,7 @@ async function saveLook(kind) {
     if (got == null) return drawLight();
     await readOwn(mine);
     if (L !== mine) return;
-    if (!one) { bake(); L.preset = 'own-preset:' + got; }
+    if (!one) { bake(); if (!L.preset) L.under = null; L.preset = 'own-preset:' + got; }
     relook(`Zapisano ${WHAT[kind][1]} „${got}”. Jest ${S.grouped ? 'w „Bez folderu”' : 'na końcu paska'}, a plik możesz komuś wysłać.`);
   } catch (e) { if (L !== mine) return; report('zapis presetu: ' + e); L.wait = false; L.said = String(e); drawLight(); }
 }

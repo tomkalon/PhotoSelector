@@ -309,8 +309,10 @@ Kadr i znak wodny nie są częścią tej historii, a kopia danych jej nie obejmu
 
 ### Efekty i presety
 
-Kliknięty efekt od razu widać na zdjęciu, a jego suwaki są po prawej stronie. Efekty można łączyć, a ptaszek na kafelku
-wyłącza efekt bez utraty ustawień.
+Kliknięty efekt od razu widać na zdjęciu, a jego suwaki są po prawej stronie. Drugie kliknięcie wyłącza efekt,
+a ustawienia zostają na później. Tak samo zdejmuje się LUT i preset, a po zdjęciu presetu wraca to, co było przed nim.
+Efekty można łączyć. Kliknięcie włączonego efektu, który nie jest podświetlony, najpierw pokazuje jego suwaki,
+a ptaszek na kafelku od razu włącza go albo wyłącza.
 
 | Efekt | Co robi |
 |---|---|
