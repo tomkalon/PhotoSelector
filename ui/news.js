@@ -1,7 +1,7 @@
 'use strict';
 /**
  * Co się zmieniło w tej wersji. Okienko pokazuje się raz, przy pierwszym uruchomieniu po aktualizacji.
- * Ta sama treść jest na GitHubie w `zmiany/<wersja>.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
+ * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
   version: '0.12.0',

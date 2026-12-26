@@ -1546,16 +1546,23 @@ async function recipes(browser) {
     assert.ok(!seen.has(name), `${name}: ${seen.get(name)} i ${f}`); seen.set(name, f);
   }
 }
-/** Treść okienka „Co nowego” jako plik na GitHub. `NEWS_WRITE=1` zapisuje go od nowa razem z obrazkami. */
+/** Treść okienka „Co nowego” jako rozdział wersji w `upgrades.md`. `NEWS_WRITE=1` zapisuje go od nowa razem z obrazkami, a starszych nie rusza. */
 {
   const ui = path.join(__dirname, '../ui'), NEWS = new Function(/const NEWS = [\s\S]*?\n};/.exec(fs.readFileSync(path.join(ui, 'news.js'), 'utf8'))[0] + 'return NEWS;')(), v = NEWS.version;
-  const root = path.join(__dirname, '../zmiany'), pic = ([f, t], x) => `![${t || x.title}](${v}/${f}.webp)`;
-  const row = c => `| ${c.join(' | ')} |`, md = `# Co nowego w ${v}\n` + NEWS.items.map(x => `\n## ${x.title}\n\n${x.text}\n\n${x.pics.length > 1 ? [row(x.pics.map(p => p[1])), row(x.pics.map(() => '---')), row(x.pics.map(p => pic(p, x)))].join('\n') : pic(x.pics[0], x)}\n`).join('');
+  const file = path.join(__dirname, '../upgrades.md'), dir = path.join(__dirname, '../upgrades', v), pic = ([f, t], x) => `![${t || x.title}](upgrades/${v}/${f}.webp)`;
+  const row = c => `| ${c.join(' | ')} |`, md = `## ${v}\n` + NEWS.items.map(x => `\n### ${x.title}\n\n${x.text}\n\n${x.pics.length > 1 ? [row(x.pics.map(p => p[1])), row(x.pics.map(() => '---')), row(x.pics.map(p => pic(p, x)))].join('\n') : pic(x.pics[0], x)}\n`).join('');
   const names = NEWS.items.flatMap(x => x.pics.map(p => p[0] + '.webp')).sort();
-  if (process.env.NEWS_WRITE) { fs.mkdirSync(path.join(root, v), { recursive: true }); fs.writeFileSync(path.join(root, v + '.md'), md); for (const n of names) fs.copyFileSync(path.join(ui, 'news', n), path.join(root, v, n)); }
-  assert.equal(fs.readFileSync(path.join(root, v + '.md'), 'utf8').replace(/\r\n/g, '\n'), md);
-  for (const d of [path.join(ui, 'news'), path.join(root, v)]) assert.deepEqual(fs.readdirSync(d).sort(), names);
-  for (const n of names) { const b = fs.readFileSync(path.join(ui, 'news', n)); assert.ok(b.length < 120e3 && b.equals(fs.readFileSync(path.join(root, v, n))), n); }
+  const parts = () => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').split(/\n(?=## )/);
+  if (process.env.NEWS_WRITE) {
+    const [head, ...all] = parts(), old = all.filter(p => !p.startsWith(`## ${v}\n`));
+    fs.writeFileSync(file, [head, md, ...old].join('\n'));
+    fs.mkdirSync(dir, { recursive: true });
+    for (const n of names) fs.copyFileSync(path.join(ui, 'news', n), path.join(dir, n));
+  }
+  // najnowsza wersja jest na górze
+  assert.equal(parts()[1].trimEnd(), md.trimEnd());
+  for (const d of [path.join(ui, 'news'), dir]) assert.deepEqual(fs.readdirSync(d).sort(), names);
+  for (const n of names) { const b = fs.readFileSync(path.join(ui, 'news', n)); assert.ok(b.length < 120e3 && b.equals(fs.readFileSync(path.join(dir, n))), n); }
 }
 (async () => {
   const browser = await chromium.launch({channel: 'chrome', headless: true});

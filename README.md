@@ -505,7 +505,7 @@ Wydanie nowej wersji:
 
 Repozytorium z wydaniami wskazuje `REPO` w `app/src/update.rs`. Musi być publiczne.
 
-Przy pierwszym uruchomieniu nowej wersji okienko **Co nowego** krótko pokazuje zmiany. Te same opisy są w folderze [zmiany](zmiany).
+Przy pierwszym uruchomieniu nowej wersji okienko **Co nowego** krótko pokazuje zmiany. Te same opisy są w [upgrades.md](upgrades.md).
 
 ## Kopia danych
 
