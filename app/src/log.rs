@@ -38,7 +38,8 @@ struct Log {
 
 static LOG: OnceLock<Log> = OnceLock::new();
 
-fn now() -> String {
+/// Data i godzina na tym komputerze: 2026-12-27 10:15:00.123.
+pub fn now() -> String {
     // SAFETY: funkcja tylko wypełnia przekazaną strukturę liczb.
     let t = unsafe {
         let mut t = std::mem::zeroed();

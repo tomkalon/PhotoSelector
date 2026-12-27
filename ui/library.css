@@ -349,6 +349,8 @@ body:not(.lib) #places{display:none}
 }
 @media(max-height:760px){
   #library .stage{bottom:244px}
+  /* nad przyciskiem jest za mało miejsca, więc menu stoi obok niego */
+  #library .stage .pop{left:calc(100% + 8px);bottom:-226px;max-height:calc(100vh - 36px)}
   #library .how{margin:16px 0 18px}
   #library .t{height:116px}
   #library.scene.sessions .low{bottom:160px}

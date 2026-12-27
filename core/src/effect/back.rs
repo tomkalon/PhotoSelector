@@ -87,7 +87,7 @@ impl Table {
 }
 
 /// Sama kartka: papier, linie i wady.
-struct Card {
+pub(crate) struct Card {
     kind: BackKind,
     board: [f32; 3],
     /// Jak mocno widać włókna, ziarno papieru i łagodne plamy.
@@ -128,7 +128,7 @@ impl Picture {
     }
 }
 impl Card {
-    fn new(b: &Back, size: (u32, u32), seed: u32, own: Option<&RgbImage>) -> Self {
+    pub(crate) fn new(b: &Back, size: (u32, u32), seed: u32, own: Option<&RgbImage>) -> Self {
         let (w, h) = (size.0 as f32, size.1 as f32);
         let short = w.min(h);
         let (board, rough) = match b.kind {
@@ -152,7 +152,7 @@ impl Card {
             own: own.filter(|i| b.kind == BackKind::Own && i.width() > 0 && i.height() > 0).and_then(|i| Picture::new(i, (w, h))),
         }
     }
-    fn at(&self, x: f32, y: f32) -> [f32; 3] {
+    pub(crate) fn at(&self, x: f32, y: f32) -> [f32; 3] {
         let tone = 1.0 + self.rough[0] * self.fibre.at(x, y) + self.rough[1] * self.grit.at(x, y) + self.rough[2] * self.blot.at(x, y);
         let mut c = self.own.as_ref().map_or_else(|| self.board.map(|v| v * tone), |p| p.at(x, y));
         if self.kind == BackKind::Notebook {

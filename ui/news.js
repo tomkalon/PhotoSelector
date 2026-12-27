@@ -4,14 +4,11 @@
  * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
-  version: '0.12.2',
+  version: '0.13.0',
   items: [
-    { title: 'Oryginał zawsze zostaje', text: 'Nadpisane zdjęcie ma teraz swój oryginał w ukrytym folderze obok. W Korekcie jest przycisk „Przywróć oryginał”.', pics: [['nadpisane', 'Nadpisane zdjęcie'], ['przywrocone', 'Po przywróceniu']] },
-    { title: 'Nowy znak wodny zamiast drugiego', text: 'Program pokazuje, które zdjęcia mają już znak, i podmienia stary na nowy. Gdy się pomyli, poprawisz go sam. „Wybrane” zaczynają się teraz bez zaznaczonych zdjęć.', pics: [['znak-stary', 'Było'], ['znak-nowy', 'Jest']] },
-    { title: 'Własne presety łatwiej zmienić', text: 'Zmiany w presecie zapiszesz jednym kliknięciem i możesz to cofnąć. „Kopiuj…” robi z nich nowy preset w wybranym folderze.', pics: [['preset-zmiana', 'Zapisz albo cofnij zmiany'], ['preset-kopia', 'Zrób kopię']] },
-    { title: 'Kopiowanie w dowolne miejsce', text: 'Zdjęcia skopiujesz do każdego folderu na komputerze albo na pendrive. Program pamięta ostatnio używane miejsca.', pics: [['inne-miejsce', '']] },
-    { title: 'Usuń oryginały', text: 'W bibliotece, pod „Więcej” przy sesji. Lista pokazuje, co zostanie po każdym oryginale. Zapisane ustawienia najpierw stają się gotowym plikiem.', pics: [['oryginaly', '']] },
-    { title: 'Porządek w Korekcie', text: 'LUT-y i presety są obok siebie, pod nimi efekty i tło. Wczytywanie i zapisywanie jest pod małym plusem.', pics: [['polki', '']] },
+    { title: 'Kolaż ze zdjęć', text: 'Zaznacz zdjęcia w bibliotece i naciśnij „Zrób kolaż”. Program sam je ułoży, a każde możesz przesunąć, obrócić i przyciąć.', pics: [['kolaz-rozrzucony', 'Rozrzucone'], ['kolaz-obok', 'Obok siebie']] },
+    { title: 'Tło i odbitki', text: 'Zdjęcia leżą na starej kartce, na dowolnym kolorze albo na przezroczystym tle. Odbitki mają biały brzeg, ząbki albo są bez ramki.', pics: [['kolaz-kolor', 'Dowolny kolor'], ['kolaz-przezroczysty', 'Przezroczyste']] },
+    { title: 'Zapis, gdzie chcesz', text: 'W sesji, na pulpicie albo w innym folderze, jako JPG, PNG lub WebP. Kolaż z sesji później poprawisz, a zdjęcia zostają bez zmian.', pics: [['kolaz-zapis', '']] },
   ],
 };
 /** Po aktualizacji z wersji `old`. Nowy użytkownik nie potrzebuje listy zmian. */

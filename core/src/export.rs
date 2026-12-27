@@ -57,6 +57,11 @@ pub fn jpg(edit: &Edit, path: &Path, kit: &Kit, side: u32) -> Result<Vec<u8>, St
     Ok(out)
 }
 
+/// Zdjęcie ustawione prosto i jego profil kolorów.
+pub(crate) type Upright = (RgbImage, Option<Vec<u8>>);
+/// To samo po poprawce, z przezroczystością.
+pub(crate) type Clear = (RgbaImage, Option<Vec<u8>>);
+
 /// Gotowy plik i jego rozmiar w punktach.
 pub struct Ready {
     pub data: Vec<u8>,
@@ -79,14 +84,18 @@ impl Edit {
         if !self.valid() {
             return Err("Nieprawidłowe ustawienia korekty".into());
         }
-        let (img, icc) = analyze::upright(&std::fs::read(path).map_err(|e| e.to_string())?)?;
+        let (img, icc) = self.clear(analyze::upright(&std::fs::read(path).map_err(|e| e.to_string())?)?, kit, format.most(side))?;
+        format.pack(&img, icc)
+    }
+    /// Zdjęcie z poprawką, najwyżej tak duże jak `most` i przezroczyste poza odbitką.
+    pub(crate) fn clear(&self, (img, icc): Upright, kit: &Kit, most: u32) -> Result<Clear, String> {
         let img = match &self.crop {
             Some(c) => crop::cut(&img, c)?,
             None => img,
         };
         // zdjęcie zmniejszamy przed efektami, żeby ziarno i ząbki pasowały do gotowego rozmiaru
-        let img = self.fitted(img, format.most(side))?;
-        format.pack(&self.apply_clear(img, kit)?, icc)
+        let img = self.fitted(img, most)?;
+        Ok((self.apply_clear(img, kit)?, icc))
     }
     /// Zmniejsza zdjęcie tak, żeby razem z ramką zmieściło się w `most`.
     pub(crate) fn fitted(&self, img: RgbImage, most: u32) -> Result<RgbImage, String> {
@@ -126,11 +135,19 @@ pub(crate) fn png(img: &RgbaImage, icc: Option<Vec<u8>>) -> Result<Vec<u8>, Stri
     Ok(out)
 }
 
+pub(crate) fn webp_quick(img: &RgbaImage) -> Result<Vec<u8>, String> {
+    webp_at(img, None, 0)
+}
 pub(crate) fn webp(img: &RgbaImage, icc: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    webp_at(img, icc, 4)
+}
+/// `method` od 0 do 6: im więcej, tym wolniej i tym mniejszy plik.
+fn webp_at(img: &RgbaImage, icc: Option<&[u8]>, method: i32) -> Result<Vec<u8>, String> {
     let (w, h) = img.dimensions();
     let bad = |e: String| format!("Nie udało się zapisać WebP: {e}");
     let mut c = webp::WebPConfig::new().map_err(|()| bad("nieznana wersja biblioteki".into()))?;
     c.quality = QUALITY;
+    c.method = method;
     c.alpha_quality = 100;
     c.thread_level = 1;
     let out = webp::Encoder::from_rgba(img.as_raw(), w, h).encode_advanced(&c).map_err(|e| bad(format!("{e:?}")))?;

@@ -2,6 +2,30 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.13.0
+
+### Kolaż ze zdjęć
+
+Zaznacz zdjęcia w bibliotece i naciśnij „Zrób kolaż”. Program sam je ułoży, a każde możesz przesunąć, obrócić i przyciąć.
+
+| Rozrzucone | Obok siebie |
+| --- | --- |
+| ![Rozrzucone](upgrades/0.13.0/kolaz-rozrzucony.webp) | ![Obok siebie](upgrades/0.13.0/kolaz-obok.webp) |
+
+### Tło i odbitki
+
+Zdjęcia leżą na starej kartce, na dowolnym kolorze albo na przezroczystym tle. Odbitki mają biały brzeg, ząbki albo są bez ramki.
+
+| Dowolny kolor | Przezroczyste |
+| --- | --- |
+| ![Dowolny kolor](upgrades/0.13.0/kolaz-kolor.webp) | ![Przezroczyste](upgrades/0.13.0/kolaz-przezroczysty.webp) |
+
+### Zapis, gdzie chcesz
+
+W sesji, na pulpicie albo w innym folderze, jako JPG, PNG lub WebP. Kolaż z sesji później poprawisz, a zdjęcia zostają bez zmian.
+
+![Zapis, gdzie chcesz](upgrades/0.13.0/kolaz-zapis.webp)
+
 ## 0.12.2
 
 ### Oryginał zawsze zostaje

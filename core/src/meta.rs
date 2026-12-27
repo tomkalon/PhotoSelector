@@ -13,6 +13,20 @@ pub struct Settings {
     pub exposure: Option<f32>,
     pub iso: Option<u32>,
 }
+impl Settings {
+    /// Słowami: „35 mm, f/1.8, 1/60 s, ISO 3200”. Pusty tekst, gdy aparat nic nie zapisał.
+    pub fn words(&self) -> String {
+        let good = |v: Option<f32>| v.filter(|v| v.is_finite() && *v > 0.0);
+        let time = |t: f32| if t >= 0.3 { format!("{} s", (t * 10.0).round() / 10.0) } else { format!("1/{:.0} s", 1.0 / t) };
+        let all = [
+            good(self.focal).map(|v| format!("{v:.0} mm")),
+            good(self.aperture).map(|v| format!("f/{}", (v * 10.0).round() / 10.0)),
+            good(self.exposure).map(time),
+            self.iso.map(|v| format!("ISO {v}")),
+        ];
+        all.into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Meta {
@@ -33,6 +47,9 @@ pub struct Meta {
     /// Kopia ma w sobie przepis, więc można ją dalej zmieniać od oryginału.
     #[serde(default)]
     pub recipe: bool,
+    /// To kolaż zapisany z układem, więc można go otworzyć i poprawić.
+    #[serde(default)]
+    pub collage: bool,
 }
 
 impl Meta {
@@ -77,6 +94,19 @@ pub fn parse_time(s: &str) -> Option<i64> {
     let yoe = y2 - era * 400;
     let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + (153 * m2 + 2) / 5 + d - 1 - 719_468;
     Some(days * 86_400 + h * 3600 + mi * 60 + sec)
+}
+
+/// Sekundy → "2026:06:21 11:36:48".
+fn show_time(t: i64) -> Option<String> {
+    let (days, s) = (t.div_euclid(86_400) + 719_468, t.rem_euclid(86_400));
+    let era = days.div_euclid(146_097);
+    let doe = days - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (1970..=9999).contains(&y).then(|| format!("{y:04}:{m:02}:{d:02} {:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60))
 }
 
 struct Tiff<'a, R> {
@@ -304,9 +334,40 @@ pub fn comment(jpg: &mut Vec<u8>, text: &[u8]) {
     jpg.splice(to..to, [&[0xFF, 0xFE][..], &size, text].concat());
 }
 
-/// Notatki programu w komentarzach od pozycji `pos`: czy jest znak wodny i czy jest przepis.
-fn notes<R: Read + Seek>(r: &mut R, mut pos: u64) -> (bool, bool) {
-    let (mut signed, mut recipe) = (false, false);
+/// Komentarz zaczynający się od `note`, już bez tego początku.
+pub(crate) fn find_comment<'a>(jpg: &'a [u8], note: &[u8]) -> Option<&'a [u8]> {
+    let mut pos = 2;
+    while let Some(&[0xFF, kind, a, b]) = jpg.get(pos..pos + 4) {
+        let end = pos + 2 + usize::from(u16::from_be_bytes([a, b]));
+        if kind == 0xDA || end < pos + 4 {
+            return None;
+        }
+        if let Some(text) = jpg.get(pos + 4..end).filter(|_| kind == 0xFE).and_then(|v| v.strip_prefix(note)) {
+            return Some(text);
+        }
+        pos = end;
+    }
+    None
+}
+
+/// Same daty i rozmiar, bez aparatu: tyle wystarcza, żeby zdjęcie złożone w programie stanęło na swoim miejscu w sesji.
+pub fn exif_with_time(time: i64, w: u32, h: u32) -> Option<Vec<u8>> {
+    let date = [show_time(time)?.as_bytes(), b"\0"].concat();
+    let entry =
+        |tag: u16, kind: u16, count: u32, value: u32| [&tag.to_le_bytes()[..], &kind.to_le_bytes(), &count.to_le_bytes(), &value.to_le_bytes()].concat();
+    // nagłówek 8, pierwszy katalog 2 + 2 × 12 + 4, drugi 2 + 4 × 12 + 4, potem data
+    let (first, second, text) = (8u32, 38u32, 92u32);
+    let size = date.len() as u32;
+    let mut b = [b"Exif\0\0II*\0".as_slice(), &first.to_le_bytes()].concat();
+    b.extend([&2u16.to_le_bytes()[..], &entry(0x0132, 2, size, text), &entry(0x8769, 4, 1, second), &[0; 4]].concat());
+    b.extend([&4u16.to_le_bytes()[..], &entry(0x9003, 2, size, text), &entry(0x9004, 2, size, text)].concat());
+    b.extend([&entry(0xA002, 4, 1, w)[..], &entry(0xA003, 4, 1, h), &[0; 4], &date].concat());
+    Some(b)
+}
+
+/// Notatki programu w komentarzach od pozycji `pos`: znak wodny, przepis i układ kolażu.
+fn notes<R: Read + Seek>(r: &mut R, mut pos: u64) -> [bool; 3] {
+    let mut out = [false; 3];
     // każda notatka to osobny komentarz, a jest ich najwyżej kilka
     for _ in 0..8 {
         let mut b = Vec::with_capacity(4 + SIGNED.len());
@@ -314,11 +375,12 @@ fn notes<R: Read + Seek>(r: &mut R, mut pos: u64) -> (bool, bool) {
         if read.is_err() || b.len() < 4 || b[..2] != [0xFF, 0xFE] {
             break;
         }
-        signed |= b[4..] == *SIGNED;
-        recipe |= b[4..].starts_with(crate::recipe::NOTE);
+        out[0] |= b[4..] == *SIGNED;
+        out[1] |= b[4..].starts_with(crate::recipe::NOTE);
+        out[2] |= b[4..].starts_with(crate::collage::NOTE);
         pos += 2 + u64::from(u16::from_be_bytes([b[2], b[3]]));
     }
-    (signed, recipe)
+    out
 }
 
 /// Metadane JPG zaczynającego się na pozycji `start`.
@@ -339,14 +401,15 @@ fn read_jpg<R: Read + Seek>(r: &mut R, start: u64) -> io::Result<Meta> {
         }
         if h[1] == 0xE1 && &h[4..10] == b"Exif\0\0" {
             let next = pos + 2 + u64::from(u16::from_be_bytes([h[2], h[3]]));
-            let (signed, recipe) = notes(r, next);
-            let (signed, recipe) = (plain.signed || signed, plain.recipe || recipe);
-            return Ok(Meta { preview: None, signed, recipe, ..read_tiff(r, pos + 10).unwrap_or(plain) });
+            let [signed, recipe, collage] = notes(r, next);
+            let (signed, recipe, collage) = (plain.signed || signed, plain.recipe || recipe, plain.collage || collage);
+            return Ok(Meta { preview: None, signed, recipe, collage, ..read_tiff(r, pos + 10).unwrap_or(plain) });
         }
         if h[1] == 0xFE {
-            let (signed, recipe) = notes(r, pos);
+            let [signed, recipe, collage] = notes(r, pos);
             plain.signed |= signed;
             plain.recipe |= recipe;
+            plain.collage |= collage;
         }
         pos += 2 + u64::from(u16::from_be_bytes([h[2], h[3]]));
     }
@@ -406,5 +469,8 @@ mod tests {
         assert_eq!(parse_time("2024:01:01 12:60:00"), None);
         assert_eq!(parse_time("999999999999999:12:01 12:00:00"), None);
         assert_eq!(parse_time("    :  :     :  :  "), None);
+        for s in ["1970:01:01 00:00:00", "2024:02:29 23:59:59", "2026:12:31 07:08:09", "2100:03:01 12:00:00"] {
+            assert_eq!(show_time(parse_time(s).unwrap()).as_deref(), Some(s));
+        }
     }
 }

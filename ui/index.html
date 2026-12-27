@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="pl">
-<head><meta charset="utf-8"><title>Gemma PhotoSelector</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="versions.css"><link rel="stylesheet" href="library.css"><link rel="stylesheet" href="import.css"><link rel="stylesheet" href="many.css"></head>
+<head><meta charset="utf-8"><title>Gemma PhotoSelector</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="versions.css"><link rel="stylesheet" href="library.css"><link rel="stylesheet" href="import.css"><link rel="stylesheet" href="many.css"><link rel="stylesheet" href="collage.css"><link rel="stylesheet" href="ai.css"></head>
 <body class="lib">
 <canvas id="backdrop" width="96" height="64" aria-hidden="true"></canvas>
 <header>
@@ -34,7 +34,20 @@
   <p class="dim">Ustawienia zapisują się same.</p>
   <button id="reset" class="soft">Przywróć domyślne</button>
   <button id="log" class="soft" title="Pokaż plik z zapisem błędów i awarii">Pokaż dziennik błędów</button>
-  <p class="dim" id="version"></p>
+  <div id="dev" hidden>
+    <h3>Programista <span class="on2">Włączony</span></h3>
+    <label><span>Praca z Claude Code<small>Pokazuje „Oceń z AI” i „Przerób z AI” przy sesji</small></span><input type="checkbox" id="devUse"></label>
+    <div id="devParts">
+      <div class="fld"><b>Folder wymiany</b><div class="file"><span id="devDir"></span><button id="devPick" class="soft">Zmień…</button></div><small>Claude widzi tylko ten folder z małymi kopiami. Zdjęć w bibliotece nie może zmienić ani usunąć.</small></div>
+      <div class="fld"><b><label for="devFive">Najwyżej z limitu 5 godzin</label><span id="devFiveOf"></span></b><input type="range" id="devFive" min="1" max="100"></div>
+      <div class="fld"><b><label for="devWeek">Najwyżej z limitu tygodnia</label><span id="devWeekOf"></span></b><input type="range" id="devWeek" min="1" max="100"><small>To część Twojego planu Claude. Po dojściu do progu praca staje, a resztę dokończysz później.</small></div>
+      <div class="fld" id="devJobsBox"><b>Zadania</b><div id="devJobs"></div></div>
+      <button id="devNotes" class="soft"></button>
+    </div>
+    <p id="devSaid" class="note" role="status" hidden></p>
+    <button id="devOff" class="soft bad">Wyłącz tryb programisty</button>
+  </div>
+  <button id="versionRow"><b id="version"></b><small id="versionMore" role="status"></small></button>
 </div>
 <div id="notice" role="status" hidden><span id="message"></span><button id="noteAct" class="soft" hidden></button><button id="dismiss" aria-label="Zamknij komunikat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6.500 6.500l11 11M17.500 6.500l-11 11"/></svg></button></div>
 <div id="update" role="status" hidden><span id="updateText"></span><button id="news" class="soft">Co nowego</button><button id="install" class="main">Aktualizuj</button><button id="later" class="soft" title="Przypomnę przy następnym uruchomieniu">Później</button></div>
@@ -144,6 +157,7 @@
   </aside>
 </div>
 <div id="many" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="manyTitle" hidden></div>
+<div id="collage" role="dialog" tabindex="-1" aria-modal="true" aria-label="Kolaż" hidden></div>
 <dialog id="confirm">
   <h2>Przenieść zdjęcia do Kosza?</h2>
   <p id="summary"></p>
@@ -224,6 +238,20 @@
     <div id="takeHoles"><b>Zdjęcia z ramką</b><div class="lseg" role="group" aria-label="Zdjęcia z ramką"><button data-holes="jpg" title="Jeden zwykły obraz z białym tłem">JPG</button><button data-holes="webp" title="Przezroczyste tło, mały plik">WebP</button><button data-holes="png" title="Przezroczyste tło, duży plik">PNG</button></div></div>
     <div class="go"><button id="takeInto" class="soft" title="Całe pliki, JPG razem z RAW">Do folderu…</button><button id="takeClip" class="main" title="Potem wkleisz je klawiszami Ctrl+V"></button></div></div>
 </dialog>
+<dialog id="kolPick" aria-labelledby="kolPickTitle">
+  <div class="ends"><div><h2 id="kolPickTitle"></h2><p id="kolPickOf" class="dim" role="status"></p></div><select id="kolPickFrom" aria-label="Sesja"></select><button id="kolPickClose" class="soft">Anuluj</button><button id="kolPickGo" class="main"></button></div>
+  <div id="kolPickList" class="shots" role="group" aria-label="Zdjęcia sesji"></div>
+</dialog>
+<dialog id="kolSave" aria-labelledby="kolSaveTitle">
+  <h2 id="kolSaveTitle">Zapisz kolaż</h2>
+  <div class="two2"><div><div id="kolSmall" aria-hidden="true"></div><label class="fld"><span>Nazwa</span><input id="kolName" type="text" maxlength="120" spellcheck="false"></label>
+      <div id="kolOther" hidden><div class="lseg" role="group" aria-label="Sesja"><button id="kolOld">Istniejąca sesja</button><button id="kolNew">Nowa sesja</button></div><label class="fld" id="kolFresh"><input id="kolFolder" type="text" maxlength="120" spellcheck="false" placeholder="Nazwa nowej sesji" aria-label="Nazwa nowej sesji"></label><div id="kolTargets" class="pickl tall" role="group" aria-label="Wybierz"></div></div></div>
+    <div><div class="fld"><b>Gdzie</b><div id="kolWhere" role="group" aria-label="Gdzie"></div></div>
+      <div class="fld"><b>Rodzaj pliku</b><div id="kolKind" class="lseg" role="group" aria-label="Rodzaj pliku"><button data-kind="jpg">JPG</button><button data-kind="png">PNG</button><button data-kind="webp">WebP</button></div></div>
+      <div class="fld"><b>Wielkość</b><div id="kolSide" class="lseg" role="group" aria-label="Wielkość"><button data-kolside="print">Do druku</button><button data-kolside="middle">Średni</button><button data-kolside="phone">Na telefon</button></div><p id="kolSize" class="dim"></p></div></div></div>
+  <p id="kolText" class="dim"></p><p id="kolSaid" role="status" hidden></p>
+  <div class="actions"><button id="kolClip" class="soft" title="Potem wkleisz go klawiszami Ctrl+V"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg>Do schowka</button><button id="kolNo" class="soft">Anuluj</button><button id="kolGo" class="main">Zapisz kolaż</button></div>
+</dialog>
 <dialog id="into" aria-labelledby="intoTitle">
   <div class="pics"></div>
   <div class="form">
@@ -245,6 +273,15 @@
   <p id="movesMore" class="dim"></p>
   <div class="actions"><button id="movesForget" class="soft" title="Oznaczenia tych zdjęć przepadną, a program nie zapyta o nie więcej">Nie przypisuj</button><button id="movesClose" class="soft" autofocus>Zamknij</button><button id="movesYes" class="main">Zaktualizuj</button></div>
 </dialog>
+<div id="aiPage" tabindex="-1" hidden></div>
+<dialog id="aiTask" aria-labelledby="aiTaskTitle">
+  <h2 id="aiTaskTitle"></h2>
+  <div id="aiForm" class="two2"><div id="aiLeft"></div><div><label class="fld" id="aiWordsBox"><b id="aiWordsName"></b><textarea id="aiWords" rows="3" maxlength="600" spellcheck="false" placeholder="Np. jednolite retro, jak ze starego filmu"></textarea></label><div id="aiRight"></div></div></div>
+  <div id="aiDone" hidden></div>
+  <p id="aiSaid" class="note" role="status" hidden></p>
+  <div class="actions"><p id="aiFoot" class="dim"></p><button id="aiNo" class="soft"></button><button id="aiGo"></button></div>
+</dialog>
+<dialog id="aiBig" aria-label="Zdjęcie"><img id="aiBigPic" alt=""></dialog>
 <div id="busy" hidden><div class="panel"><p id="busytext"></p><button id="busyStop" class="soft" hidden>Przerwij</button></div></div>
 <script src="versions.js"></script>
 <script src="app.js"></script>
@@ -261,6 +298,7 @@
 <script src="import.js"></script>
 <script src="phone.js"></script>
 <script src="news.js"></script>
-<script src="library.js"></script>
+<script src="layouts.js"></script><script src="collage.js"></script><script src="kolsave.js"></script>
+<script src="library.js"></script><script src="ai.js"></script>
 </body>
 </html>

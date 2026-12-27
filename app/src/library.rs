@@ -88,7 +88,7 @@ struct SessionRow {
 
 /// numer, nazwa, sesja, czas, proporcje, aparat, obiektyw, oznaczenie, ulubione, ocena, bajty, rodzaje plików, bajty RAW-a, który ma JPG,
 /// znacznik zapisanych ustawień albo zero
-type Row = (u32, String, usize, i64, f32, usize, usize, Option<Mark>, bool, Option<u8>, u64, u8, u64, u32);
+type Row = (u32, String, usize, i64, f32, usize, usize, Option<Mark>, bool, Option<u8>, u64, u8, u64, u32, bool);
 
 #[derive(Default, Serialize)]
 struct Data {
@@ -240,6 +240,29 @@ impl Library {
         let Some(&(s, i)) = v.spots.get(&id) else { return lock(&self.hidden).get(&id).cloned() };
         Some((v.sessions[s].root.clone(), v.sessions[s].shots[i].source().clone()))
     }
+    /// Pliki sesji `root` o tej nazwie, bez względu na podfolder.
+    pub fn named(&self, root: &Path, name: &str) -> Vec<(PathBuf, FileRef)> {
+        let v = lock(&self.view).clone();
+        let mine = v.sessions.iter().filter(|s| s.root == root).flat_map(|s| s.shots.iter());
+        mine.map(Shot::source)
+            .filter(|f| Path::new(&f.rel).file_name().is_some_and(|n| n.eq_ignore_ascii_case(name)))
+            .map(|f| (root.to_path_buf(), f.clone()))
+            .collect()
+    }
+    /// Numer zdjęcia spod ścieżki. Pliku, którego nie ma na liście, na przykład ukrytego oryginału, też da się użyć.
+    pub fn reach(&self, path: &Path) -> Option<u32> {
+        let v = lock(&self.view).clone();
+        for s in v.sessions.iter().filter(|s| path.starts_with(&s.root)) {
+            if let Some(f) = s.shots.iter().map(Shot::source).find(|f| s.root.join(&f.rel) == path) {
+                return Some(self.number(&s.root, f));
+            }
+        }
+        let (size, mtime) = scan::stat(path).ok()?;
+        let (root, file) = (path.parent()?.to_path_buf(), FileRef { rel: path.file_name()?.to_string_lossy().into_owned(), size, mtime });
+        let id = self.number(&root, &file);
+        lock(&self.hidden).insert(id, (root, file));
+        Some(id)
+    }
     pub fn saved(&self) -> Result<Saved, String> {
         lock(&self.saved).clone()
     }
@@ -385,6 +408,7 @@ impl Library {
                         kinds,
                         shot.raw.as_ref().filter(|_| shot.jpg.is_some()).map_or(0, |f| f.size),
                         edit.map_or(0, |e| e.stamp()),
+                        shot.collage,
                     ));
                 }
                 let (id, low) = (self.session_id(&s.root), library::low(&s.root));
@@ -902,7 +926,6 @@ pub fn marked(root: &Path, name: &str, mark: Mark) -> (PathBuf, Option<Placed>) 
     (root.join(name), Some(placed(mark, &[root.join(name)])))
 }
 /// Numer sesji w tym folderze i liczba jej ujęć.
-#[cfg(test)]
 pub fn session_at(app: &App, root: &Path) -> Option<(u32, usize)> {
     lock(&app.library.view).sessions.iter().find(|s| s.root == root).map(|s| (s.id, s.shots.len()))
 }
@@ -963,9 +986,9 @@ pub fn outside_list(app: Shared) -> Vec<Spot> {
 }
 /// Okno Windows z wyborem dowolnego folderu. Tylko tak wskazane miejsce może być celem poza biblioteką.
 #[tauri::command(async)]
-pub fn outside_pick(app: Shared) -> Option<PathBuf> {
+pub fn outside_pick(title: Option<String>, app: Shared) -> Option<PathBuf> {
     let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
-    let mut dialog = rfd::FileDialog::new().set_title("Gdzie skopiować zdjęcia?");
+    let mut dialog = rfd::FileDialog::new().set_title(title.unwrap_or_else(|| "Gdzie skopiować zdjęcia?".into()));
     if let Some(p) = spots(&app).into_iter().chain(home).find(|p| p.is_dir()) {
         dialog = dialog.set_directory(p);
     }
@@ -981,17 +1004,30 @@ pub fn transfer_show(app: Shared) -> Result<usize, String> {
     crate::shell::reveal(&files)
 }
 
-fn outside_room(app: &App, o: &Order) -> Result<Room, String> {
-    if o.moves {
-        return Err("W inne miejsce można tylko kopiować.".into());
-    }
-    let place = o.place.clone().filter(|p| spots(app).contains(p)).ok_or("Wybierz folder w oknie Windows.")?;
+/// Czy folder należy do biblioteki.
+pub fn has(app: &App, dir: &Path) -> bool {
+    lock(&app.library.view).data.places.iter().any(|p| dir.starts_with(&p.path))
+}
+/// Czy w tym folderze leży jakieś miejsce z biblioteki.
+pub fn holds(app: &App, dir: &Path) -> bool {
+    lock(&app.library.view).data.places.iter().any(|p| p.path.starts_with(dir))
+}
+/// Sprawdza folder wskazany w oknie Windows.
+pub fn outside(app: &App, path: &Path) -> Result<PathBuf, String> {
+    let place = Some(path.to_path_buf()).filter(|p| spots(app).contains(p)).ok_or("Wybierz folder w oknie Windows.")?;
     if place.components().any(|c| c.as_os_str() == kept::DIR) {
         return Err("To ukryty folder programu z oryginałami. Wybierz inny.".into());
     }
     if !place.is_dir() {
         return Err("Tego folderu teraz nie ma. Podłącz dysk albo wybierz inne miejsce.".into());
     }
+    Ok(place)
+}
+fn outside_room(app: &App, o: &Order) -> Result<Room, String> {
+    if o.moves {
+        return Err("W inne miejsce można tylko kopiować.".into());
+    }
+    let place = outside(app, o.place.as_deref().ok_or("Wybierz folder w oknie Windows.")?)?;
     let name = place.file_name().unwrap_or(place.as_os_str()).to_string_lossy().into_owned();
     Ok(Room { homes: (place.clone(), place.clone()), disk: place.clone(), root: place, name, fresh: false })
 }

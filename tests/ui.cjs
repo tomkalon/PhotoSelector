@@ -1243,7 +1243,7 @@ async function extras(browser) {
   await key('Escape');
   // powiadomienie o nowej wersji; nieudana aktualizacja niczego nie psuje
   assert.ok((await text('#update')).includes('0.2.0'));
-  assert.equal(await text('#version'), 'Wersja 0.1.0');
+  assert.equal(await text('#version'), 'Gemma PhotoSelector 0.1.0');
   if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/update.png' });
   const before2 = await page.evaluate(() => localStorage.getItem('settings'));
   await page.click('#install');

@@ -48,17 +48,23 @@ pub fn clip_copy(ids: Vec<u32>, side: u32, format: Option<Format>, app: Shared, 
 }
 
 /// Pliki do schowka leżą w danych programu do następnego kopiowania.
-fn sweep(app: &App, but: Option<&Path>) {
+pub fn sweep(app: &App, but: Option<&Path>) {
     for e in std::fs::read_dir(app.store.clip()).into_iter().flatten().flatten().filter(|e| but != Some(&e.path())) {
         let _ = std::fs::remove_dir_all(e.path());
     }
 }
 
-fn ready(app: &App, ids: &[u32], side: u32, format: Option<Format>) -> Result<(PathBuf, Vec<PathBuf>, Copied), String> {
-    let _task = log::task(format!("kopiowanie do schowka, zdjęć {}", ids.len()));
+/// Nowy folder na pliki do schowka.
+pub fn room(app: &App) -> Result<PathBuf, String> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let dir = app.store.clip().join(stamp.to_string());
     std::fs::create_dir_all(&dir).map_err(|e| format!("Nie udało się przygotować miejsca na zdjęcia: {e}"))?;
+    Ok(dir)
+}
+
+fn ready(app: &App, ids: &[u32], side: u32, format: Option<Format>) -> Result<(PathBuf, Vec<PathBuf>, Copied), String> {
+    let _task = log::task(format!("kopiowanie do schowka, zdjęć {}", ids.len()));
+    let dir = room(app)?;
     let all = edits::crew(app, ids, |id| {
         let (root, file) = app.library.file(*id).ok_or("Lista zdjęć zmieniła się w międzyczasie. Zaznacz je jeszcze raz.")?;
         one(app, root, file, side, format)

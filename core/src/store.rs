@@ -178,7 +178,7 @@ fn hash(s: &str) -> String {
 }
 
 /// Zapis przez plik tymczasowy, żeby przerwanie nie zostawiło połowy pliku.
-pub(crate) fn write(path: &Path, data: &[u8]) -> std::io::Result<()> {
+pub fn write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     replace(path, data, true)
 }
 

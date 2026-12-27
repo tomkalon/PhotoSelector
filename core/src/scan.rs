@@ -36,6 +36,8 @@ pub struct Shot {
     pub signed: bool,
     /// Kopia z przepisem: da się ją dalej zmieniać od oryginału.
     pub recipe: bool,
+    /// Kolaż, który można otworzyć i poprawić.
+    pub collage: bool,
 }
 
 impl Shot {
@@ -186,6 +188,7 @@ pub fn pair(found: Vec<Found>) -> Vec<Shot> {
             settings: f.meta.settings,
             signed: f.meta.signed,
             recipe: f.meta.recipe,
+            collage: f.meta.collage,
         });
     };
     for files in by.values() {

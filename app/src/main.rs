@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Okno PhotoSelector: polecenia dla interfejsu i podawanie obrazów.
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo, clippy::unimplemented, clippy::dbg_macro))]
+mod ai;
 mod backup;
 mod camera;
 mod card;
 mod clip;
+mod collage;
 mod color;
 mod edits;
 mod library;
@@ -84,6 +86,9 @@ struct App {
     cards: Cards,
     edits: edits::Edits,
     recipes: recipe::Recipes,
+    desk: collage::Desk,
+    /// Zapis danych AI, jeden naraz.
+    ai: Mutex<()>,
     /// Wybrana i sprawdzona kopia danych, która czeka na zgodę.
     backup: Mutex<Option<photoselector_core::backup::Backup>>,
     /// Nowsza wersja znaleziona przy starcie.
@@ -113,6 +118,8 @@ impl App {
             cards: Cards::new(&store),
             edits: Default::default(),
             recipes: Default::default(),
+            desk: Default::default(),
+            ai: Mutex::default(),
             camera: Default::default(),
             phone: Default::default(),
             store,
@@ -959,6 +966,30 @@ fn main() {
             clip::clip_holes,
             clip::clip_copy,
             recipe::recipe,
+            collage::collage_sheet,
+            collage::collage_ground,
+            collage::collage_save,
+            collage::collage_clip,
+            collage::collage_open,
+            collage::collage_show,
+            collage::collage_close,
+            ai::ai_state,
+            ai::ai_setup,
+            ai::ai_folder,
+            ai::ai_rules,
+            ai::ai_open,
+            ai::ai_prepare,
+            ai::ai_scores,
+            ai::ai_mark,
+            ai::ai_plans,
+            ai::ai_picks,
+            ai::ai_lesson,
+            ai::ai_view,
+            ai::ai_save,
+            ai::ai_forget,
+            ai::ai_notes,
+            ai::ai_note,
+            ai::ai_export,
             originals::original_back,
             recipe::copies,
             recipe::library_copies,

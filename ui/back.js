@@ -31,9 +31,9 @@ function pickBack(id) {
 }
 /** Najdłuższy bok własnego obrazka. Kartka jest pod zdjęciem i w cieniu, więc więcej punktów nic nie daje. */
 const CARD_SIDE = 2800;
-async function addCard(file) {
-  const mine = L, src = URL.createObjectURL(file), i = new Image();
-  L.wait = true; L.said = 'Dodaję tło…'; drawLight();
+/** Zapisuje obrazek jako własną kartkę i oddaje jej numer. Z niego korzysta też kolaż. */
+async function sendCard(file) {
+  const src = URL.createObjectURL(file), i = new Image();
   try {
     i.src = src;
     await i.decode().catch(() => { throw new Error('Tego pliku nie da się otworzyć jako obrazu.'); });
@@ -41,13 +41,20 @@ async function addCard(file) {
     c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
     g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(i, 0, 0, c.width, c.height);
     const jpg = await new Promise((r, no) => c.toBlob(b => b ? r(b) : no(new Error('Nie udało się przygotować obrazka.')), 'image/jpeg', .92));
-    const id = await invoke('card_add', { name: file.name.replace(/\.[^.]*$/, ''), data: [...new Uint8Array(await jpg.arrayBuffer())] });
+    return await invoke('card_add', { name: file.name.replace(/\.[^.]*$/, ''), data: [...new Uint8Array(await jpg.arrayBuffer())] });
+  } finally { URL.revokeObjectURL(src); }
+}
+async function addCard(file) {
+  const mine = L;
+  L.wait = true; L.said = 'Dodaję tło…'; drawLight();
+  try {
+    const id = await sendCard(file);
     await readOwn(mine);
     if (L !== mine) return;
     L.wait = false; L.said = '';
     if (!(L.card.on && L.card.own === id)) pickBack('card:' + id); else drawLight();
     showPicked();
-  } catch (e) { report('tło: ' + e); if (L === mine) { L.wait = false; L.said = String(e.message ?? e); drawLight(); } } finally { URL.revokeObjectURL(src); }
+  } catch (e) { report('tło: ' + e); if (L === mine) { L.wait = false; L.said = String(e.message ?? e); drawLight(); } }
 }
 $('cardFile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f && L) addCard(f); });
 function changeCard(change, sheet = true) { L.card = { ...L.card, ...change }; L.said = ''; drawLight(); previewLight(); if (sheet) drawSheet(); }

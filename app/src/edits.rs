@@ -371,7 +371,7 @@ pub fn replaced(
     let p = p.as_mut().ok_or("Nie otwarto katalogu")?;
     let old = p.shots[id].clone();
     let meta = photoselector_core::meta::read(&path).unwrap_or_default();
-    let shot = Shot { jpg: Some(new.clone()), signed: meta.signed, recipe: meta.recipe, ..old.clone() };
+    let shot = Shot { jpg: Some(new.clone()), signed: meta.signed, recipe: meta.recipe, collage: meta.collage, ..old.clone() };
     Arc::make_mut(&mut p.shots)[id] = shot.clone();
     p.pairs.forget(id);
     match rated {

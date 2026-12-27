@@ -60,8 +60,8 @@ function digest(d) {
   });
   const withJpg = new Set(d.shots.filter(x => x[11] & 1).map(x => x[2]));
   B.photos = []; B.drops = [];
-  for (const [id, name, s, time, ratio, cam, lens, mark, fav, score, size, kinds, raw = 0, look = 0] of d.shots) {
-    const home = B.sessions[s], p = { id, name, s: home, time, ym: monthOf(time), ratio, cam: d.cams[cam], lens: d.lenses[lens], mark: mark ?? 'none', fav, score, size, raw, look };
+  for (const [id, name, s, time, ratio, cam, lens, mark, fav, score, size, kinds, raw = 0, look = 0, collage = false] of d.shots) {
+    const home = B.sessions[s], p = { id, name, s: home, time, ym: monthOf(time), ratio, cam: d.cams[cam], lens: d.lenses[lens], mark: mark ?? 'none', fav, score, size, raw, look, collage, jpg: !!(kinds & 1) };
     // RAW-y sesji liczymy ze wszystkich zdjęć, także teraz ukrytych
     if (raw) { if (mark === 'edit') home.spared++; else home.raws.push(p); } else if (kinds > 1) home.lone++;
     // odrzucone widać na swojej liście zawsze, także gdy „Pokazuj zdjęcia” je ukrywa
@@ -196,13 +196,18 @@ const rawsWord = n => pl(n, 'plik RAW', 'pliki RAW', 'plików RAW');
 /** Tylko tam, gdzie jest co usunąć: pary, których RAW nie czeka na edycję. */
 const rawsOf = s => s.raws.length && !s.offline ? s.raws : null;
 const unbin = () => '<button class="soft" data-a="unbin">Przywróć ostatnio usunięte</button>';
+/** Z zaznaczonych zdjęć powstaje kolaż, a jeden zaznaczony kolaż można poprawić. */
+function collageButton() {
+  const list = [...B.picked].map(id => B.byId.get(id)), old = list.length === 1 && list[0].collage;
+  return `<button class="main green" data-a="collage"${list.some(p => p.s.offline) ? ' disabled title="Podłącz dysk ze zdjęciami"' : ''}>${icon('collage')}${old ? 'Popraw kolaż' : 'Zrób kolaż'}</button>`;
+}
 function slot() {
   const j = B.job;
   if (B.picked.size) {
     const size = [...B.picked].reduce((n, id) => n + B.byId.get(id).size, 0);
-    return `<div class="bar slot" role="group" aria-label="Zaznaczone zdjęcia"><span class="txt"><b>Zaznaczono ${B.picked.size}</b><span>${mb(size)}</span></span>${B.view !== 'sessions' && B.shown.some(p => !B.picked.has(p.id)) ? '<button class="h" data-a="all">Zaznacz wszystkie</button>' : ''}<button class="h" data-a="none">Odznacz</button>${B.picked.size === 1 && B.view !== 'drops' ? `<button class="h" data-a="cover" title="Pokazuj to zdjęcie na kafelku sesji">${icon('title')}Ustaw jako okładkę</button>` : ''}${B.view === 'drops' ? `<button class="main" data-a="undrop">${icon('undo')}Cofnij odrzucenie</button></div>` : `<button class="main" data-a="into"${j && !j.ended ? ' disabled title="Poczekaj na koniec poprzedniego przenoszenia"' : ''}>${icon('add')}Dodaj do folderu</button></div>`}`;
+    return `<div class="bar slot" role="group" aria-label="Zaznaczone zdjęcia"><span class="txt"><b>Zaznaczono ${B.picked.size}</b><span>${mb(size)}</span></span>${B.view !== 'sessions' && B.shown.some(p => !B.picked.has(p.id)) ? '<button class="h" data-a="all">Zaznacz wszystkie</button>' : ''}<button class="h" data-a="none">Odznacz</button>${B.picked.size === 1 && B.view !== 'drops' ? `<button class="h" data-a="cover" title="Pokazuj to zdjęcie na kafelku sesji">${icon('title')}Ustaw jako okładkę</button>` : ''}${B.view === 'drops' ? `<button class="main" data-a="undrop">${icon('undo')}Cofnij odrzucenie</button></div>` : `${collageButton()}<button class="main" data-a="into"${j && !j.ended ? ' disabled title="Poczekaj na koniec poprzedniego przenoszenia"' : ''}>${icon('add')}Dodaj do folderu</button></div>`}`;
   }
-  if (!j) return !B.sent ? '' : `<div class="bar slot" role="status"><span class="txt">${esc(B.sent.text)}</span>${B.restorable ? `<button class="h" data-a="unbin">${B.sent.back}</button>` : ''}<button class="h ic" ${act('closesent', 'Ukryj')}>${icon('drop')}</button></div>`;
+  if (!j) return !B.sent ? '' : `<div class="bar slot" role="status"><span class="txt">${esc(B.sent.text)}</span>${B.sent.show ? '<button class="h" data-a="showsent">Pokaż</button>' : B.restorable && B.sent.back ? `<button class="h" data-a="unbin">${B.sent.back}</button>` : ''}<button class="h ic" ${act('closesent', 'Ukryj')}>${icon('drop')}</button></div>`;
   const n = j.done - j.failed, bad = j.failed ? ` <em title="${esc(j.error)}">Nie udało się: ${j.failed}. ${esc(j.error)}</em>` : '';
   const text = !j.ended ? `${j.undo ? 'Cofam' : j.move ? 'Przenoszenie' : 'Kopiowanie'}${j.undo ? '' : ` do „${esc(j.name)}”`}: ${j.done} z ${j.total}`
     : j.undo ? j.failed ? 'Nie wszystko udało się cofnąć.' : j.move ? 'Cofnięto. Zdjęcia są tam, gdzie były.' : 'Cofnięto. Kopie są w Koszu Windows.'
@@ -275,7 +280,7 @@ function wall() {
 /** Rzadsze czynności sesji: okładka, a pod kreską usuwanie. */
 function stageMore(s) {
   const open = B.menu === 'stage';
-  return `<span class="chip"><button class="bar solo" data-a="menu:stage" aria-expanded="${open}">${icon('dots')}Więcej</button>${open ? `<span class="pop"><span class="opts"><button class="opt pic" data-a="title:${s.id}">${icon('title')}Zmień okładkę</button><button class="opt pic" data-a="take:${s.id}">${icon('copy')}Kopiuj zdjęcia…</button><i class="line"></i>${rawsOf(s) ? `<button class="opt pic bad" data-a="raws:${s.id}" title="Przenieś RAW-y tej sesji do Kosza. JPG-i zostaną">${icon('raw')}Usuń RAW-y</button>` : ''}<button class="opt pic bad" data-a="spare:${s.id}" title="Zostaw same gotowe wersje. Najpierw zobaczysz listę">${icon('layers')}Usuń oryginały…</button><button class="opt pic bad" data-a="whole:${s.id}" title="Przenieś całą sesję do Kosza">${icon('bin')}Usuń sesję</button></span></span>` : ''}</span>`;
+  return `<span class="chip"><button class="bar solo" data-a="menu:stage" aria-expanded="${open}">${icon('dots')}Więcej</button>${open ? `<span class="pop"><span class="opts"><button class="opt pic" data-a="collagefrom:${s.id}">${icon('collage')}Zrób kolaż…</button><button class="opt pic" data-a="title:${s.id}">${icon('title')}Zmień okładkę</button><button class="opt pic" data-a="take:${s.id}">${icon('copy')}Kopiuj zdjęcia…</button>${aiMenu(s)}<i class="line"></i>${rawsOf(s) ? `<button class="opt pic bad" data-a="raws:${s.id}" title="Przenieś RAW-y tej sesji do Kosza. JPG-i zostaną">${icon('raw')}Usuń RAW-y</button>` : ''}<button class="opt pic bad" data-a="spare:${s.id}" title="Zostaw same gotowe wersje. Najpierw zobaczysz listę">${icon('layers')}Usuń oryginały…</button><button class="opt pic bad" data-a="whole:${s.id}" title="Przenieś całą sesję do Kosza">${icon('bin')}Usuń sesję</button></span></span>` : ''}</span>`;
 }
 function stage(s) {
   return `<p class="eye">${eyebrow(s)}</p><h1>${esc(s.name)}</h1><p class="sub">${s.date}${s.cam ? ', ' + esc(s.cam) : ''}, ${pl(s.photos.length, 'ujęcie', 'ujęcia', 'ujęć')} ${s.types}</p>
@@ -754,10 +759,11 @@ $('coversAll').addEventListener('click', e => { const b = e.target.closest('[dat
 /* Okno „Kopiuj zdjęcia”: do folderu idą całe pliki, a do schowka gotowe obrazy */
 /** @type {{ list: any[], on: Set<number>, holes: Set<number> } | null} */
 let TAKE = null;
-function openTake(s) {
+/** `ready`: gotowy wybór, na przykład od AI. Wtedy są tylko te zdjęcia, w tej kolejności i od razu zaznaczone. */
+function openTake(s, ready = null) {
   if (!s || s.offline) return;
-  const list = s.photos.filter(p => p.mark !== 'drop');
-  TAKE = { list, on: new Set(), holes: new Set() };
+  const list = ready ?? s.photos.filter(p => p.mark !== 'drop');
+  TAKE = { list, on: new Set(ready?.map(p => p.id)), holes: new Set() };
   $('takeList').innerHTML = list.map(p => `<button data-p="${p.id}" aria-pressed="false" aria-label="${esc(p.name)}" title="${esc(p.name)}"><img loading="lazy" decoding="async" alt="" src="${pic(p)}"><i>${icon('keep')}</i></button>`).join('');
   drawTake();
   $('take').showModal();
@@ -821,6 +827,9 @@ const ACTS = {
   undrop: () => { undrop([...B.picked]); return false; },
   title: id => { openCovers(session(id)); return false; },
   take: id => { openTake(session(id)); return false; },
+  collagefrom: id => { collageFrom(session(id)); return false; },
+  collage: () => { const list = [...B.picked].map(id => B.byId.get(id)); if (list.length === 1 && list[0].collage) reopenCollage(list[0]); else openCollage(list); return false; },
+  showsent: () => { B.sent.show(); return false; },
   spare: id => { openSpare(session(id)).catch(showError); return false; },
   raws: id => { dropRaws(session(id)).catch(showError); return false; },
   whole: id => { dropSession(session(id)).catch(showError); return false; },
@@ -993,7 +1002,7 @@ function renderLook() {
   }
   put(look.querySelector('.top'), `<span class="who"><b>${esc(p.name)}</b><span>${[p.s.name, `${day(p.time)}, ${hour(p.time)}`, p.cam, p.lens].filter(Boolean).map(esc).join(', ')}</span><span>${esc(L.info || ' ')}</span></span>
     <span class="tags">${kin ? versionSwitch(kin, p) : ''}${p.mark === 'none' ? '' : tag(p.mark)}${p.score == null ? '' : `<span class="tag">Ocena ${p.score}</span>`}<span class="tag">${i + 1} z ${L.list.length}</span></span>
-    <span class="bar tools2">${B.view === 'drops' ? '<button class="h" data-l="undrop" title="Zdjęcie zostanie na dysku">Cofnij odrzucenie</button>' : `<button class="h cv${p.s.chosen === p.id ? ' on' : ''}" data-l="cover" aria-pressed="${p.s.chosen === p.id}" title="${p.s.chosen === p.id ? 'To zdjęcie jest okładką sesji. Kliknij, żeby program znowu dobierał ją sam (O)' : 'Pokazuj to zdjęcie na kafelku sesji (O)'}">${icon('title')}<span>${p.s.chosen === p.id ? 'Okładka sesji' : 'Ustaw jako okładkę'}</span></button>`}<button class="h ic${p.fav ? ' on' : ''}" data-l="fav" aria-pressed="${p.fav}" aria-label="Ulubione" title="Ulubione (H)">${icon('fav')}</button><button class="h ic" data-l="zoom" aria-pressed="${!!L.zoom}" aria-label="Powiększ 100%" title="Powiększ 100% (spacja)">${icon('zoom')}</button><button class="h ic" data-l="reveal" aria-label="Pokaż w folderze" title="Pokaż w folderze">${icon('dir')}</button><button class="h ic" data-l="close" aria-label="Zamknij" title="Zamknij (Esc)">${icon('drop')}</button></span>`);
+    <span class="bar tools2">${B.view === 'drops' ? '<button class="h" data-l="undrop" title="Zdjęcie zostanie na dysku">Cofnij odrzucenie</button>' : `${p.collage && !p.s.offline ? `<button class="h" data-l="collage">${icon('collage')}<span>Popraw kolaż</span></button>` : ''}<button class="h cv${p.s.chosen === p.id ? ' on' : ''}" data-l="cover" aria-pressed="${p.s.chosen === p.id}" title="${p.s.chosen === p.id ? 'To zdjęcie jest okładką sesji. Kliknij, żeby program znowu dobierał ją sam (O)' : 'Pokazuj to zdjęcie na kafelku sesji (O)'}">${icon('title')}<span>${p.s.chosen === p.id ? 'Okładka sesji' : 'Ustaw jako okładkę'}</span></button>`}<button class="h ic${p.fav ? ' on' : ''}" data-l="fav" aria-pressed="${p.fav}" aria-label="Ulubione" title="Ulubione (H)">${icon('fav')}</button><button class="h ic" data-l="zoom" aria-pressed="${!!L.zoom}" aria-label="Powiększ 100%" title="Powiększ 100% (spacja)">${icon('zoom')}</button><button class="h ic" data-l="reveal" aria-label="Pokaż w folderze" title="Pokaż w folderze">${icon('dir')}</button><button class="h ic" data-l="close" aria-label="Zamknij" title="Zamknij (Esc)">${icon('drop')}</button></span>`);
   look.querySelector('[data-l=prev]').disabled = i <= 0;
   look.querySelector('[data-l=next]').disabled = i >= L.list.length - 1;
   look.querySelector('[data-l=enter]').disabled = p.s.offline;
@@ -1033,6 +1042,7 @@ const LOOK = {
   },
   undrop: async () => { const L = B.look, i = L.list.indexOf(L.id), id = L.id, next = L.list[i + 1] ?? L.list[i - 1]; await undrop([id]); if (B.look !== L || B.drops.some(p => p.id === id)) return; L.list.splice(i, 1); if (next == null) return look.close(); L.id = next; renderLook(); },
   reveal: () => invoke('library_reveal', { id: B.look.id }).catch(e => { look.close(); showError(e); }),
+  collage: () => { const p = B.byId.get(B.look.id); look.close(); reopenCollage(p); },
   enter: () => { const p = B.byId.get(B.look.id); look.close(); enter(p.s, p).catch(showError); },
 };
 look.addEventListener('click', e => {

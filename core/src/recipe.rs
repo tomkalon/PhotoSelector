@@ -3,7 +3,7 @@
 //!
 //! Przepis jest w samym JPG, więc idzie za kopią po zmianie nazwy, folderu i komputera. Nie ma w nim ścieżki.
 use crate::edit::{Edit, Kit};
-use crate::export::{Format, Ready};
+use crate::export::{Clear, Format, Ready};
 use crate::store::Store;
 use crate::{analyze, crop, effect, kept, lock, meta};
 use image::{Rgb, RgbImage, RgbaImage};
@@ -131,8 +131,15 @@ impl Recipe {
     }
     /// Plik na stronę z samej kopii, bez oryginału. `more` to zmiany dodane teraz do gotowej kopii.
     pub fn export(&self, more: &Edit, path: &Path, kit: &Kit, format: Format, side: u32) -> Result<Ready, String> {
-        let (img, icc) = analyze::upright(&std::fs::read(path).map_err(|e| e.to_string())?)?;
-        let Some(shape) = self.shape(img.dimensions()) else { return more.export(path, kit, format, side) };
+        match self.clear(more, &std::fs::read(path).map_err(|e| e.to_string())?, kit, format.most(side))? {
+            Some((img, icc)) => format.pack(&img, icc),
+            None => more.export(path, kit, format, side),
+        }
+    }
+    /// To samo w pamięci. Bez wyniku: z tej kopii nie ma co wyciąć.
+    pub(crate) fn clear(&self, more: &Edit, jpg: &[u8], kit: &Kit, most: u32) -> Result<Option<Clear>, String> {
+        let (img, icc) = analyze::upright(jpg)?;
+        let Some(shape) = self.shape(img.dimensions()) else { return Ok(None) };
         let img = spread(&img, &shape);
         let (w, h) = img.dimensions();
         let mask = RgbImage::from_fn(w, h, |x, y| Rgb([shape[(y * w + x) as usize]; 3]));
@@ -140,7 +147,7 @@ impl Recipe {
             Some(c) => (crop::cut(&img, c)?, crop::cut(&mask, c)?),
             None => (img, mask),
         };
-        let img = more.fitted(img, format.most(side))?;
+        let img = more.fitted(img, most)?;
         let (w, h) = img.dimensions();
         let mask = if mask.dimensions() == (w, h) { mask } else { analyze::resized(&mask, w, h)? };
         let mut out = more.sheet(img, kit)?;
@@ -153,7 +160,7 @@ impl Recipe {
         if more.effects.back.is_some() {
             out = effect::solid(&more.effects.lay(&out, kit.card.as_deref()));
         }
-        format.pack(&out, icc)
+        Ok(Some((out, icc)))
     }
 }
 
@@ -224,10 +231,18 @@ impl Store {
     /// Oryginał kopii `copy`: obok niej pod dawną nazwą, w ukrytym folderze albo tam, gdzie program widział go ostatnio.
     /// Liczy się zawartość, więc nadpisany albo podmieniony plik nie jest już oryginałem.
     pub fn origin(&self, copy: &Path, r: &Recipe) -> Option<PathBuf> {
-        let known = self.places(|p| (p.get(&r.from).map(PathBuf::from), false));
-        let near = copy.with_file_name(&r.name);
-        let hidden = copy.parent().and_then(|d| kept::spot(d, &r.from, r.name.as_ref()));
-        [Some(near), hidden, known].into_iter().flatten().find(|p| meta::is_jpg(p) && p != copy && self.origins.print(p).as_ref() == Some(&r.from))
+        self.photo(copy, &r.name, &r.from)
+    }
+    /// To samo dla dowolnego pliku `copy`, który pamięta nazwę zdjęcia i odcisk jego obrazu.
+    pub fn photo(&self, copy: &Path, name: &str, from: &str) -> Option<PathBuf> {
+        let known = self.places(|p| (p.get(from).map(PathBuf::from), false));
+        let near = copy.with_file_name(name);
+        let hidden = copy.parent().and_then(|d| kept::spot(d, from, name.as_ref()));
+        [Some(near), hidden, known].into_iter().flatten().find(|p| meta::is_jpg(p) && p != copy && self.origins.print(p).as_deref() == Some(from))
+    }
+    /// Odcisk obrazu z pliku, liczony raz.
+    pub fn print_of(&self, path: &Path) -> Option<String> {
+        self.origins.print(path)
     }
     /// Zapamiętuje miejsce oryginału. Brak zapisu niczego nie psuje, więc nie zatrzymuje pracy.
     pub fn saw_origin(&self, from: &str, path: &Path) {
@@ -269,6 +284,13 @@ impl Store {
 
 /// Obraz z przezroczystością jako plik.
 impl Format {
+    /// Na chwilę do podglądu: szybciej, a plik może być większy.
+    pub fn quick(self, img: &RgbaImage) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Png => crate::export::png(img, None),
+            Self::Webp => crate::export::webp_quick(img),
+        }
+    }
     pub(crate) fn pack(self, img: &RgbaImage, icc: Option<Vec<u8>>) -> Result<Ready, String> {
         let data = match self {
             Self::Png => crate::export::png(img, icc)?,

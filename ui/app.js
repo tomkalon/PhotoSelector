@@ -1096,7 +1096,7 @@ function filterOnly(value) {
   S.only = value; S.dirty = true; remember(); selectVisible(); render();
 }
 document.addEventListener('click', e => {
-  if (!$('tools').hidden && e.target.isConnected && !e.target.closest('#tools,#more,[data-a=tools]')) options(false);
+  if (!$('tools').hidden && e.target.isConnected && !e.target.closest('#tools,#more,[data-a=tools],dialog')) options(false);
   if (S.menu && !e.target.closest('.verpick')) shutMenu();
   if (e.target.closest('.tools,.quick,.kinbar') && !e.target.closest('button')) return;
   const b = e.target.closest('button,[data-zoom]'); if (!b || !$('busy').hidden) return;
@@ -1187,7 +1187,7 @@ document.addEventListener('keydown', e => {
     e.preventDefault(); if (!e.repeat) assign(e.key.toLowerCase()); return;
   }
   if (e.key === 'F11') { e.preventDefault(); if (!e.repeat) fullscreen(!S.full); return; }
-  if (S.lib) { if ($('busy').hidden) (IM.open ? camKey : libKey)(e); return; }
+  if (S.lib) { if ($('busy').hidden) (KO ? collageKey : AI.page ? aiKey : IM.open ? camKey : libKey)(e); return; }
   if (!$('crop').hidden || !$('light').hidden || !$('many').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open || $('ask').open || $('tell').open) return;
   const k = e.key.toLowerCase();
   wake();
@@ -1251,7 +1251,7 @@ async function install() {
 async function start() {
   const v = await invoke('version').catch(() => null), old = localStorage.getItem('version');
   S.version = v;
-  if (v) { $('version').textContent = `Wersja ${v}`; localStorage.setItem('version', v); }
+  if (v) { $('version').textContent = `Gemma PhotoSelector ${v}`; localStorage.setItem('version', v); }
   checkUpdate().catch(e => report('sprawdzanie wersji: ' + e));
   const said = sessionStorage.getItem('note');
   sessionStorage.removeItem('note');

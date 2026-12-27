@@ -434,6 +434,20 @@ poprawiasz sam plik kopii.
 Pliki są zapisywane w najwyższej jakości JPG, więc bywają około dwa razy większe od oryginału. Bieli bez
 szczegółów nie da się odzyskać z JPG. Do dużych zmian lepszy jest RAW.
 
+## Kolaż
+
+Zaznacz zdjęcia w bibliotece i naciśnij **Zrób kolaż** na dolnym pasku. Przy sesji jest to też pod **Więcej**.
+Na jednej kartce mieści się do 60 zdjęć, także z różnych sesji.
+
+- **Układ**: rozrzucone, obok siebie, w rzędzie, jedno duże albo stos. **Rozłóż inaczej** losuje inne ułożenie.
+- Kliknięte zdjęcie można przesunąć, obrócić, powiększyć, przyciąć i przełożyć na wierzch albo pod spód.
+- **Odbitki**: natychmiastowa, z białym brzegiem, ząbkowana albo bez ramki.
+- **Tło**: kartka z programu lub własna, dowolny kolor albo przezroczyste.
+- Zapisane ustawienia zdjęć widać na kolażu, a same zdjęcia się nie zmieniają.
+- **Zapis**: w tej sesji, w innej, na pulpicie albo w dowolnym folderze. W sesji kolaż jest zawsze plikiem JPG,
+  a poza nią także PNG lub WebP. **Do schowka** pozwala go od razu wkleić.
+- Kolaż zapisany w sesji otworzysz ponownie przyciskiem **Popraw kolaż**. Układ jest zapisany w samym pliku.
+
 ## Wiele zdjęć naraz
 
 Trzy przyciski są na stronie **Wszystkie** w selekcji. Każdy pokazuje od razu wynik na zdjęciach, pozwala odznaczyć
@@ -551,6 +565,35 @@ Wydanie nowej wersji:
 Repozytorium z wydaniami wskazuje `REPO` w `app/src/update.rs`. Musi być publiczne.
 
 Przy pierwszym uruchomieniu nowej wersji okienko **Co nowego** krótko pokazuje zmiany. Te same opisy są w [upgrades.md](upgrades.md).
+
+## Praca z Claude Code (dla programisty)
+
+Ta część jest ukryta. Włącza ją siedem kliknięć w numer wersji na dole ustawień. Służy do poprawiania algorytmów
+i do przerabiania całych sesji na próbę.
+
+Program nie łączy się z żadnym AI, nie potrzebuje klucza i nie uruchamia Claude. Zapisuje w folderze wymiany
+(domyślnie `%USERPROFILE%\PhotoSelector\ai`) małe kopie zdjęć bez EXIF i opis zadania, a w nim nazwy zdjęć, oceny programu i ustawienia aparatu (bez miejsca). Użytkownik otwiera ten folder
+we własnym Claude Code i wpisuje polecenie, a program wczytuje odpowiedzi z plików.
+
+- **Oceń z AI** (`/ocena-zdjec`): trzy oddzielne części, które można pokazać razem albo osobno.
+  - **Zdjęcie**: ocena fotograficzna i 3–4 zdania o temacie, chwili, świetle i kompozycji. Pomiary nie mają tu znaczenia, więc poruszone zdjęcie może wygrać.
+  - **Technika**: ostrość i światło, obok oceny programu. Tu widać, gdzie program się myli.
+  - **Co poprawić**: najwyżej trzy rady, na przykład kadr albo ekspozycja, i tylko wtedy, gdy warto.
+
+  Przed oceną wybiera się, okiem jakiego fotografa: Świat i natura (domyślnie), Ulica, Rodzina albo Galeria. Po całej sesji
+  AI pisze też, **nad czym popracować** w technice, z przykładami. Zasady są w pliku `Ocena zdjęć.md`, który można zmienić.
+  Kciukiem zaznaczasz, czy AI ma rację.
+- **Wybierz na sociale z AI** (`/wybierz-zdjecia`): wybór najwyżej 20 zdjęć na wpisany temat, w kolejności publikacji. Wybrane
+  zdjęcia można skopiować, zaznaczyć w bibliotece albo złożyć w kolaż. Program niczego nie publikuje.
+- **Przerób z AI** (`/przerob-zdjecia`): Claude dobiera same ustawienia. Obraz robi program, a zaznaczone propozycje
+  zapisuje jako kopie w nowym folderze, na przykład „Wigilia AI”. Sesja zostaje bez zmian.
+- **Dziennik uwag**: gdy w rozmowie wyjdzie błąd algorytmu, Claude zapisuje uwagę. **Zapisz do poprawek** składa oceny
+  i uwagi w jeden plik bez zdjęć.
+- **Limit**: praca odbywa się w ramach planu Claude użytkownika. Skrypt w folderze wymiany sprawdza zużycie przed
+  każdą porcją dziesięciu zdjęć i zatrzymuje pracę po dojściu do progu z ustawień albo przy 95% całego limitu.
+  Próg może zostać przekroczony najwyżej o jedną porcję.
+- **Dostęp**: ustawienia folderu wymiany pozwalają Claude czytać tylko ten folder i zapisywać tylko odpowiedzi i uwagi,
+  bez poleceń systemu i bez internetu. Działają, gdy Claude Code jest otwarty w tym folderze i mu zaufano.
 
 ## Kopia danych
 

@@ -37,6 +37,7 @@ function fake({ kind }) {
   const PH = window.PH = { on: false, qr: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29" role="img" aria-label="Kod QR"><path d="${Array.from({ length: 841 }, (_, i) => i * 7919 % 13 < 6 ? `M${i % 29} ${Math.floor(i / 29)}h1v1h-1z` : '').join('')}"/></svg>`, at: '192.168.1.20:8642', code: null, to: null, trip: null };
   const queueView = () => { const q = K.queue, done = [0, 0], total = [0, 0]; let last = null; q.tasks.forEach((t, n) => { total[+t.raw]++; if (t.state === 'done') { done[+t.raw]++; if (!t.raw) last = n; } }); const at = Math.max(0, q.tasks.findIndex(t => t.state === 'wait')), from = Math.max(0, Math.min(at - 2, q.tasks.length - 8));
     return { serial: q.serial, run: q.run, done, total, now: [3e6, 16e6], bytes: (done[0] * 16 + done[1] * 28) * 1e6, secs: (done[0] * 16 + done[1] * 28) / 12, quiet: q.quiet ?? 0, failed: q.failed, error: q.error, last, tape: q.tasks.slice(from, from + 8).map((t, i) => [from + i, t.name, t.photo, t.state, q.run !== 'done' && from + i === at && t.state === 'wait']) }; };
+  const AIF = window.AIF = { state: { dir: 'C:\\Users\\ja\\PhotoSelector\\ai', log: 'C:\\Users\\ja\\PhotoSelector\\ai', own: false, setup: { five: 20, week: 10, model: 'haiku', effort: 'medium', eye: 'world' } }, jobs: [], rows: {}, lesson: {}, notes: [] };
   window.__TAURI__ = { core: { invoke: async (method, args) => {
     window.calls.push({ method, args });
     if (window.failNext === method) { window.failNext = null; throw new Error('test błędu ' + method); }
@@ -116,6 +117,44 @@ function fake({ kind }) {
       case 'snapshot': return { turn, info: window.list.map(() => ({ sharp: 70, expo: 80, total: 72, noise: 1, clarity: 80, width: 6000, height: 4000, blown: 0, crushed: 0 })), failed: {}, series: window.list.map(x => [x.id]) };
       case 'charts': return { hist: [], map: [], cols: 0 };
       case 'fullscreen': return args.on;
+      // kolaż: odbitki i kartka to proste obrazki w tych samych proporcjach co z programu
+      case 'collage_sheet': {
+        const x = shots[args.id - 1], q = args.print, r = q.ratio ?? x[4], f = q.frame, m = !f ? 0 : { print: .015 + .085 * f.width, deckle: .035 + .075 * f.width, instant: .035 + .05 * f.width }[f.kind], low = f?.kind === 'instant' ? m * 3.6 : m, s = Math.min(r, 1), W = r + 2 * m * s, H = 1 + (m + low) * s;
+        const k = args.long / Math.max(W, H), c = document.createElement('canvas'), g = c.getContext('2d'); c.width = Math.round(W * k); c.height = Math.round(H * k);
+        g.fillStyle = '#f8f6f1'; g.fillRect(0, 0, c.width, c.height);
+        const hue = args.id * 47 % 360, a = g.createLinearGradient(0, 0, 0, c.height); a.addColorStop(0, `hsl(${hue} 34% 66%)`); a.addColorStop(1, `hsl(${(hue + 40) % 360} 30% 26%)`); g.fillStyle = a; g.fillRect(m * s * k, m * s * k, r * k, k);
+        return new Response(await new Promise(r => c.toBlob(r))).arrayBuffer();
+      }
+      case 'collage_ground': {
+        const c = document.createElement('canvas'), g = c.getContext('2d'), r = args.collage.ratio; c.width = Math.round(args.side * Math.min(1, r)); c.height = Math.round(c.width / r);
+        g.fillStyle = { white: '#f4f3f0', cream: '#efe4cc', notebook: '#e9edf5', cardboard: '#b08a5b', album: '#232326', own: '#7b8f7a' }[args.collage.ground.card]; g.fillRect(0, 0, c.width, c.height);
+        return new Response(await new Promise(r => c.toBlob(r, 'image/jpeg'))).arrayBuffer();
+      }
+      case 'collage_save': {
+        const o = args.order, a = o.aim, s = a.to === 'session' ? sessions.findIndex(s => s.id === a.id) : a.to === 'replace' ? shots[a.id - 1][2] : -1;
+        window.made = o;
+        if (s >= 0) { shots.push([shots.length + 1, o.name, s, shots.findLast(x => x?.[2] === s)[3] + 60, o.collage.ratio, 2, 2, null, false, null, 5e6, 1, 0, 0, true]); rev++; }
+        return { name: o.name + '.' + o.kind, folder: s >= 0 ? sessions[s].root.split('\\').pop() : a.to === 'folder' ? a.path.split('\\').pop() : 'Desktop', bytes: 5e6, size: [6000, 4500], listed: s >= 0 };
+      }
+      case 'collage_clip': return 2e6;
+      case 'collage_open': if (window.broken) throw window.broken; return { collage: { ...window.made.collage, prints: window.made.collage.prints.map((p, i) => ({ ...p, name: shots[window.made.ids[i] - 1][1] + '.JPG', from: '1-1' })) }, ids: window.made.ids.map((id, i) => window.missing === i ? null : id), lost: window.missing == null ? [] : [shots[window.made.ids[window.missing] - 1][1] + '.JPG'] };
+      case 'collage_show': case 'collage_close': return;
+      // praca z Claude Code: odpowiedzi zapisuje test, a nie AI
+      case 'ai_state': if (window.aiBroken) throw window.aiBroken; return { ...AIF.state, jobs: AIF.jobs.map(({ ids, ...j }) => ({ ...j, ready: j.kind === 'wybor' && AIF.rows[j.id] ? j.total : AIF.rows[j.id]?.length ?? 0 })), notes: AIF.notes.length };
+      case 'ai_setup': Object.assign(AIF.state.setup, args); return;
+      case 'ai_folder': if (args.log) AIF.state.log = 'D:\\Dzienniki'; else { AIF.state.dir = 'D:\\Wymiana\\PhotoSelector AI'; AIF.jobs = []; } return true;
+      case 'ai_rules': return '# Ocena zdjęć\n\n## Jak oceniać\n\n1. Czy najważniejsze miejsce jest ostre?\n2. Oczy otwarte, mina naturalna.\n\n## Odpowiedź\n\nOcena 0–100 i jedno zdanie, dlaczego.';
+      case 'ai_open': case 'ai_mark': case 'ai_note': return;
+      case 'ai_prepare': { const o = args.order, s = sessions[shots[o.ids[0] - 1][2]], id = o.kind + '-20261227-10150' + AIF.jobs.length; AIF.jobs.unshift({ id, kind: o.kind, session: s.root.split('\\').pop(), sid: s.id, time: '2026-12-27 10:15:00', total: o.ids.length, eye: o.eye, words: o.words, saved: null, ids: o.ids }); return id; }
+      case 'ai_lesson': return AIF.lesson[args.id] ?? null;
+      case 'ai_scores': case 'ai_picks': case 'ai_plans': return JSON.parse(JSON.stringify(AIF.rows[args.id] ?? []));
+      case 'ai_view': { const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = 600; c.height = 400; const hue = args.nr * 67 % 360, a = g.createLinearGradient(0, 0, 0, 400); a.addColorStop(0, `hsl(${hue} ${args.after ? 14 : 44}% 66%)`); a.addColorStop(1, `hsl(${args.after ? 40 : hue + 40} 30% 26%)`); g.fillStyle = a; g.fillRect(0, 0, 600, 400); return new Response(await new Promise(r => c.toBlob(r))).arrayBuffer(); }
+      case 'ai_save': { const j = AIF.jobs.find(x => x.id === args.id); j.saved = j.session + ' AI'; fill(ROOT + '\\' + j.saved, 0, '2026-07-18', args.nrs.length, 0, 0); rev++; return { folder: j.saved, done: args.nrs.length, failed: 0, error: null }; }
+      case 'ai_forget': AIF.jobs = AIF.jobs.filter(x => x.id !== args.id); return;
+      case 'ai_notes': return JSON.parse(JSON.stringify(AIF.notes));
+      case 'ai_export': return 'C:\\Pulpit\\photoselector-poprawki.json';
+      case 'card_list': return window.own ?? [];
+      case 'card_add': window.own = [{ id: 7, name: args.name }]; return 7;
     }
   } } };
 }
@@ -1021,6 +1060,148 @@ async function versions(browser) {
 }
 
 /** Katalog główny, usuwanie RAW-ów jednej sesji i kopia danych. */
+/** Kolaż od zaznaczenia do zapisu, a potem poprawianie gotowego. */
+async function collage(browser) {
+  const t = await start(browser, 'normal'), { page, at, calls, key, shot, text } = t, k = v => page.locator(`#collage [data-k="${v}"]`), settled = () => page.waitForFunction(() => KO && !KO.asked.size && KO.prints.every(q => document.querySelector(`[data-key="${q.key}"] img`).className === ''));
+  const spot = () => at(() => KO.prints.map(q => [q.p.id, +q.x.toFixed(3), +q.y.toFixed(3), +q.size.toFixed(3), q.turn]));
+  await key('2');
+  await at(() => { for (const id of [1, 3, 5, 6, 9]) B.picked.add(id); renderLib(); });
+  await shot('kolaz-zaznaczone');
+  await page.click('[data-a="collage"]');
+  await settled();
+  await shot('kolaz');
+  // wszystkie odbitki leżą na kartce w całości, dla każdego układu i kształtu
+  const off = await at(() => {
+    const bad = [], old = KO.layout;
+    for (const kind of Object.keys(LAYOUTS)) for (const ratio of [4 / 3, 1, 3 / 4, 16 / 9]) for (const n of [1, 2, 3, 5, 8, 13, 24, 60]) for (const seed of [1, 7]) for (const v of [0, .5, 1]) {
+      const shapes = Array.from({ length: n }, (_, i) => [.83, 1.5, .667][i % 3]), [W, H] = paperOf(ratio);
+      spreadOut(kind, shapes, ratio, { size: v, over: v, gap: v, turn: v }, seed).forEach((s, i) => { const [x, y] = halfOf(shapes[i], s.size, s.turn); if (!(s.size > .02) || s.x * W - x < -.001 || s.x * W + x > W + .001 || s.y * H - y < -.001 || s.y * H + y > H + .001) bad.push([kind, ratio, n, v, s.x, s.y, s.size]); });
+    }
+    return [bad.length, bad[0] ?? null, [...new Set(bad.map(x => x[0]))].join(), old];
+  });
+  assert.deepEqual(off, [0, null, '', 'scatter']);
+  // suwak, cofanie i inny układ
+  const first = await spot();
+  await page.locator('#k-size').fill('0.9');
+  assert.ok((await spot())[0][3] > first[0][3]);
+  await key('Control+z');
+  assert.deepEqual(await spot(), first);
+  for (const v of ['grid', 'row', 'hero', 'pile']) { await k('layout:' + v).click(); await settled(); await shot('kolaz-' + v); }
+  await k('layout:scatter').click();
+  // przesunięcie myszą zostaje także po ruchu suwakiem, a „Rozłóż inaczej” je zdejmuje
+  const grab = async (dx, dy, from) => { const b = await page.locator(from).boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + dx / 2, y + dy / 2); await page.mouse.move(x + dx, y + dy); await page.mouse.up(); };
+  const top = await at(() => KO.prints.at(-1).key), before = await spot();
+  await grab(-60, -40, `[data-key="${top}"]`);
+  const after = await spot();
+  assert.ok(after.at(-1)[1] < before.at(-1)[1] - .04 && after.at(-1)[2] < before.at(-1)[2] - .04);
+  assert.deepEqual(after.slice(0, -1), before.slice(0, -1));
+  await settled(); await shot('kolaz-zdjecie');
+  await page.locator('.kGrip b').hover(); await page.mouse.down(); await page.mouse.move(900, 300, { steps: 3 }); await page.mouse.up();
+  assert.notEqual((await spot()).at(-1)[4], after.at(-1)[4]);
+  await grab(40, 40, '[data-corner="1 1"]');
+  assert.ok((await spot()).at(-1)[3] > after.at(-1)[3]);
+  // odbitka, kolejność, kadr
+  await k('frame:print').click();
+  assert.deepEqual(await at(() => [curPrint().frame, curPrint().ratio]), ['print', null]);
+  await k('low').click();
+  assert.equal(await at(() => KO.prints[0].key), top);
+  await k('top').click(); await k('ratio:Kwadrat').count(); await k('crop').click();
+  await k('ratio:Kwadrat').click(); await settled(); await shot('kolaz-kadr');
+  const mid = await at(() => curPrint().at);
+  await grab(30, 0, `[data-key="${top}"]`);
+  assert.ok(await at(old => curPrint().at[0] < old && curPrint().ratio === 1, mid[0]));
+  await key('Escape'); assert.equal(await at(() => KO.crop), false);
+  await key('Delete'); assert.equal(await at(() => KO.prints.length), 4);
+  await key('Control+z'); assert.equal(await at(() => KO.prints.length), 5);
+  // inne zdjęcie i dokładanie
+  await k('tab:photos').click(); await shot('kolaz-zdjecia');
+  await k('add').first().click();
+  await page.locator('#kolPickList [data-p]').nth(7).click(); await page.locator('#kolPickList [data-p]').nth(8).click();
+  await shot('kolaz-dodaj');
+  await page.click('#kolPickGo');
+  assert.equal(await at(() => KO.prints.length), 7);
+  await k('tab:frames').click(); await k('frames:deckle').click(); await settled(); await shot('kolaz-odbitki');
+  await k('frames:instant').click();
+  // tła
+  await k('tab:ground').click(); await settled(); await shot('kolaz-tlo');
+  await k('ground:notebook').click(); await k('worn:1').click();
+  assert.deepEqual(await at(() => KO.ground), { kind: 'card', card: 'notebook', own: 0, old: true });
+  await k('ground:color').click(); await k('tint:#c9533f').click();
+  assert.deepEqual(await at(() => KO.ground.rgb), [201, 83, 63]);
+  await settled(); await shot('kolaz-kolor');
+  await k('pipe').click(); await page.locator(`[data-key="${top}"]`).click();
+  assert.notDeepEqual(await at(() => KO.ground.rgb), [201, 83, 63]);
+  assert.equal(await at(() => KO.pipe), false);
+  await k('ground:clear').click(); await settled(); await shot('kolaz-przezroczysty');
+  // przezroczysty idzie na pulpit jako PNG, a w sesji tło jest białe
+  await k('save').click();
+  assert.deepEqual(await at(() => [KS.to, KS.kind]), ['desktop', 'png']);
+  await page.click('[data-to=session]');
+  assert.match(await text('#kolText'), /tło będzie białe/);
+  assert.ok(await page.locator('[data-kind=png]').isDisabled());
+  await shot('kolaz-zapis');
+  await page.click('[data-to=other]');
+  assert.ok(await page.locator('#kolGo').isDisabled());
+  await shot('kolaz-zapis-inna');
+  await page.click('#kolNew'); await page.fill('#kolFolder', 'Nowe kolaże');
+  assert.ok(!await page.locator('#kolGo').isDisabled());
+  await page.click('[data-to=folder]');
+  assert.equal(await at(() => KS.to), 'other');
+  await at(() => { window.chosen = 'D:\\Wydruki'; });
+  await page.click('[data-to=folder]');
+  await page.waitForFunction(() => KS.to === 'folder');
+  await page.click('#kolClip');
+  await page.waitForFunction(() => KS.said.includes('w schowku'));
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !KS);
+  await k('ground:cardboard').click();
+  await k('save').click();
+  assert.equal(await text('#kolSize'), '6000 × 4500 px, wydruk do 50 × 38 cm');
+  assert.equal(await page.inputValue('#kolName'), 'Kolaż, Ania i Marek');
+  // błąd zostawia okno otwarte
+  await at(() => { window.failNext = 'collage_save'; });
+  await page.click('#kolGo');
+  await page.waitForFunction(() => KS.said.includes('test błędu'));
+  await page.click('#kolGo');
+  await page.waitForFunction(() => !KO);
+  const o = (await calls('collage_save')).at(-1).order;
+  assert.deepEqual([o.aim, o.kind, o.side, o.ids.length, o.collage.prints.length], [{ to: 'session', id: 100000 }, 'jpg', 6000, 7, 7]);
+  assert.equal(new Set(o.collage.prints.map(p => p.slot)).size, 7);
+  assert.equal((await calls('collage_close')).length, 1);
+  await page.waitForFunction(() => B.photos.some(p => p.collage));
+  await shot('kolaz-zapisany');
+  await page.click('[data-a=showsent]');
+  await page.waitForFunction(() => B.look);
+  await shot('kolaz-podglad');
+  // poprawianie: wszystko leży tak, jak było, a brakujące zdjęcie jest nazwane
+  await page.click('[data-l=collage]');
+  await settled();
+  const again = await spot(), was = o.collage.prints.map((p, i) => [o.ids[i], +p.x.toFixed(3), +p.y.toFixed(3), +p.size.toFixed(3), p.turn]);
+  assert.deepEqual(again, was);
+  await page.locator('#k-shade').fill('0.6');
+  assert.deepEqual(await spot(), was);
+  await k('save').click();
+  assert.equal(await at(() => KS.to), 'replace');
+  await shot('kolaz-popraw');
+  await page.keyboard.press('Escape'); await page.waitForFunction(() => !KS);
+  await key('Escape');
+  await page.locator('#ask').waitFor(); await page.click('#askYes'); await page.waitForFunction(() => !KO);
+  await at(() => { window.missing = 0; reopenCollage(B.photos.find(p => p.collage)); });
+  await page.waitForFunction(() => KO);
+  assert.match(await at(() => KO.said), /Nie ma już zdjęcia: DSCF/);
+  assert.equal(await at(() => KO.prints.length), 6);
+  await key('Escape'); await page.waitForFunction(() => !KO);
+  await at(() => { window.broken = 'Ten kolaż zmieniono w innym programie.'; reopenCollage(B.photos.find(p => p.collage)); });
+  await page.waitForFunction(() => S.note.includes('innym programie'));
+  // z „Więcej” na scenie i najmniejsze okno
+  await page.setViewportSize({ width: 960, height: 640 });
+  await at(() => { S.note = ''; note(); B.look && look.close(); B.view = 'sessions'; B.layout = 'scene'; B.sel = 100000; renderLib(); collageFrom(B.sessions[0]); });
+  for (const i of [0, 1, 2, 3]) await page.locator('#kolPickList [data-p]').nth(i).click();
+  await page.click('#kolPickGo'); await settled(); await shot('kolaz-male');
+  assert.ok(await at(() => { const r = document.querySelector('#collage [data-k=save]').getBoundingClientRect(); return r.bottom <= innerHeight && r.right <= innerWidth; }));
+  await k('save').click(); await shot('kolaz-zapis-male');
+  await t.end();
+}
 async function settings(browser) {
   const t = await start(browser, 'normal'), { page, key, text, at, calls, shot } = t;
   await page.waitForSelector('#library .stage h1');
@@ -1142,9 +1323,153 @@ async function settings(browser) {
   await t.end();
 }
 
+async function ai(browser) {
+  const t = await start(browser, 'normal'), { page, at, calls, key, shot, text } = t, last = async n => (await calls(n)).at(-1)?.args ?? (await calls(n)).at(-1);
+  // zwykły użytkownik niczego nie widzi, a program o nic nie pyta
+  await at(() => { B.layout = 'scene'; B.sel = 100000; B.menu = 'stage'; renderLib(); });
+  assert.equal(await page.locator('[data-a^="airate"]').count(), 0);
+  assert.equal((await calls('ai_state')).length, 0);
+  await at(() => { B.menu = ''; renderLib(); options(true); });
+  assert.ok(await page.locator('#dev').isHidden());
+  for (let i = 0; i < 4; i++) await page.click('#versionRow');
+  assert.equal(await text('#versionMore'), 'Jeszcze 3 kliknięcia do trybu programisty');
+  await page.locator('#versionRow').scrollIntoViewIfNeeded(); await shot('ai-klikniecia');
+  for (let i = 0; i < 3; i++) await page.click('#versionRow');
+  await page.locator('#ask').waitFor(); await shot('ai-pytanie');
+  await page.click('#askNo'); assert.ok(await page.locator('#dev').isHidden());
+  await at(() => options(true));
+  for (let i = 0; i < 7; i++) await page.click('#versionRow');
+  await page.click('#askYes'); await page.locator('#devParts').waitFor();
+  assert.equal(await text('#devDir'), 'PhotoSelector\\ai');
+  await at(() => { const i = document.getElementById('devFive'); i.value = 35; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); });
+  await page.waitForFunction(() => AIF.state.setup.five === 35);
+  assert.deepEqual(await last('ai_setup'), { five: 35, week: 10, model: 'haiku', effort: 'medium' });
+  await shot('ai-ustawienia');
+  await at(() => { options(false); });
+
+  // zadanie do oceny
+  await page.click('[data-a="menu:stage"]'); await shot('ai-menu');
+  await page.click('[data-a^="airate"]');
+  await page.locator('#aiTask .rules b').first().waitFor();
+  assert.ok((await text('#aiFoot')).includes('35% limitu 5 godzin'));
+  await shot('ai-ocena');
+  await page.click('#aiTask [data-scope=fav]'); await page.click('#aiTask [data-model=sonnet]'); await page.click('#aiTask [data-effort=low]');
+  assert.equal(await page.locator('#aiTask [data-eye=world]').getAttribute('aria-pressed'), 'true');
+  await page.click('#aiTask [data-eye=street]'); assert.ok((await text('#aiLeft')).includes('Ułamek sekundy'));
+  const favs = await at(() => forAi(AI.task).length);
+  assert.ok(favs > 0 && (await text('#aiGo')).includes(String(favs)));
+  await page.click('#aiTask [data-do=rules]'); assert.deepEqual(await last('ai_open'), { what: 'rules' });
+  await at(() => { window.failNext = 'ai_prepare'; }); await page.click('#aiGo');
+  await page.locator('#aiSaid').waitFor(); assert.ok((await text('#aiSaid')).includes('test błędu'));
+  await page.click('#aiGo'); await page.locator('#aiDone').waitFor();
+  const o = (await last('ai_prepare')).order;
+  assert.deepEqual([o.kind, o.model, o.effort, o.eye, o.words, o.ids.length], ['ocena', 'sonnet', 'low', 'street', '', favs]);
+  await shot('ai-gotowe');
+  await at(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { window.copied = t; } }, configurable: true }); });
+  await page.click('#aiTask [data-copy=start]'); assert.equal(await at(() => window.copied), 'cd "C:\\Users\\ja\\PhotoSelector\\ai"\nclaude');
+  await page.click('#aiTask [data-copy=cmd]'); assert.equal(await at(() => window.copied), '/ocena-zdjec');
+  await page.click('#aiGo'); assert.ok(await page.locator('#aiTask').isHidden());
+
+  // odpowiedzi przychodzą porcjami, a komunikat jest dopiero na końcu
+  const says = [[91, 38], [74, 78], [44, 52], [66, 70], [83, 84], [35, 30]], why = ['Twarz jest lekko poruszona, ostra jest dopiero trawa za nią. Światło jest dobre, bez przepaleń.', 'Ciemne niebo jest zamierzone, gwiazdy są czyste.', 'Mało szczegółów <b>i</b> spokojny kadr.', 'Pomost ginie w cieniu.', 'Dobre światło.', 'Całość jest poruszona.'];
+  const story = 'Śmiech w biegu, złapany w ułamku sekundy, i to on niesie całe zdjęcie. Rozmyte ręce i trawa dają poczucie pędu, więc patrzy się na nie jak na kadr z filmu. Ciepłe światło zza pleców oddziela postać od tła. Szkoda tylko jasnej plamy z lewej, bo na chwilę zabiera uwagę.';
+  const answer = n => at(([n, says, why, story]) => { const j = AIF.jobs.find(j => j.kind === 'ocena'); AIF.rows[j.id] = j.ids.slice(0, n).map((id, i) => ({ nr: i + 1, id, name: 'DSCF' + (1000 + id), program: i === 5 ? null : { razem: 50 + i, ostrosc: 48, ekspozycja: 41 }, photo: i === 6 ? null : says[i % 6][0], story: i === 6 ? '' : story, tech: says[i % 6][1], reason: why[i % 6], fixes: i % 3 ? [] : [{ co: 'kadr', rada: 'Przytnij z lewej, żeby zniknęła jasna plama.' }, { co: 'ekspozycja', rada: 'Rozjaśnij same cienie, bo twarz jest odrobinę za ciemna.' }], mine: [null, null, null] })); return loadAi(); }, [n, says, why, story]);
+  await answer(4); assert.ok(!await at(() => B.sent));
+  await answer(favs); assert.ok((await at(() => B.sent.text)).startsWith('Oceny AI do sesji „Ania i Marek” są gotowe'));
+  await shot('ai-komunikat');
+  await page.click('[data-a=showsent]'); await page.locator('#aiPage.ocena').waitFor();
+  const order = f => at(f => [...document.querySelectorAll('#aiPage .row[data-nr]')].map(r => { const x = AI.page.rows.find(y => y.nr === +r.dataset.nr); return f === 'photo' ? x.photo ?? x.tech : Math.abs(x.tech - x.program.razem); }), f);
+  const best = await order('photo'); assert.equal(best.length, favs); assert.deepEqual(best, [...best].sort((a, b) => b - a));
+  assert.ok((await text('#aiPage main .ends')).includes('okiem: Ulica')); assert.equal(await page.locator('#aiPage section p i').count(), 0);
+  // podsumowanie przychodzi po ocenach i pokazuje przykłady
+  assert.ok((await text('#aiPage aside')).includes('/ocena-zdjec'));
+  await at(() => { const j = AIF.jobs.find(j => j.kind === 'ocena'), work = [['Krótszy czas przy ruchu', 'Biegnące dzieci są poruszone przy 1/60 s. Ustaw co najmniej 1/500 s, a aparat niech sam podniesie ISO.', [1, 2, 3]], ['Światło na twarzy', 'Przy zdjęciach pod słońce dodaj 1 EV korekty albo ustaw ekspozycję na twarz.', [4, 1]]]; AIF.lesson[j.id] = { good: 'Ostrość na oczach siedzi prawie zawsze.', work: work.map(([topic, advice, photos]) => ({ topic, advice, photos })), ids: Object.fromEntries(j.ids.slice(0, 4).map((id, i) => [i + 1, id])) }; dispatchEvent(new Event('focus')); });
+  await page.locator('#aiPage aside .entry').nth(1).waitFor(); assert.equal(await page.locator('#aiPage aside .see img').count(), 5);
+  // kciuk do każdej części osobno
+  await page.locator('#aiPage [data-mine="photo:1"]').nth(0).click(); await page.locator('#aiPage [data-mine="tech:0"]').nth(0).click();
+  assert.deepEqual((await calls('ai_mark')).map(c => [c.part, c.good]), [['photo', true], ['tech', false]]); assert.ok((await text('#aiPage aside')).includes('trafne: 1, nietrafne: 1'));
+  await page.waitForFunction(() => [...document.querySelectorAll('#aiPage main .see img')].slice(0, 2).every(i => i.naturalWidth)); await shot('ai-oceny');
+  await page.locator('#aiPage [data-mine="photo:1"]').nth(0).click(); assert.equal((await last('ai_mark')).good, null);
+  // widać wszystkie części albo wybrane, ale zawsze choć jedną
+  const parts = () => page.locator('#aiPage .row').first().locator('h3').allInnerTexts().then(all => all.map(t => t.split(' ')[0]));
+  assert.deepEqual(await parts(), ['Zdjęcie', 'Technika', 'Co']);
+  await page.click('#aiPage [data-p="show:tech"]'); await page.click('#aiPage [data-p="show:fixes"]'); assert.deepEqual(await parts(), ['Zdjęcie']); await shot('ai-samo-zdjecie');
+  await page.click('#aiPage [data-p="show:photo"]'); assert.deepEqual(await parts(), ['Zdjęcie']);
+  await page.click('#aiPage [data-p="show:tech"]'); await page.click('#aiPage [data-p="show:fixes"]');
+  await page.click('#aiPage [data-p="view:gaps"]'); const gaps = await order('gap'); assert.ok(gaps.length < favs && gaps.every(g => g >= 15)); assert.deepEqual(gaps, [...gaps].sort((a, b) => b - a));
+  await page.click('#aiPage [data-p="view:gems"]'); assert.ok(await at(() => { const l = [...document.querySelectorAll('#aiPage .row')].map(r => AI.page.rows.find(x => x.nr === +r.dataset.nr)); return l.length && l.every(r => r.photo >= 70 && r.photo > r.program.razem); }));
+  await page.locator('#aiPage .see').first().click(); await page.locator('#aiBig').waitFor(); await key('Escape'); assert.ok(await page.locator('#aiPage').isVisible());
+  await page.click('#aiPage [data-p=export]'); await page.waitForFunction(() => document.getElementById('aiPage').textContent.includes('photoselector-poprawki'));
+  await key('Escape'); assert.ok(await page.locator('#aiPage').isHidden()); assert.ok(!await at(() => lib.inert));
+
+  // wybór na sociale: temat, liczba, kolejność i dalsza droga zdjęć
+  await at(() => { B.sent = null; B.menu = 'stage'; renderLib(); });
+  await page.click('[data-a^="aipick"]'); await page.fill('#aiWords', 'Spokojny poranek nad wodą'); await page.click('#aiTask [data-count="3"]');
+  assert.equal(await page.locator('#aiTask [data-eye=world]').getAttribute('aria-pressed'), 'true'); await shot('ai-sociale-zadanie');
+  await page.click('#aiGo'); await page.locator('#aiDone').waitFor(); assert.ok((await text('#aiDone')).includes('/wybierz-zdjecia')); await page.click('#aiGo');
+  const c = (await last('ai_prepare')).order; assert.deepEqual([c.kind, c.words, c.count, c.eye], ['wybor', 'Spokojny poranek nad wodą', 3, 'world']);
+  const chosen = await at(() => { const j = AIF.jobs[0]; AIF.rows[j.id] = [2, 0, 3].map((k, i) => ({ nr: k + 1, id: j.ids[k], name: 'DSCF' + j.ids[k], reason: ['Na początek, bo samotna łódka we mgle od razu daje spokój tego poranka.', 'Po szerokim widoku przychodzi człowiek i skala.', 'Szczegół na koniec: krople na linie domykają opowieść.'][i] })); return loadAi().then(() => AIF.rows[j.id].map(r => r.id)); });
+  assert.ok((await at(() => B.sent.text)).startsWith('Wybór na sociale'));
+  await page.click('[data-a=showsent]'); await page.locator('#aiPage.wybor').waitFor(); assert.ok((await text('#aiPage')).includes('temat: „Spokojny poranek nad wodą”'));
+  await page.waitForFunction(() => [...document.querySelectorAll('#aiPage .deal img')].every(i => i.naturalWidth)); await shot('ai-sociale');
+  await page.click('#aiPage [data-p="pick:1"]'); assert.ok((await text('#aiPage [data-p=copy]')).includes('2 zdjęcia'));
+  await page.click('#aiPage [data-p=copy]'); assert.ok(await page.locator('#take').isVisible()); assert.deepEqual(await at(() => [TAKE.list.map(p => p.id), [...TAKE.on]]), [[chosen[0], chosen[2]], [chosen[0], chosen[2]]]);
+  await key('Escape'); const again = () => at(() => openJob(AIF.jobs[0].id));
+  await again(); await page.click('#aiPage [data-p=select]'); assert.deepEqual(await at(() => [...B.picked]), chosen); await at(() => { B.picked.clear(); B.view = 'sessions'; renderLib(); });
+  await again(); await page.click('#aiPage [data-p=collage]'); assert.deepEqual(await at(() => KO.prints.map(x => x.p.id)), chosen); await at(() => leaveCollage(true));
+  await again(); await at(() => { AIF.rows[AI.page.job] = []; return refreshPage(); }); assert.ok((await text('#aiPage')).includes('nie znalazło')); await key('Escape');
+  await at(() => { AIF.jobs.shift(); return loadAi(); });
+
+  // przerabianie
+  await at(() => { B.sent = null; B.menu = 'stage'; renderLib(); });
+  await page.click('[data-a^="airework"]'); await page.fill('#aiWords', 'Jednolite retro, jak ze starego filmu.');
+  assert.equal(await at(() => AI.task.scope), 'keep');
+  await shot('ai-zadanie');
+  await page.click('#aiTask [data-todo=style]'); await page.click('#aiTask [data-todo=light]'); assert.ok(await page.locator('#aiGo').isDisabled());
+  await page.click('#aiTask [data-todo=style]'); await page.click('#aiTask [data-todo=crop]'); await page.click('#aiGo'); await page.locator('#aiDone').waitFor();
+  const w = (await last('ai_prepare')).order;
+  assert.deepEqual([w.kind, w.tasks, w.words], ['przerobka', { style: true, light: false, crop: true }, 'Jednolite retro, jak ze starego filmu.']);
+  await page.click('#aiGo');
+  await at(() => { const j = AIF.jobs[0]; AIF.rows[j.id] = j.ids.slice(0, 20).map((id, i) => ({ nr: i + 1, id, name: 'DSCF' + id, crop: i === 2, plain: false, reason: ['Pasuje do reszty serii.', 'Brzeg ginął w czerni.'][i % 2], edit: { light: { exposure: i % 3 ? 0 : .4, highlights: i % 4 ? 0 : -.3, shadows: 0 }, color: { style: 'retro', power: 1, warm: 0, contrast: i % 5 ? 0 : .08, saturation: 0 } } })); return loadAi().then(() => openJob(j.id)); });
+  await page.waitForFunction(() => document.querySelectorAll('#aiPage img[src^=blob]').length >= 8);
+  assert.ok((await calls('ai_view')).length < 40);
+  assert.ok((await text('#aiPage h1')).includes('jednolite retro'));
+  await page.locator('#aiPage .deal').nth(1).click(); assert.ok((await text('#aiPage [data-p=save]')).includes('19'));
+  await shot('ai-propozycje');
+  await page.click('#aiPage [data-p=none]'); assert.ok(await page.locator('#aiPage [data-p=save]').isDisabled());
+  await page.click('#aiPage [data-p=all]'); await page.locator('#aiPage .deal').nth(0).click();
+  await page.click('#aiPage [data-p=save]'); await page.locator('#aiPage').waitFor({ state: 'hidden' });
+  assert.deepEqual((await last('ai_save')).nrs, Array.from({ length: 19 }, (_, i) => i + 2));
+  assert.equal(await at(() => B.sent.text), 'Zapisano 19 zdjęć w „Ania i Marek AI”');
+  await page.click('[data-a=showsent]'); await shot('ai-zapisane');
+
+  // dziennik uwag
+  await at(() => { AIF.notes = [['ostrosc', 'Mgła wygląda jak nieostrość', 'Mierzyć ostrość na najbliższym planie', 'Czubki drzew są ostre, miękki jest tylko daleki las.', true], ['ostrosc', 'Mgła wygląda jak nieostrość', 'Gładki piasek to nie rozmycie', 'Zdjęcie ma mało krawędzi.', null], ['ekspozycja', 'Noc oceniana jak niedoświetlenie', 'Ciemne niebo jest zamierzone', 'Najjaśniejsze miejsca są w normie.', false]].map(([part, topic, text, reason, good], i) => ({ id: 'u' + i, photo: 'DSCF100' + i, job: '', part, topic, text, reason, good, shot: i + 1, program: { razem: 60 + i, ostrosc: 48, ekspozycja: 41 } })); return loadAi().then(() => options(true)); });
+  await page.click('#devNotes'); await page.locator('#aiPage.uwagi').waitFor();
+  assert.equal(await page.locator('#aiPage section').count(), 2);
+  await page.locator('#aiPage [data-good="1"]').nth(1).click(); assert.deepEqual(await last('ai_note'), { id: 'u1', good: true });
+  await shot('ai-uwagi');
+  await page.click('#aiPage [data-p=good]'); assert.equal(await page.locator('#aiPage .row').count(), 2);
+  await page.click('#aiPage [data-p="part:ekspozycja"]'); assert.equal(await page.locator('#aiPage .row').count(), 0);
+  await key('Escape');
+
+  // lista zadań, usuwanie, błąd folderu i mały ekran
+  await at(() => options(true)); assert.equal(await page.locator('#devJobs .job').count(), 2);
+  await page.locator('#devJobs [data-forget]').first().click(); await page.click('#askYes'); await page.waitForFunction(() => document.querySelectorAll('#devJobs .job').length === 1);
+  await page.setViewportSize({ width: 960, height: 640 }); await page.locator('#devOff').scrollIntoViewIfNeeded(); await shot('ai-ustawienia-male');
+  await at(() => { options(false); B.sent = null; return openTask(B.sessions[0], 'ocena'); }); await shot('ai-ocena-male');
+  assert.ok(await at(() => { const r = document.getElementById('aiGo').getBoundingClientRect(); return r.bottom <= innerHeight && r.right <= innerWidth; }));
+  await key('Escape');
+  await at(() => openJob(AIF.jobs[0].id)); await shot('ai-oceny-male'); await key('Escape');
+  await at(() => { window.aiBroken = 'Nie ma dostępu do folderu.'; return loadAi().then(() => options(true)); }); assert.ok((await text('#devSaid')).includes('Nie ma dostępu'));
+  await at(() => { window.aiBroken = null; }); await page.click('#devUse'); assert.ok(await page.locator('#devParts').isHidden());
+  await page.click('#devOff'); assert.ok(await page.locator('#dev').isHidden()); assert.equal(await at(() => aiMenu(B.sessions[0])), '');
+  await t.end();
+}
+
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
-  const all = { browse, photos, drops, states, moved, small, camera, phone, versions, settings, many }, wanted = process.argv.slice(2);
+  const all = { browse, photos, drops, states, moved, small, camera, phone, versions, collage, ai, settings, many }, wanted = process.argv.slice(2);
   try {
     const bad = await runParts(Object.entries(all).filter(([n]) => !wanted.length || wanted.includes(n)).map(([n, f]) => [n, () => f(browser)]));
     for (const b of bad) console.error(b.stack.split('\n').filter(l => !/^\s+[[-]|waiting|retrying/.test(l)).slice(0, 14).join('\n') + '\n');
