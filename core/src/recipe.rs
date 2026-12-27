@@ -5,7 +5,7 @@
 use crate::edit::{Edit, Kit};
 use crate::export::{Format, Ready};
 use crate::store::Store;
-use crate::{analyze, crop, effect, lock, meta};
+use crate::{analyze, crop, effect, kept, lock, meta};
 use image::{Rgb, RgbImage, RgbaImage};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,9 @@ pub struct Recipe {
     copy: String,
     /// Rozmiar zdjęcia przed dołożeniem ramki.
     photo: [u32; 2],
+    /// Plik zajął miejsce oryginału, a oryginał leży obok w ukrytym folderze.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub over: bool,
     pub edit: Edit,
 }
 
@@ -58,6 +61,7 @@ impl Recipe {
             from: print(original)?,
             copy: String::new(),
             photo: [photo.0, photo.1],
+            over: false,
             edit: Edit { origin: false, auto_crop: false, auto_look: false, ..edit.clone() },
         })
     }
@@ -88,6 +92,24 @@ impl Recipe {
             pos = end;
         }
         None
+    }
+    /// Ten sam plik jako zwykła kopia obok oryginału, który wrócił na swoje miejsce.
+    pub fn beside(jpg: Vec<u8>) -> Vec<u8> {
+        let Some(r) = Self::read(&jpg).filter(|r| r.over) else { return jpg };
+        let mut pos = 2;
+        while let Some(&[0xFF, kind, a, b]) = jpg.get(pos..pos + 4) {
+            let end = pos + 2 + usize::from(u16::from_be_bytes([a, b]));
+            if kind == 0xDA || end < pos + 4 {
+                break;
+            }
+            if kind == 0xFE && jpg.get(pos + 4..end).is_some_and(|v| v.starts_with(NOTE)) {
+                let mut out = [&jpg[..pos], &jpg[end..]].concat();
+                Self { over: false, ..r }.write(&mut out);
+                return out;
+            }
+            pos = end;
+        }
+        jpg
     }
     /// Czy z samej kopii da się wyciąć przezroczyste tło.
     pub fn cuts(&self) -> bool {
@@ -199,12 +221,13 @@ impl Origins {
 }
 
 impl Store {
-    /// Oryginał kopii `copy`: obok niej pod dawną nazwą albo tam, gdzie program widział go ostatnio.
+    /// Oryginał kopii `copy`: obok niej pod dawną nazwą, w ukrytym folderze albo tam, gdzie program widział go ostatnio.
     /// Liczy się zawartość, więc nadpisany albo podmieniony plik nie jest już oryginałem.
     pub fn origin(&self, copy: &Path, r: &Recipe) -> Option<PathBuf> {
         let known = self.places(|p| (p.get(&r.from).map(PathBuf::from), false));
         let near = copy.with_file_name(&r.name);
-        [Some(near), known].into_iter().flatten().find(|p| meta::is_jpg(p) && p != copy && self.origins.print(p).as_ref() == Some(&r.from))
+        let hidden = copy.parent().and_then(|d| kept::spot(d, &r.from, r.name.as_ref()));
+        [Some(near), hidden, known].into_iter().flatten().find(|p| meta::is_jpg(p) && p != copy && self.origins.print(p).as_ref() == Some(&r.from))
     }
     /// Zapamiętuje miejsce oryginału. Brak zapisu niczego nie psuje, więc nie zatrzymuje pracy.
     pub fn saw_origin(&self, from: &str, path: &Path) {

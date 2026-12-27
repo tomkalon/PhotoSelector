@@ -102,7 +102,10 @@ pub fn session(root: &Path) -> (Vec<Shot>, Vec<String>) {
 fn read(root: &Path, one: bool) -> (Vec<Shot>, Vec<String>) {
     let mut errors = Vec::new();
     let mut paths = Vec::new();
-    let own = |e: &walkdir::DirEntry| !one || e.depth() != 1 || !e.file_type().is_dir() || is_part(&e.file_name().to_string_lossy());
+    // oryginały nadpisanych zdjęć nie są zdjęciami do przeglądania
+    let own = |e: &walkdir::DirEntry| {
+        e.depth() == 0 || e.file_name() != crate::kept::DIR && (!one || e.depth() != 1 || !e.file_type().is_dir() || is_part(&e.file_name().to_string_lossy()))
+    };
     for e in walkdir::WalkDir::new(root).into_iter().filter_entry(own) {
         match e {
             Ok(e) if e.file_type().is_file() && !e.file_name().to_string_lossy().starts_with("._") => {

@@ -989,7 +989,7 @@ $('askNo').onclick = () => reply(false);
 $('ask').addEventListener('close', () => { if (!$('ask').open) reply(false); });
 
 /* Kopia danych: plik zapisuje i czyta program, a ustawienia interfejsu dokładamy stąd. */
-const KEPT_KEYS = ['settings', 'library', 'versions', 'patterns', 'signs', 'importMake', 'importFormat'];
+const KEPT_KEYS = ['settings', 'library', 'versions', 'patterns', 'signs', 'signsSaid', 'importMake', 'importFormat'];
 const settingsNow = () => Object.fromEntries(KEPT_KEYS.map(k => [k, localStorage.getItem(k)]).filter(x => x[1] != null));
 const saved = async () => { while (pending.length) await new Promise(r => setTimeout(r, 50)); };
 async function saveCopy() {

@@ -9,7 +9,7 @@ const hasCrop = e => !!e?.crop, hasLook = e => !!e && (!flatLight(e.light) || !!
 /** Ustawienia liczone od oryginału kopii są zmianą nawet wtedy, gdy wszystko jest na zero. */
 const emptyEdit = e => !e?.origin && !hasCrop(e) && !hasLook(e) && !e?.sign;
 /** Poprawka, którą widać na zdjęciu. Gdy oryginału kopii już nie ma, widać samą kopię. */
-function editOf(id) { const e = S.edits[id] ?? (S.work?.id === +id ? S.work.edit : undefined); return e?.origin && !S.from[id] ? undefined : e; }
+function editOf(id) { const e = S.edits[id] ?? (S.work?.id === +id ? S.work.edit : M?.redo.get(+id) ?? undefined); return e?.origin && !S.from[id] ? undefined : e; }
 /** Rozmiar zdjęcia, do którego odnosi się poprawka. */
 const sizeOf = id => editOf(id)?.origin ? S.from[id] : S.info[id];
 /** Czy dwie poprawki dają to samo zdjęcie. */
@@ -30,17 +30,30 @@ function startOf(id, r) {
   const base = stay ? own : from?.edit;
   return { base, recipe: base?.origin ? from : null };
 }
-const copyNote = (r, recipe) => recipe ? `To kopia zdjęcia ${r.name}. Zmieniasz ją od oryginału, a „Zapisz kopię” tworzy następną.` : !r.size ? `Nie ma już oryginału (${r.name}), więc zmieniasz gotową kopię.${r.cuts ? ' Plik z przezroczystym tłem nadal możesz zapisać.' : ''}` : '';
+const copyNote = (r, recipe) => recipe && r.hidden ? 'Suwaki startują od zachowanego oryginału, więc nic nie nakłada się drugi raz.' : recipe ? `To kopia zdjęcia ${r.name}. Zmieniasz ją od oryginału, a „Zapisz kopię” tworzy następną.` : !r.size ? `Nie ma już oryginału (${r.name}), więc zmieniasz gotową kopię.${r.cuts ? ' Plik z przezroczystym tłem nadal możesz zapisać.' : ''}` : '';
 /** Kopia z ustawieniami, gdy jej oryginał nadal jest. Dowiadujemy się tego dopiero dla zdjęcia na ekranie. */
 function againTag(id) {
   if (!S.shots[id].recipe) return '';
   if (!S.recipes.has(id)) { S.recipes.set(id, null); recipeOf(id).then(r => { if (r?.size && !S.lib) render(); }).catch(e => report('ustawienia kopii: ' + e)); }
+  if (S.recipes.get(id)?.hidden) return '<span class="tag again" title="Oryginał jest zachowany. Przywrócisz go w Korekcie.">Nadpisane</span>';
   return S.recipes.get(id)?.size ? '<span class="tag again" title="Ta kopia pamięta swoje suwaki. Otwórz Korektę, żeby je zmienić.">Można dalej edytować</span>' : '';
 }
 const fixed = () => Object.keys(S.edits).map(Number);
 /** Znak wodny czeka w poprawkach albo jest już na stałe w pliku. Pliki z wersji 0.8.0 poznajemy po nazwie. */
 const hasSign = id => !!S.edits[id]?.sign || !S.edits[id]?.origin && inFile(id);
-const inFile = id => !!S.shots[id].signed || SAYS_SIGN.test(S.shots[id].name);
+const inFile = id => saidSign(S.shots[id]) ?? (!!S.shots[id].signed || SAYS_SIGN.test(S.shots[id].name));
+/** Ręczna poprawka: czy zdjęcie ma znak. Rozmiar pliku i chwila zdjęcia nie zmieniają się razem z nazwą i folderem. */
+const signKey = x => [x.jpg?.size, x.time, x.subsec, x.camera].join('|');
+let signsSaid = null;
+const saidSign = x => (signsSaid ??= readKept('signsSaid', {}))[signKey(x)];
+function saySign(x, yes) {
+  signsSaid ??= readKept('signsSaid', {});
+  delete signsSaid[signKey(x)];
+  signsSaid[signKey(x)] = yes;
+  // najdawniejsze przepadają, żeby zapis nie rósł bez końca
+  signsSaid = Object.fromEntries(Object.entries(signsSaid).slice(-5000));
+  writeKept('signsSaid', signsSaid);
+}
 /** `said`: nazwa wersji już mówi o znaku. Na małym zdjęciu wystarcza ikona. */
 const signTag = (id, said, small) => hasSign(id) && !said ? `<span class="tag signed${small ? ' letter' : ''}" role="img" aria-label="Ma znak wodny" title="Ma znak wodny">${icon('sign')}${small ? '' : 'Ze znakiem'}</span>` : '';
 const fixTag = id => S.edits[id] ? '<span class="tag fixed" title="To zapisane ustawienia, plik na dysku jest bez zmian. Ocena dotyczy zdjęcia sprzed poprawki.">Z poprawką</span>' : '';
@@ -94,12 +107,12 @@ async function approve(jobs, over, text) {
   // numer zdjęcia to jego miejsce na liście
   const done = out.filter(o => o.shot).sort((a, b) => a.shot.id - b.shot.id), errors = out.filter(o => o.error);
   for (const { id, shot } of done) {
+    // nowy plik powstał z tego zdjęcia, więc ręczna poprawka dotyczy też jego
+    const e = S.edits[id] ?? jobs.find(j => j[0] === id)?.[1], had = saidSign(S.shots[id]);
+    if (had != null && !e?.origin && !e?.sign) saySign(shot, had);
     delete S.edits[id];
     if (over) {
-      S.shots[id] = { ...shot, edited: S.shots[id].edited };
-      S.charts.delete(id);
-      forgetLook(id);
-      S.recipes.delete(id);
+      renewShot(id, shot);
     } else {
       S.shots.push(shot);
       topVersion(shot.id);
@@ -115,7 +128,7 @@ async function saveOne(id, edit, over) {
   if (e) throw e.error;
   if (!d) throw new Error('Zapis przerwano.');
   if (!over) { S.cur = d.shot.id; S.other = id; }
-  say(over ? `Nadpisano ${d.rel}. Poprzednia wersja jest w Koszu Windows.` : `Zapisano kopię obok oryginału: ${d.rel}`);
+  say(over ? `Nadpisano ${d.rel}. Oryginał jest zachowany, przywrócisz go w Korekcie.` : `Zapisano kopię obok oryginału: ${d.rel}`);
 }
 
 /** Zdjęcia zaznaczone do zatwierdzenia. Odrzuconych domyślnie nie zapisujemy. */
@@ -126,17 +139,17 @@ async function approveAll(over) {
   const signed = ids.filter(id => S.edits[id].sign).length;
   try {
     if (over) {
-      const [crowded, copies] = await Promise.all([invoke('approve_check', { turn: S.turn, ids }), invoke('copies', { turn: S.turn, ids })]);
+      // do Kosza trafiają tylko poprzednie wersje kopii, które mają swój oryginał
+      const again = ids.filter(id => S.edits[id].origin), crowded = again.length && await invoke('approve_check', { turn: S.turn, ids: again });
       if (!await ask({ title: `Nadpisać ${pl(n, 'oryginał', 'oryginały', 'oryginałów')}?`, yes: 'Nadpisz oryginały', warn: true, text: [
         'Poprawione zdjęcia zajmą miejsce JPG-ów, które są teraz w folderze. RAW-y się nie zmienią.',
-        ...(signed ? [{ hot: `Znak wodny zostanie na stałe na ${signed === 1 ? 'jednym zdjęciu' : signed + ' zdjęciach'}, a wersji bez znaku nie będzie już w folderze.` }] : []),
-        ...(copies ? [{ hot: copiesLeft(copies) }] : []),
-        ...(crowded ? [{ hot: 'W Koszu jest mało miejsca. Windows może usunąć z niego na stałe najstarsze pliki.' }] : []),
-        'Poprzednie wersje trafią do Kosza systemu Windows.'] })) return;
+        'Oryginały zostaną w ukrytym folderze obok. Każdy przywrócisz w Korekcie.',
+        ...(signed ? [{ hot: `Znak wodny będzie w pliku na ${signed === 1 ? 'jednym zdjęciu' : signed + ' zdjęciach'}. Zdejmiesz go tylko przez powrót do oryginału.` }] : []),
+        ...(crowded ? [{ hot: 'W Koszu jest mało miejsca. Windows może usunąć z niego na stałe najstarsze pliki.' }] : [])] })) return;
     }
     const { done, errors, left } = await approve(ids.map(id => [id, S.edits[id]]), over, over ? 'Nadpisuję i oceniam zdjęcia' : 'Zapisuję i oceniam kopie');
     S.view = fixed().length ? 'fix' : S.view === 'fix' ? 'all' : S.view;
-    say([over ? `Nadpisano zdjęcia: ${of(done.length)}. Poprzednie wersje są w Koszu Windows.` : `Zapisano kopie obok oryginałów: ${of(done.length)}.`,
+    say([over ? `Nadpisano zdjęcia: ${of(done.length)}. Oryginały są zachowane.` : `Zapisano kopie obok oryginałów: ${of(done.length)}.`,
       errors.length && `Nie udało się zapisać: ${errors.length}. ${errors[0].error}`, left && `Przerwano. Na zatwierdzenie czeka jeszcze: ${left}.`].filter(Boolean).join(' '));
     render();
   } catch (e) { showError(e); }
@@ -159,7 +172,7 @@ async function fixClick(what, id) {
 
 function renderFix(ids) {
   const on = new Set(chosen()), n = on.size;
-  put($('page'), `${head(ids.length ? 'Zdjęcia z poprawkami' : 'Nie ma zdjęć z poprawkami', ids.length ? `<button class="soft" data-fix="none">Usuń wszystkie</button><button class="soft" data-fix="over"${n ? '' : ' disabled'} title="Poprzednie wersje trafią do Kosza Windows">Nadpisz oryginały</button><button class="soft" data-fix="copies"${n ? '' : ' disabled'} title="Nowe pliki obok oryginałów">Zapisz jako kopie (${n})</button><button class="main" data-fix="stay" title="Pliki zostają bez zmian, a program pamięta poprawki">Zostaw jako ustawienia</button>` : '')}
+  put($('page'), `${head(ids.length ? 'Zdjęcia z poprawkami' : 'Nie ma zdjęć z poprawkami', ids.length ? `<button class="soft" data-fix="none">Usuń wszystkie</button><button class="soft" data-fix="over"${n ? '' : ' disabled'} title="Oryginały zostaną w ukrytym folderze obok">Nadpisz oryginały</button><button class="soft" data-fix="copies"${n ? '' : ' disabled'} title="Nowe pliki obok oryginałów">Zapisz jako kopie (${n})</button><button class="main" data-fix="stay" title="Pliki zostają bez zmian, a program pamięta poprawki">Zostaw jako ustawienia</button>` : '')}
   <p class="lead">${ids.length ? 'Poprawki są już zapisane w ustawieniach zdjęć, a pliki na dysku są bez zmian. Możesz tak zostawić. Gotowe pliki powstaną, gdy zapiszesz zaznaczone jako kopie albo nadpiszesz oryginały.' : 'Popraw światło, kolor albo kadr zdjęcia i wybierz „Zapisz ustawienia”. Tu znajdziesz wszystkie takie zdjęcia.'}</p>
   <div class="review fixes">${ids.map(id => `<div class="card${on.has(id) ? '' : ' off'}">
     <div class="duo2"><img loading="lazy" decoding="async" alt="${esc(S.shots[id].name)} z poprawką" src="${url('thumb', id)}"><img class="was" loading="lazy" decoding="async" alt="" src="${url('othumb', id)}"><span class="tag">Oryginał</span>

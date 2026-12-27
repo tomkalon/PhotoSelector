@@ -67,7 +67,7 @@ pub fn keep_steps(turn: u64, id: usize, steps: Vec<Step>, app: Shared) -> Result
     app.store.keep_steps(&root, &file, steps)
 }
 
-fn keep(app: &App, turn: u64, changes: Vec<(usize, Option<Edit>)>) -> Result<(), String> {
+pub fn keep(app: &App, turn: u64, changes: Vec<(usize, Option<Edit>)>) -> Result<(), String> {
     let mut p = lock(&app.project);
     let p = p.as_mut().filter(|_| app.turn.load(Ordering::SeqCst) == turn).ok_or("Katalog jest właśnie wczytywany ponownie")?;
     let files: Vec<_> = changes
@@ -132,7 +132,7 @@ pub struct Exported {
 }
 
 /// Zdjęcie, na które trzeba nałożyć poprawkę: plik ujęcia albo oryginał kopii.
-fn source(app: &App, root: &Path, file: &FileRef, edit: &Edit) -> Result<PathBuf, String> {
+pub fn source(app: &App, root: &Path, file: &FileRef, edit: &Edit) -> Result<PathBuf, String> {
     if !edit.origin {
         return Ok(root.join(&file.rel));
     }
@@ -323,15 +323,17 @@ fn one(app: &App, turn: u64, id: usize, edit: &Edit, over: bool) -> Result<(Stri
     }
     let kit = kit(app, edit)?;
     let (root, file) = jpg(app, turn, id)?;
-    let from = source(app, &root, &file, edit)?;
+    let mut from = source(app, &root, &file, edit)?;
     let done = if over {
-        overwrite(app, &root, &file, id, edit, (&from, &kit))?
+        let done = overwrite(app, &root, &file, id, edit, (&from, &kit))?;
+        from = done.2;
+        (done.0, done.1)
     } else {
         let saved = append(app, root.clone(), edit.save_near(&from, &root.join(&file.rel), &kit)?)?;
         (saved.rel, saved.shot)
     };
     // oryginału szukamy potem w tym miejscu, także gdy kopia trafi do innego folderu
-    if let Some(r) = done.1.jpg.as_ref().filter(|_| !over || edit.origin).and_then(|f| app.recipe(&root, f)) {
+    if let Some(r) = done.1.jpg.as_ref().and_then(|f| app.recipe(&root, f)) {
         app.store.saw_origin(&r.from, &from);
     }
     // po nadpisaniu poprawka dotyczyłaby już poprawionego zdjęcia
@@ -339,19 +341,32 @@ fn one(app: &App, turn: u64, id: usize, edit: &Edit, over: bool) -> Result<(Stri
     Ok(done)
 }
 
-fn overwrite(app: &App, root: &Path, file: &FileRef, id: usize, edit: &Edit, (from, kit): (&Path, &Kit)) -> Result<(String, Shot), String> {
+fn overwrite(app: &App, root: &Path, file: &FileRef, id: usize, edit: &Edit, (from, kit): (&Path, &Kit)) -> Result<(String, Shot, PathBuf), String> {
     let path = root.join(&file.rel);
     // ocena w tle nie może później wpisać wyniku starego pliku
     let before = lock(&app.project).as_ref().and_then(|p| p.info.get(id)?.clone()).ok_or("To zdjęcie nie ma jeszcze oceny. Spróbuj za chwilę.")?;
-    edit.overwrite_from(from, root, file, kit)?;
+    let original = edit.overwrite_from(from, root, file, kit)?;
+    log::write("KOREKTA", &format!("nadpisano {}, oryginał: {}", path.display(), original.display()));
+    let (rel, shot) = replaced(app, root, file, id, |new| app.store.corrected(root, new, &before))?;
+    Ok((rel, shot, original))
+}
+
+/// Pod nazwą zdjęcia `id` jest już inny plik. Lista, ocena i oznaczenie mają dotyczyć jego.
+pub fn replaced(
+    app: &App,
+    root: &Path,
+    file: &FileRef,
+    id: usize,
+    rate: impl FnOnce(&FileRef) -> Result<analyze::Analysis, String>,
+) -> Result<(String, Shot), String> {
+    let path = root.join(&file.rel);
     // nowy plik to nowe zdjęcie: jego historia zaczyna się od zera
     if let Err(e) = app.store.keep_steps(root, file, Vec::new()) {
         log::write("BŁĄD", &e);
     }
-    log::write("KOREKTA", &format!("nadpisano {}, poprzednia wersja jest w Koszu", path.display()));
     let (size, mtime) = scan::stat(&path).map_err(|e| format!("Zdjęcie jest zapisane, ale nie udało się go wczytać: {e}"))?;
     let new = FileRef { size, mtime, ..file.clone() };
-    let rated = app.store.corrected(root, &new, &before);
+    let rated = rate(&new);
     let mut p = lock(&app.project);
     let p = p.as_mut().ok_or("Nie otwarto katalogu")?;
     let old = p.shots[id].clone();
@@ -490,7 +505,8 @@ mod tests {
             assert!(p.shots.len() == 8 && p.info.len() == 8 && p.shots.iter().enumerate().all(|(i, s)| s.id == i) && p.info.iter().all(Option::is_some));
         }
 
-        // nadpisanie zostawia oznaczenie, a poprzednia wersja jest w Koszu
+        // nadpisanie zostawia oznaczenie, a oryginał jest obok, w ukrytym folderze
+        let old = std::fs::read(place.join("4.jpg")).unwrap();
         let shot = lock(&app.project).as_ref().unwrap().shots[4].clone();
         lock(&app.project).as_mut().unwrap().marks.insert("4.jpg".into(), SavedMark::new(&shot, Mark::Keep));
         let out = save(&app, turn, &[(4, crop)], true).unwrap();
@@ -498,10 +514,54 @@ mod tests {
         assert!(new.id == 4 && new.jpg != shot.jpg);
         assert_eq!(lock(&app.project).as_ref().unwrap().marks["4.jpg"].for_shot(&new), Some(Mark::Keep));
         assert_eq!(analyze::upright(&std::fs::read(place.join("4.jpg")).unwrap()).unwrap().0.dimensions(), (150, 100));
-        let path = place.join("4.jpg");
-        let mine: Vec<_> = trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path() == photoselector_core::trashing::long(&path)).collect();
-        assert_eq!(mine.len(), 1);
-        trash::os_limited::purge_all(mine).unwrap();
+        assert_eq!(std::fs::read(&photoselector_core::kept::all(&place.join("4.jpg"))[0]).unwrap(), old);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_overwritten_photo_goes_back_to_its_original() {
+        use photoselector_core::kept;
+        let dir = std::env::temp_dir().join(format!("photoselector-app-oryginal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let place = dir.join("Las");
+        std::fs::create_dir_all(&place).unwrap();
+        let img = RgbImage::from_raw(300, 200, (0..60_000u32).flat_map(|i| [(i % 300 / 2) as u8, (i / 300) as u8, 90]).collect()).unwrap();
+        let path = place.join("a.jpg");
+        std::fs::write(&path, analyze::encode_copy(&img, None, None).unwrap()).unwrap();
+        let old = std::fs::read(&path).unwrap();
+        let app = App::new(Store::new(dir.join("dane")).unwrap(), 1, false).unwrap();
+        let turn = open(&app, &place);
+        let edit = Edit { light: Light { exposure: 0.8, ..Light::default() }, crop: Some(Crop { w: 0.5, h: 0.5, ..Crop::FULL }), ..Edit::default() };
+        let copy = save(&app, turn, &[(0, edit.clone())], false).unwrap()[0].shot.clone().unwrap();
+        lock(&app.project).as_mut().unwrap().marks.insert("a.jpg".into(), SavedMark::new(&Shot { id: 0, ..scan::one(&place, &path).unwrap() }, Mark::Keep));
+        save(&app, turn, &[(0, edit)], true).unwrap();
+        // suwaki nadpisanego zdjęcia i zapisanej wcześniej kopii nadal zaczynają od oryginału
+        for id in [0, copy.id] {
+            let (root, file, start) = app.work(turn, id).unwrap();
+            assert!(start.unwrap().origin && std::fs::read(root.join(&file.rel)).unwrap() == old);
+        }
+        let start = app.work(turn, 0).unwrap().2.unwrap();
+        save(&app, turn, &[(0, Edit { light: Light { exposure: -0.5, ..Light::default() }, ..start })], true).unwrap();
+        let second = std::fs::read(&path).unwrap();
+        assert_eq!(kept::all(&path).len(), 1);
+
+        // przywrócenie oddaje identyczny plik i oznaczenie, a obecna wersja zostaje jako kopia, którą można dalej zmieniać
+        let r = crate::originals::back(&app, turn, 0, true).unwrap();
+        assert!(std::fs::read(&path).unwrap() == old && !r.shot.recipe && r.shot.id == 0);
+        assert_eq!(lock(&app.project).as_ref().unwrap().marks["a.jpg"].for_shot(&r.shot), Some(Mark::Keep));
+        let kept_copy = r.copy.unwrap();
+        assert_eq!(r.copy_rel.as_deref(), Some("a_korekta2.jpg"));
+        assert_eq!(photoselector_core::recipe::print(&std::fs::read(place.join("a_korekta2.jpg")).unwrap()), photoselector_core::recipe::print(&second));
+        for id in [copy.id, kept_copy.id] {
+            assert_eq!(app.work(turn, id).unwrap().1.rel, "a.jpg");
+        }
+        assert!(kept::all(&path).is_empty() && !place.join(kept::DIR).exists());
+        // drugi raz nie ma czego przywracać i nic się nie zmienia
+        assert!(crate::originals::back(&app, turn, 0, false).is_err() && std::fs::read(&path).unwrap() == old);
+        // zatrzymana wersja jest zwykłą kopią i nie sięga po oryginał nadpisanego później zdjęcia
+        save(&app, turn, &[(0, Edit { light: Light { exposure: 0.2, ..Light::default() }, ..Edit::default() })], true).unwrap();
+        assert!(kept::all(&place.join("a_korekta2.jpg")).is_empty() && kept::all(&path).len() == 1);
+        assert_eq!(crate::originals::of(&place, &lock(&app.project).as_ref().unwrap().shots[0]).len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

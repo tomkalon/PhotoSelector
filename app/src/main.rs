@@ -9,6 +9,7 @@ mod color;
 mod edits;
 mod library;
 mod log;
+mod originals;
 mod phone;
 mod preset;
 mod recipe;
@@ -467,9 +468,10 @@ fn purge(turn: u64, ids: Vec<usize>, raw: bool, app: Shared) -> Result<Report, S
         (p.root.clone(), shots)
     };
     let _task = log::task(format!("przenoszenie do Kosza, ujęć {}", shots.len()));
-    let files: Vec<_> = shots.iter().map(|s| s.doomed(raw).cloned().collect()).collect();
+    let files: Vec<_> = shots.iter().map(|s| s.doomed(raw).cloned().chain(originals::of(&root, s)).collect()).collect();
     let mut rep = trashing::to_bin(&root, &files)?;
     if !rep.moved.is_empty() {
+        originals::tidy(&rep.moved.iter().map(|rel| root.join(rel)).collect());
         let mut p = lock(&app.project);
         let p = p.as_mut().ok_or("Nie otwarto katalogu")?;
         let moved: HashSet<_> = rep.moved.iter().collect();
@@ -957,6 +959,7 @@ fn main() {
             clip::clip_holes,
             clip::clip_copy,
             recipe::recipe,
+            originals::original_back,
             recipe::copies,
             recipe::library_copies,
             edits::export,
@@ -984,6 +987,10 @@ fn main() {
             preset::preset_list,
             preset::preset_use,
             preset::preset_save,
+            preset::preset_keep,
+            preset::preset_unkeep,
+            preset::preset_copy,
+            preset::preset_file,
             preset::preset_remove,
             preset::preset_undo,
             color::lut_remove,
@@ -1011,6 +1018,11 @@ fn main() {
             library::transfer_check,
             library::transfer,
             library::transfer_undo,
+            library::transfer_show,
+            library::spare::library_originals,
+            library::spare::library_purge_originals,
+            library::outside_list,
+            library::outside_pick,
             library::transfer_close,
             library::library_purge,
             library::library_purge_raws,

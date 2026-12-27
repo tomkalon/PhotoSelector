@@ -103,7 +103,7 @@ fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
     r
 }
 
-fn put(p: &Put, copy: bool) -> io::Result<()> {
+pub(crate) fn put(p: &Put, copy: bool) -> io::Result<()> {
     const OTHER_DISK: i32 = 17;
     if copy {
         return copy_new(&p.from, &p.to);

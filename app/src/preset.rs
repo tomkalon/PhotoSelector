@@ -155,12 +155,46 @@ pub fn preset_use(name: String, app: Shared) -> Result<Look, String> {
     Ok(look)
 }
 
+/// Wygląd razem z treścią własnych LUT-ów, żeby plik działał też na innym komputerze.
+fn whole(app: &App, kind: Kind, color: Color, effects: Effects) -> Result<Look, String> {
+    let text = |style: &str| style.strip_prefix(OWN).filter(|_| kind == Kind::Preset).map(|n| app.luts.text(n)).transpose();
+    let luts = color.styles().map(|s| text(s)).collect::<Result<Vec<_>, _>>()?;
+    Ok(Look { color, effects, luts })
+}
+/// Zapisuje zmiany w presecie użytkownika, bez pytania o plik.
+#[tauri::command(async)]
+pub fn preset_keep(name: String, color: Color, effects: Effects, app: Shared) -> Result<(), String> {
+    app.presets.keep(&name, &whole(&app, Kind::Preset, color, effects)?)?;
+    log::write("STYL", &format!("zapisano zmiany w presecie {name}"));
+    Ok(())
+}
+#[tauri::command(async)]
+pub fn preset_unkeep(name: String, app: Shared) -> Result<(), String> {
+    app.presets.unkeep(&name)
+}
+/// Nowy preset z podanym wyglądem. Zwraca nazwę, którą dostał.
+#[tauri::command(async)]
+pub fn preset_copy(name: String, color: Color, effects: Effects, app: Shared) -> Result<String, String> {
+    let name = app.presets.copy(&name, &whole(&app, Kind::Preset, color, effects)?)?;
+    log::write("STYL", &format!("skopiowano preset jako {name}"));
+    Ok(name)
+}
+/// Pyta o miejsce i zapisuje tam plik presetu. Zwraca ścieżkę, a bez wybranego miejsca nic.
+#[tauri::command(async)]
+pub fn preset_file(name: String, app: Shared) -> Result<Option<String>, String> {
+    let ext = Kind::Preset.ext();
+    let dialog = rfd::FileDialog::new().set_title("Zapisz preset").add_filter(format!("Preset PhotoSelectora (.{ext})"), &[ext]);
+    let Some(path) = dialog.set_file_name(format!("{name}.{ext}")).save_file() else { return Ok(None) };
+    let path = crate::edits::with_ext(path, ext)?;
+    app.presets.export(&name, &path)?;
+    log::write("STYL", &format!("zapisano {}", path.display()));
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
 /// Pyta o miejsce, zapisuje plik i dodaje go do programu. Zwraca nazwę, a bez wybranego miejsca nic.
 #[tauri::command(async)]
 pub fn preset_save(kind: Kind, name: String, color: Color, effects: Effects, app: Shared) -> Result<Option<String>, String> {
-    let text = |style: &str| style.strip_prefix(OWN).filter(|_| kind == Kind::Preset).map(|n| app.luts.text(n)).transpose();
-    let luts = color.styles().map(|s| text(s)).collect::<Result<Vec<_>, _>>()?;
-    let look = Look { color, effects, luts };
+    let look = whole(&app, kind, color, effects)?;
     let ext = kind.ext();
     let (title, filter) = if kind == Kind::Effect { ("Zapisz efekt", "Efekt PhotoSelectora") } else { ("Zapisz preset", "Preset PhotoSelectora") };
     let dialog = rfd::FileDialog::new().set_title(title).add_filter(format!("{filter} (.{ext})"), &[ext]);

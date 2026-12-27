@@ -275,7 +275,7 @@ function wall() {
 /** Rzadsze czynności sesji: okładka, a pod kreską usuwanie. */
 function stageMore(s) {
   const open = B.menu === 'stage';
-  return `<span class="chip"><button class="bar solo" data-a="menu:stage" aria-expanded="${open}">${icon('dots')}Więcej</button>${open ? `<span class="pop"><span class="opts"><button class="opt pic" data-a="title:${s.id}">${icon('title')}Zmień okładkę</button><button class="opt pic" data-a="take:${s.id}">${icon('copy')}Kopiuj zdjęcia…</button><i class="line"></i>${rawsOf(s) ? `<button class="opt pic bad" data-a="raws:${s.id}" title="Przenieś RAW-y tej sesji do Kosza. JPG-i zostaną">${icon('raw')}Usuń RAW-y</button>` : ''}<button class="opt pic bad" data-a="whole:${s.id}" title="Przenieś całą sesję do Kosza">${icon('bin')}Usuń sesję</button></span></span>` : ''}</span>`;
+  return `<span class="chip"><button class="bar solo" data-a="menu:stage" aria-expanded="${open}">${icon('dots')}Więcej</button>${open ? `<span class="pop"><span class="opts"><button class="opt pic" data-a="title:${s.id}">${icon('title')}Zmień okładkę</button><button class="opt pic" data-a="take:${s.id}">${icon('copy')}Kopiuj zdjęcia…</button><i class="line"></i>${rawsOf(s) ? `<button class="opt pic bad" data-a="raws:${s.id}" title="Przenieś RAW-y tej sesji do Kosza. JPG-i zostaną">${icon('raw')}Usuń RAW-y</button>` : ''}<button class="opt pic bad" data-a="spare:${s.id}" title="Zostaw same gotowe wersje. Najpierw zobaczysz listę">${icon('layers')}Usuń oryginały…</button><button class="opt pic bad" data-a="whole:${s.id}" title="Przenieś całą sesję do Kosza">${icon('bin')}Usuń sesję</button></span></span>` : ''}</span>`;
 }
 function stage(s) {
   return `<p class="eye">${eyebrow(s)}</p><h1>${esc(s.name)}</h1><p class="sub">${s.date}${s.cam ? ', ' + esc(s.cam) : ''}, ${pl(s.photos.length, 'ujęcie', 'ujęcia', 'ujęć')} ${s.types}</p>
@@ -583,6 +583,65 @@ async function dropRaws(s) {
   await again();
 }
 
+/* Okno „Usuń oryginały”: zostają same gotowe wersje */
+/** @type {{ s: any, rows: any[], on: Set<number>, crowded: boolean } | null} */
+let SP = null;
+const originalsWord = n => pl(n, 'oryginał', 'oryginały', 'oryginałów');
+const spareKind = r => r.waiting.length ? 'wait' : r.versions.length ? 'ready' : 'bare';
+const SPARE = { ready: ['Mają gotową wersję', 'Ona zostaje i staje się oryginałem'], wait: ['Mają tylko zapisane ustawienia', 'Najpierw powstanie z nich gotowy plik'], bare: ['Bez innej wersji', 'Po usunięciu nic by z nich nie zostało, więc „Zaznacz wszystkie” je omija.'] };
+async function openSpare(s) {
+  if (!s || s.offline) return;
+  const { rows, crowded } = await busy('Sprawdzam, co powstało z tych zdjęć', () => invoke('library_originals', { id: s.id }));
+  SP = { s, rows, on: new Set(), crowded };
+  $('spareList').innerHTML = rows.length ? Object.keys(SPARE).map(k => spareGroup(k, rows.filter(r => spareKind(r) === k))).join('') : '<p class="dim none">W tej sesji nie ma zdjęć JPG.</p>';
+  drawSpare();
+  $('spare').showModal();
+  $('spareList').scrollTop = 0;
+}
+function spareGroup(k, rows) {
+  if (!rows.length) return '';
+  const [name, tip] = SPARE[k], list = `<div class="rows">${rows.map(spareRow).join('')}</div>`;
+  return k === 'bare' ? `<details><summary><span><b>${name} (${rows.length})</b><small>${tip}</small></span><i></i></summary>${list}</details>` : `<div class="gh"><h3>${name} (${rows.length})</h3><span>${tip}</span></div>${list}`;
+}
+function spareRow(r) {
+  const k = spareKind(r), last = r.versions.at(-1), n = r.versions.length, words = e => (e && fixWords(e)) || 'Bez zmian w wyglądzie';
+  const seen = k === 'wait' ? B.byId.get(r.shown) ?? { id: r.id } : last && (B.byId.get(last.id) ?? last);
+  const [what, how] = k === 'wait' ? [words(r.waiting[0]), 'Plik jeszcze nie istnieje, program go zapisze' + (n ? `. Są też kopie: ${n}` : '')]
+    : k === 'bare' ? [r.raw ? 'Zostanie sam RAW' : 'Nic nie zostanie', ''] : [r.hidden && n === 1 ? 'Nadpisane zdjęcie' : pl(n, 'gotowa wersja', 'gotowe wersje', 'gotowych wersji'), `${words(last.edit)}${last.signed && !last.edit?.sign ? ', znak wodny' : ''}${r.hidden ? '. Oryginał jest dziś ukryty' : ''}`];
+  const frame = src => `<img loading="lazy" decoding="async" alt="" src="${src}">`;
+  return `<button role="checkbox" data-spare="${r.id}" aria-label="${esc(r.name)}"><i class="box">${icon('keep')}</i>${frame(pic({ id: r.id }))}<span><b>${esc(r.name)}</b><small>${mb(r.size)}${r.raw && k !== 'bare' ? ', RAW zostaje' : ''}</small></span><i class="to">${icon('chevron')}</i>${seen ? frame(pic(seen)) : '<i></i>'}<span><b>${esc(what)}</b><small>${esc(how)}</small></span></button>`;
+}
+function drawSpare() {
+  const all = SP.rows, on = all.filter(r => SP.on.has(r.id)), n = on.length, size = on.reduce((n, r) => n + r.size, 0), bare = on.filter(r => spareKind(r) === 'bare'), safe = all.filter(r => spareKind(r) !== 'bare');
+  for (const b of $('spareList').querySelectorAll('[data-spare]')) b.setAttribute('aria-checked', SP.on.has(+b.dataset.spare));
+  $('spareOf').textContent = n ? `Zaznaczone: ${n} z ${all.length}, zwolnisz ${mb(size)}` : safe.length ? 'Zaznacz oryginały, których już nie potrzebujesz.' : 'Żadne zdjęcie w tej sesji nie ma jeszcze innej wersji.';
+  $('spareAll').disabled = !safe.length || safe.every(r => SP.on.has(r.id)); $('spareNone').disabled = !n;
+  const hot = [bare.length && `Bez innej wersji: ${bare.length}. Tych zdjęć po usunięciu nie będzie.`, n && SP.crowded && 'W Koszu może zabraknąć miejsca. Windows usunie wtedy z niego na stałe najstarsze pliki.'].filter(Boolean).join(' ');
+  $('spareHot').textContent = hot; $('spareHot').hidden = !hot;
+  $('spareYes').textContent = n ? `Przenieś ${originalsWord(n)} do Kosza` : 'Przenieś do Kosza';
+  $('spareYes').disabled = !n;
+}
+async function sendSpare() {
+  const { s, rows, on } = SP, go = rows.filter(r => on.has(r.id)), picks = go.map(({ id, files, size }) => ({ id, files, size }));
+  $('spare').close();
+  try {
+    const r = await busyMany('Zapisuję gotowe pliki i przenoszę oryginały', go.length, () => invoke('library_purge_originals', { id: s.id, picks })), n = r.moved.length;
+    B.sent = n ? { text: `W Koszu Windows: ${pl(n, 'plik', 'pliki', 'plików')} z sesji „${s.name}”. Gotowe wersje zostały`, back: 'Przywróć' } : null;
+    S.note = [r.failed.length && `Pominięto: ${r.failed.length}. ${r.failed[0]}`, r.warnings[0]].filter(Boolean).join(' ');
+    note();
+  } catch (e) { showError(e); }
+  await again();
+}
+$('spare').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !SP) return;
+  if (b.id === 'spareNo') return $('spare').close();
+  if (b.id === 'spareYes') return sendSpare();
+  if (b.id === 'spareAll') for (const r of SP.rows) { if (spareKind(r) !== 'bare') SP.on.add(r.id); }
+  else if (b.id === 'spareNone') SP.on.clear();
+  else if (b.dataset.spare) { const id = +b.dataset.spare; if (!SP.on.delete(id)) SP.on.add(id); }
+  drawSpare();
+});
+
 /* Cała sesja */
 async function dropSession(s) {
   if (!s || s.offline) return;
@@ -762,6 +821,7 @@ const ACTS = {
   undrop: () => { undrop([...B.picked]); return false; },
   title: id => { openCovers(session(id)); return false; },
   take: id => { openTake(session(id)); return false; },
+  spare: id => { openSpare(session(id)).catch(showError); return false; },
   raws: id => { dropRaws(session(id)).catch(showError); return false; },
   whole: id => { dropSession(session(id)).catch(showError); return false; },
   closesent: () => { B.sent = null; },
@@ -803,7 +863,7 @@ const ACTS = {
   camera: () => { camOpen(); return false; },
   refresh: () => { invoke('library_refresh').then(again).catch(showError); return false; },
   tools: () => { options($('tools').hidden); return false; },
-  showjob: () => { const id = B.job.to; closeJob(); B.view = 'sessions'; B.f = {}; B.sel = id; renderLib(); if (B.layout === 'wall') jump(session(id)); else region('tape').querySelector('.sel')?.scrollIntoView({ block: 'nearest', inline: 'center' }); return false; },
+  showjob: () => { const id = B.job.to; if (id == null) { invoke('transfer_show').catch(showError); return false; } closeJob(); B.view = 'sessions'; B.f = {}; B.sel = id; renderLib(); if (B.layout === 'wall') jump(session(id)); else region('tape').querySelector('.sel')?.scrollIntoView({ block: 'nearest', inline: 'center' }); return false; },
   undojob: () => { invoke('transfer_undo').then(again).catch(showError); return false; },
   closejob: () => { closeJob(); },
 };
@@ -1012,7 +1072,8 @@ function openInto(list = undefined) {
   if (!chosen.length) return;
   const home = chosen.find(p => !p.s.offline)?.s, places = B.places.filter(p => !p.offline).map(p => p.path);
   const place = folders().includes(B.lastPlace) ? B.lastPlace : reachable().includes(B.main) ? B.main : home ? home.dir || home.root : places[0];
-  B.into = { chosen, fresh: true, name: '', place, target: null, move: !list, check: null, error: '' };
+  B.into = { chosen, fresh: true, away: false, spot: '', spots: [], name: '', place, target: null, move: !list, check: null, error: '' };
+  put($('intoPick'), icon('dir') + 'Wybierz w oknie Windows…');
   put(into.querySelector('.pics'), chosen.slice(0, 5).map((p, i) => `<img class="c${Math.min(chosen.length, 5)}${i}" alt="" src="${pic(p)}">`).join('') + `<div class="sum"><b>${photosWord(chosen.length)}</b><span>${mb(chosen.reduce((n, p) => n + p.size, 0))}, JPG i RAW razem</span></div>`);
   $('intoName').value = '';
   into.showModal();
@@ -1020,30 +1081,60 @@ function openInto(list = undefined) {
   $('intoPlaces').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
   $('intoName').focus();
 }
+/** Folder spoza biblioteki zwykłymi słowami: „Pulpit › Dla rodziny”. */
+const USUAL = { desktop: 'Pulpit', documents: 'Dokumenty', pictures: 'Obrazy', downloads: 'Pobrane' };
+function farName(path) {
+  const all = parts2(path), own = /^[a-z]:$/i.test(all[0]) && /^users$/i.test(all[1]) && all.length > 3 ? all.slice(3) : null;
+  return own ? [USUAL[own[0].toLowerCase()] ?? own[0], ...own.slice(1)].join(' › ') : [nameOf(all[0] ?? path), ...all.slice(1)].join(' › ');
+}
+const spotButton = (s, on) => `<button data-spot2="${esc(s.path)}" aria-pressed="${on}" title="${esc(s.path)}"${s.here ? '' : ' disabled'}>${icon('dir')}<span><b>${esc(nameOf(s.path))}</b><small>${s.here ? esc(farName(s.path)) : 'Teraz niedostępny'}</small></span></button>`;
+async function loadSpots() {
+  const d = B.into;
+  try { const all = await invoke('outside_list'); if (B.into === d) d.spots = all; } catch (e) { report('ostatnie miejsca: ' + e); }
+  if (B.into === d) renderInto();
+}
+/** Okno Windows z wyborem folderu. Zamknięte bez wyboru niczego nie zmienia. */
+async function pickSpot() {
+  const d = B.into;
+  if (d.asking) return;
+  d.asking = true;
+  try {
+    const path = await invoke('outside_pick');
+    if (B.into !== d || !path) return;
+    d.spot = path;
+    await loadSpots();
+  } catch (e) { d.error = String(e); } finally { d.asking = false; }
+  if (B.into === d) check();
+}
 function renderInto() {
   const d = B.into; if (!d) return;
   const pressed = (id, on) => $(id).setAttribute('aria-pressed', on);
-  pressed('intoNew', d.fresh); pressed('intoOld', !d.fresh); pressed('intoMove', d.move); pressed('intoCopy', !d.move);
-  $('intoFresh').hidden = !d.fresh; $('intoThere').hidden = d.fresh;
+  pressed('intoNew', d.fresh); pressed('intoOld', !d.fresh && !d.away); pressed('intoAway', d.away); pressed('intoMove', d.move); pressed('intoCopy', !d.move);
+  $('intoFresh').hidden = !d.fresh; $('intoThere').hidden = d.fresh || d.away; $('intoOut').hidden = !d.away; $('intoWay').hidden = d.away;
+  $('intoTitle').textContent = d.away || !d.move ? 'Kopiuj do folderu' : 'Dodaj do folderu';
+  const rest = d.spots.filter(s => s.path !== d.spot);
+  put($('intoSpot'), d.spot ? `<span>Dokąd</span><div class="pickl">${spotButton({ path: d.spot, here: true }, true)}</div>` : '');
+  $('intoSpot').hidden = !d.spot;
+  put($('intoLast'), rest.length ? `<span>Ostatnio używane</span><div class="pickl">${rest.slice(0, 5).map(s => spotButton(s, false)).join('')}</div>` : '');
   put($('intoPlaces'), placeButtons(d.place));
   put($('intoTargets'), targetButtons(d.target));
-  const name = d.name.trim(), c = d.check, wait = d.fresh && !name || !d.fresh && d.target == null;
+  const name = d.name.trim(), c = d.check, wait = d.away ? !d.spot : d.fresh ? !name : d.target == null, move = d.move && !d.away;
   $('intoPath').textContent = d.fresh ? `${crumbs(d.place)} › ${name || '…'}` : '';
-  $('intoSaid').textContent = wait ? d.fresh ? 'Podaj nazwę nowego folderu.' : 'Wybierz folder z listy.' : d.error ? d.error : !c ? '' : !c.go ? 'Te zdjęcia już są w tym folderze.'
-    : (d.move ? 'Zdjęcia znikną z dotychczasowych folderów. ' : 'Zdjęcia zostaną też w dotychczasowych folderach. ') + (c.skip ? `Pominięte, bo już tam są: ${c.skip}. ` : '')
-      + (c.need && c.free != null ? `Zajmą ${mb(c.need)}, na dysku jest wolne ${mb(c.free)}. ` : '') + (d.move ? 'Możesz to potem cofnąć.' : '');
+  $('intoSaid').textContent = wait ? d.away ? 'Wybierz dowolny folder na komputerze albo pendrive.' : d.fresh ? 'Podaj nazwę nowego folderu.' : 'Wybierz folder z listy.' : d.error ? d.error : !c ? '' : !c.go ? 'Te zdjęcia już są w tym folderze.'
+    : (d.away ? 'Zdjęcia zostaną też w bibliotece. ' : move ? 'Zdjęcia znikną z dotychczasowych folderów. ' : 'Zdjęcia zostaną też w dotychczasowych folderach. ') + (c.skip ? `Pominięte, bo już tam są: ${c.skip}. ` : '')
+      + (c.need && c.free != null ? `Zajmą ${mb(c.need)}, na dysku jest wolne ${mb(c.free)}. ` : '') + (move ? 'Możesz to potem cofnąć.' : '');
   $('intoSaid').classList.toggle('bad', !wait && !!d.error);
-  $('intoGo').textContent = `${d.move ? 'Przenieś' : 'Kopiuj'} ${photosWord(!wait && c?.go || d.chosen.length)}`;
+  $('intoGo').textContent = `${move ? 'Przenieś' : 'Kopiuj'} ${photosWord(!wait && c?.go || d.chosen.length)}`;
   $('intoGo').disabled = wait || !c?.go || !!d.error || d.sending;
 }
-const orderOf = d => ({ ids: d.chosen.map(p => p.id), target: d.fresh ? null : d.target, place: d.fresh ? d.place : null, name: d.fresh ? d.name.trim() : '', move: d.move });
+const orderOf = d => d.away ? { ids: d.chosen.map(p => p.id), target: null, place: d.spot, name: '', move: false, outside: true } : ({ ids: d.chosen.map(p => p.id), target: d.fresh ? null : d.target, place: d.fresh ? d.place : null, name: d.fresh ? d.name.trim() : '', move: d.move });
 let checks = 0;
 /** Pyta program, co się stanie: ile zdjęć pominie i czy starczy miejsca. */
 async function check() {
   const d = B.into, seq = ++checks;
   d.check = null; d.error = '';
   renderInto();
-  if (d.fresh ? !d.name.trim() : d.target == null) return;
+  if (d.away ? !d.spot : d.fresh ? !d.name.trim() : d.target == null) return;
   await new Promise(r => setTimeout(r, 90));
   if (seq !== checks || B.into !== d) return;
   try { const c = await invoke('transfer_check', { order: orderOf(d) }); if (seq === checks) d.check = c; } catch (e) { if (seq === checks) d.error = String(e?.message ?? e); }
@@ -1066,7 +1157,9 @@ into.addEventListener('click', e => {
   const b = e.target.closest('button'), d = B.into; if (!b || !d) return;
   if (b.id === 'intoCancel') return into.close();
   if (b.id === 'intoGo') return sendInto();
-  if (b.id === 'intoNew' || b.id === 'intoOld') d.fresh = b.id === 'intoNew';
+  if (b.id === 'intoPick') return pickSpot();
+  if (['intoNew', 'intoOld', 'intoAway'].includes(b.id)) { d.fresh = b.id === 'intoNew'; d.away = b.id === 'intoAway'; if (d.away) loadSpots(); }
+  else if (b.dataset.spot2) d.spot = b.dataset.spot2;
   else if (b.id === 'intoMove' || b.id === 'intoCopy') d.move = b.id === 'intoMove';
   else if (b.dataset.into) d.place = b.dataset.into;
   else if (b.dataset.target) d.target = +b.dataset.target;

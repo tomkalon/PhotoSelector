@@ -187,7 +187,7 @@ async function forgetOwn(what, name) {
 function drawGone() {
   const box = $('lutGone').firstElementChild;
   box.hidden = !L?.gone;
-  if (L?.gone) box.firstElementChild.textContent = `${WHAT[L.gone.what][0]} „${L.gone.label ?? L.gone.name}” ${L.gone.what === 'folder' ? 'jest usunięty, a kafelki zostały' : 'jest w Koszu'}`;
+  if (L?.gone) box.firstElementChild.textContent = `${WHAT[L.gone.what][0]} „${L.gone.label ?? L.gone.name}” ${{ folder: 'jest usunięty, a kafelki zostały', kept: 'ma nowe ustawienia' }[L.gone.what] ?? 'jest w Koszu'}`;
 }
 /** Napis znika sam po kilku sekundach. */
 function keepGone() {
@@ -199,6 +199,7 @@ function hideGone() { clearTimeout(L.fade); L.gone = null; drawGone(); }
 async function undoLut() {
   const mine = L, { what, name, on, was, now, card } = L.gone;
   if (what === 'folder') { const { kind, was } = L.gone; S.folders = { ...S.folders, [kind]: { ...S.folders[kind], list: was } }; remember(); hideGone(); return drawLight(); }
+  if (what === 'kept') return unkeepPreset();
   clearTimeout(L.fade);
   L.wait = true;
   try {
@@ -301,7 +302,7 @@ function startLight(id, tab, look, r) {
   // zdjęcie, które ma już poprawkę, otwiera się z jej ustawieniami
   const old = hasLook(look) ? look : null, v = { ...FLAT, ...old?.light }, c = { ...DULL, ...old?.color };
   const own = k => v[k] ? 'own' : 'plain';
-  L = { id, tab, v, c, base, recipe, found: r, zero: false, web: false, webSaid: '', webDone: false, ...lookState(old?.effects), seed: old?.effects?.seed ?? seedOf(id), kind: S.shelf, pick: null, arm: '', slot: 0, preset: null, under: null, strength: 1, own: { effects: [], presets: [], cards: [] }, start: '', tones: old ? { highlights: own('highlights'), shadows: own('shadows') } : { ...S.tones }, hues: 0, sheets: 0, tiles: new Map(), ev: v.exposure, hand: { highlights: v.highlights, shadows: v.shadows }, said: '', seq: 0, src: null, original: url(S.work ? 'rcview' : 'cview', id), zoom: null, parts: {}, steps: [], step: 0, shots: new Map(), why: '' };
+  L = { id, tab, v, c, base, recipe, found: r, zero: false, add: false, web: false, webSaid: '', webDone: false, ...lookState(old?.effects), seed: old?.effects?.seed ?? seedOf(id), kind: S.shelf, pick: null, arm: '', slot: 0, preset: null, clean: null, under: null, strength: 1, own: { effects: [], presets: [], cards: [] }, start: '', tones: old ? { highlights: own('highlights'), shadows: own('shadows') } : { ...S.tones }, hues: 0, sheets: 0, tiles: new Map(), ev: v.exposure, hand: { highlights: v.highlights, shadows: v.shadows }, said: '', seq: 0, src: null, original: url(S.work ? 'rcview' : 'cview', id), zoom: null, parts: {}, steps: [], step: 0, shots: new Map(), why: '' };
   L.start = JSON.stringify([v, looked()]);
   startPast(old);
   readOwn().then(() => L?.id === id && L.kind !== 'lut' && drawSheet());
@@ -315,7 +316,7 @@ function startLight(id, tab, look, r) {
 }
 function closeLight() {
   clearTimeout(L.full); clearTimeout(L.noting);
-  for (const d of ['past', 'folderBox']) if ($(d).open) $(d).close();
+  for (const d of ['past', 'folderBox', 'overBox', 'backBox', 'copyBox']) if ($(d).open) $(d).close();
   if (L.zoom) { L.zoom = null; drawZoom(); }
   dropParts();
   // pełne zdjęcie zajmuje dużo pamięci, a przy następnym powiększeniu i tak wczyta się od nowa
@@ -334,6 +335,7 @@ function drawWeb() {
   const e = /** @type {any} */ (looked().effects), cut = x => x?.chips?.amount > 0 || ['deckle', 'instant'].includes(x?.frame?.kind);
   // ramka na wierzchu i tło zakrywają dziury, które są pod nimi
   const holes = !e?.back && (cut(e?.over) || !e?.over?.frame && cut(e) || !L.recipe && !!L.found?.cuts);
+  drawKept();
   $('webOpen').disabled = L.wait;
   $('webOpen').setAttribute('aria-expanded', L.web);
   $('webMenu').hidden = !L.web;
@@ -341,7 +343,7 @@ function drawWeb() {
   for (const b of $('webMenu').querySelectorAll('[data-side]')) b.setAttribute('aria-pressed', +b.dataset.side === S.side);
   $('webSaid').hidden = !L.webSaid; $('webSaid').firstElementChild.textContent = L.webSaid; $('webShow').hidden = !L.webDone;
 }
-function openWeb(on) { L.web = on; L.zero = false; if (on) { L.webSaid = ''; L.webDone = false; } drawWeb(); }
+function openWeb(on) { L.web = on; L.zero = L.add = false; if (on) { L.webSaid = ''; L.webDone = false; } drawWeb(); }
 /** Zapisuje plik tam, gdzie wskaże użytkownik. Korekta zostaje otwarta, a zdjęcie i ustawienia się nie zmieniają. */
 async function saveWeb(format) {
   if (L.wait) return;
@@ -373,7 +375,12 @@ async function saveLight(over) {
       const { name } = S.shots[L.id], off = untouched(), edit = lightEdit(), same = L.recipe && sameEdit(edit, L.recipe.edit);
       await applyEdits([[L.id, same ? null : edit]], same ? `Kopia ${name} jest znów taka, jak w pliku.` : off ? `Zdjęcie ${name} jest znów bez korekty.` : `Korekta jest zapisana w ustawieniach zdjęcia ${name}. Plik na dysku jest bez zmian.`);
     } else {
-      if (over && !await mayReplace(L.id)) { L.wait = false; return drawLight(); }
+      if (over) {
+        const way = await askOver(L.id);
+        if (L !== mine) return;
+        if (!way) { L.wait = false; return drawLight(); }
+        over = way === 'over';
+      }
       await saveOne(L.id, lightEdit(), over);
     }
     // nadpisany plik to nowe zdjęcie, więc zaczyna bez historii
@@ -422,7 +429,7 @@ function drawZero() {
   $('zeroMenu').hidden = !L.zero;
   put($('zeroMenu'), Object.entries(ZEROS).filter(([k]) => k !== 'copy' || L.recipe).map(([k, [name, tip]]) => `<button data-zero="${k}" class="kind"><b>${name}</b><small>${tip}</small></button>`).join(''));
 }
-function openZero(on) { L.zero = on; L.web = false; drawLight(); if (on) $('zeroMenu').firstElementChild.focus(); }
+function openZero(on) { L.zero = on; L.web = L.add = false; drawLight(); if (on) $('zeroMenu').firstElementChild.focus(); }
 /** Każdy powrót to jeden krok historii, więc da się go cofnąć. */
 function zero(what) {
   L.zero = false;
@@ -434,11 +441,6 @@ function zero(what) {
   L.seq++; L.hues++;
   drawLight(); previewLight();
   if (L.tab === 'color') drawSheet();
-}
-/** Nadpisanie zabiera oryginał kopiom, które z niego powstały, więc najpierw pytamy. */
-async function mayReplace(id) {
-  const n = await invoke('copies', { turn: S.turn, ids: [id] });
-  return !n || ask({ title: 'Nadpisać ten JPG?', yes: 'Nadpisz JPG', warn: true, text: [{ hot: 'Z tego zdjęcia masz kopie. Zostaną, ale nie zmienisz już w nich suwaków.' }, 'Poprzednia wersja trafi do Kosza Windows.'] });
 }
 const autoLight = () => L.tab === 'light' ? planLight(null) : L.kind === 'lut' ? planColor() : undefined;
 const holdLight = on => { if (L && !!L.hold !== on) { L.hold = on; drawLight(); if (on) viewPart(); } };
@@ -508,12 +510,13 @@ $('light').addEventListener('click', e => {
 document.addEventListener('pointerdown', e => {
   if (L?.web && !e.target.closest('#webMenu,#webOpen')) openWeb(false);
   if (L?.zero && !e.target.closest('#zeroMenu,#zeroOpen')) openZero(false);
+  if (L?.add && !e.target.closest('#addMenu,#addOpen')) openAdd(false);
 });
 $('lightHold').addEventListener('pointerdown', e => { e.currentTarget.setPointerCapture(e.pointerId); holdLight(true); });
 for (const t of ['pointerup', 'pointercancel']) $('lightHold').addEventListener(t, () => holdLight(false));
 document.addEventListener('keydown', e => {
   // w oknie folderu Ctrl+Z dotyczy wpisywanej nazwy
-  if (!L || $('folderBox').open) return;
+  if (!L || $('folderBox').open || $('overBox').open || $('backBox').open || $('copyBox').open) return;
   const letter = e.key.toLowerCase();
   if (e.ctrlKey && !e.altKey && (letter === 'z' || letter === 'y')) {
     e.preventDefault();
@@ -522,7 +525,7 @@ document.addEventListener('keydown', e => {
     return back && L.gone ? undoLut() : back ? undoStep() : redoStep();
   }
   if (L.wait || $('past').open || e.ctrlKey || e.altKey || e.metaKey) return;
-  const k = e.key.toLowerCase(), act = { escape: () => L.zero ? (openZero(false), $('zeroOpen').focus()) : L.web ? (openWeb(false), $('webOpen').focus()) : L.zoom ? zoomTo(0) : closeLight(), [S.keys.zoom]: zoomKey, enter: () => saveLight('keep'), a: autoLight, ' ': () => holdLight(true), [S.keys.light]: () => showTab('light'), [S.keys.color]: () => showTab('color') }[k];
+  const k = e.key.toLowerCase(), act = { escape: () => L.add ? (openAdd(false), $('addOpen').focus()) : L.zero ? (openZero(false), $('zeroOpen').focus()) : L.web ? (openWeb(false), $('webOpen').focus()) : L.zoom ? zoomTo(0) : closeLight(), [S.keys.zoom]: zoomKey, enter: () => saveLight('keep'), a: autoLight, ' ': () => holdLight(true), [S.keys.light]: () => showTab('light'), [S.keys.color]: () => showTab('color') }[k];
   // strzałki przypisane do skrótów nie zabierają ich suwakom
   if (!act || k.startsWith('arrow') && e.target.tagName === 'INPUT' || k === 'enter' && e.target.closest('button') || k === ' ' && e.target.closest('button:not(#lightHold)')) return;
   e.preventDefault(); if (!e.repeat) act();

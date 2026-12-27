@@ -33,6 +33,7 @@ async function start(browser) {
       if (m === 'match_plan') { await wait(5); return a.ids.map(id => id === 5 ? { light: { exposure: 0, highlights: 0, shadows: 0 }, color: { style: '', power: 1, warm: 0, tint: 0, red: 0, blue: 0, contrast: 0, saturation: 0, clarity: 0, vignette: 0 } } : { light: { exposure: a.parts.light ? -.1 * id * a.power : 0, highlights: 0, shadows: 0 }, color: { ...a.look.color, warm: a.parts.warm ? -.2 : 0 } }); }
       if (m === 'edit_view') return Uint8Array.from(atob('/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=='), c => c.charCodeAt(0)).buffer;
       if (m === 'crop_ideas') { await wait(5); return { best: a.id === 5 ? 'keep' : 'thirds', faces: 1, list: [{ kind: 'thirds', crop: { angle: a.id, x: .05, y: 0, w: .8, h: .8 }, spot: [.3, .3] }, ...(a.id === 3 ? [] : [{ kind: 'wide', crop: { angle: 0, x: 0, y: 0, w: 1, h: .8 }, spot: [.3, .3] }]), { kind: 'keep', crop: { angle: 0, x: 0, y: 0, w: 1, h: 1 }, spot: [.3, .3] }] }; }
+      if (m === 'recipe') return window.recipes?.[a.id] ?? null;
       if (m === 'sign_list') return Object.keys(window.pngs);
       if (m === 'sign_file') return Uint8Array.from(window.pngs[a.name]).buffer;
       if (m === 'sign_add') { window.pngs[a.name] = a.data; return a.name; }
@@ -114,10 +115,11 @@ async function pending(browser) {
   // ustawienia mogą zostać bez zapisywania plików
   await page.click('[data-fix=stay]'); assert.deepEqual([await at(() => [S.view, Object.keys(S.edits).length]), (await calls('approve')).length], [['all', 3], 0]);
   await page.click('[data-view=fix]');
-  // nadpisanie ostrzega o znaku i o Koszu, a odmowa niczego nie zmienia
+  // nadpisanie ostrzega o znaku i mówi, że oryginały zostają, a odmowa niczego nie zmienia
   await page.click('[data-fix=over]');
   await page.waitForSelector('#ask[open]');
-  assert.deepEqual([await text('#askTitle'), await page.locator('#askText .hot').count(), await page.locator('#askYes').getAttribute('class')], ['Nadpisać 2 oryginały?', 2, 'warn']);
+  assert.deepEqual([await text('#askTitle'), await page.locator('#askText .hot').count(), await page.locator('#askYes').getAttribute('class')], ['Nadpisać 2 oryginały?', 1, 'warn']);
+  assert.match(await text('#askText'), /Oryginały zostaną w ukrytym folderze/);
   await shot('poprawki-pytanie');
   await page.click('#askNo');
   assert.equal((await calls('approve')).length, 0);
@@ -181,7 +183,11 @@ async function match(browser) {
   await open(); await page.click('[data-view=all]'); await page.click('[data-many=match]');
   await ready();
   assert.equal(await text('[data-scope][aria-pressed=true]'), 'Wybrane');
-  assert.deepEqual((await tiles()).map(t => t[0]), ['A1', 'A3']);
+  // do ręcznego wyboru są wszystkie zdjęcia i kopie oprócz wzoru, a na początku nic nie jest zaznaczone
+  assert.deepEqual((await tiles()).map(t => [t[0], t[2]]), ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A6_korekta'].map(n => [n, false]));
+  assert.ok(await page.locator('#manyGo').isDisabled()); assert.equal(await text('#manyKept'), 'Zaznacz zostawione (2)');
+  await page.click('#manyKept'); await ready(); assert.deepEqual((await tiles()).filter(t => t[2]).map(t => t[0]), ['A1', 'A3']);
+  assert.ok(await page.locator('#manyKept').isHidden());
   assert.equal(await text('#manyClear'), 'Cofnij korektę z zaznaczonych (2)');
   await page.click('#manyClear');
   await page.waitForFunction(() => !S.edits[1] && !S.edits[3]);
@@ -236,13 +242,35 @@ async function crops(browser) {
   assert.deepEqual(await at(() => [S.edits[0].crop.w, S.edits[0].auto_crop, Object.keys(S.edits)]), [.8, true, ['0', '2']]);
   // błąd propozycji to „bez zmian”, a okno działa dalej
   await at(() => { window.fail.crop_ideas = true; openMany('crop'); });
-  await ready();
-  assert.ok((await tiles()).every(t => t[1] === 'bez zmian') && await page.locator('#manyGo').isDisabled());
+  await ready(); await page.waitForFunction(() => document.querySelectorAll('.mt').length === 8 && ![...document.querySelectorAll('.mt p span')].some(x => x.textContent.startsWith('dobieram')));
+  assert.ok((await tiles()).filter(t => !['A0', 'A2', 'A6_korekta'].includes(t[0])).every(t => t[1] === 'bez zmian') && await page.locator('#manyGo').isDisabled());
   await page.click('#manyCancel'); await gone();
   assert.deepEqual(errors, []);
   await page.close();
 }
 
+/** Otwarte jest zdjęcie 1, które ma znak na stałe i nie ma oryginału. */
+async function signSwaps(page) {
+  const at = (f, a) => page.evaluate(f, a), text = q => page.locator(q).first().textContent(), said = () => text('.mt[data-id="1"] p span');
+  await page.waitForFunction(() => M.redo.get(1) === null);
+  assert.match(await text('#manyHint'), /nie da się podmienić, bo nie ma już oryginału/);
+  assert.deepEqual([await said(), await page.isDisabled('#manyGo'), await page.isVisible('#signBox')], ['Nie da się podmienić', true, false]);
+  // gdy jest oryginał, nowy znak liczy się od niego, więc starego nie ma ani na podglądzie, ani w poprawce
+  await at(() => { closeMany(); window.recipes = { 1: { name: 'A1.JPG', size: [6000, 4000], hidden: false, cuts: false, lacks: null, edit: { origin: true, light: { exposure: .5, highlights: 0, shadows: 0 }, crop: { angle: 0, x: 0, y: 0, w: .5, h: 1 }, sign: { name: 'Stary', x: 0, y: 0, size: .3, power: 1 } } } }; S.shots[1].recipe = true; openMany('sign', 1); });
+  await page.waitForFunction(() => document.querySelector('.mt[data-id="1"] p span')?.textContent === 'Będzie podmieniony');
+  assert.ok((await page.getAttribute('#signImg', 'src')).includes('/rmview/1/1')); assert.equal(await page.isVisible('#signBox'), true);
+  assert.deepEqual(await at(() => [photoAspect(1), editFor(1).origin, editFor(1).light.exposure, editFor(1).sign.name === signFor(1), wanted(1).name !== 'Stary']), [.75, true, .5, true, true]);
+  assert.match(await text('#signSwap'), /To zdjęcie ma już znak.*Nigdy nie będą dwa/); await page.screenshot({ path: 'target/znak-podmiana.png' });
+  await page.click('[data-swap2=""]'); assert.deepEqual([await said(), await page.isDisabled('#manyGo'), await page.isVisible('#signBox')], ['Zostanie stary znak', true, false]);
+  assert.ok((await page.getAttribute('#signImg', 'src')).includes('/mview/1/1') && !(await page.getAttribute('#signImg', 'src')).includes('rmview'));
+  await page.click('[data-swap2="1"]'); assert.equal(await said(), 'Będzie podmieniony');
+  // ręczna poprawka zostaje po zmianie nazwy i folderu, a inne zdjęcia jej nie dostają
+  await page.click('[data-has=""]'); assert.deepEqual([(await said()).startsWith('Będzie znak'), await at(() => [hasSign(1), hasSign(2)])], [true, [false, false]]);
+  assert.equal(await at(() => { const x = S.shots[1], was = { name: x.name, jpg: x.jpg }; Object.assign(x, { name: 'Inna nazwa', jpg: { ...x.jpg, rel: 'Inny folder\\Inna nazwa.JPG' } }); signsSaid = null; const r = hasSign(1); Object.assign(x, was); return r; }), false);
+  await page.click('[data-has="1"]'); assert.deepEqual(await at(() => [hasSign(1), hasSign(2)]), [true, false]);
+  await at(() => { localStorage.removeItem('signsSaid'); signsSaid = null; S.shots[1].recipe = false; window.recipes = {}; closeMany(); openMany('sign', 1); });
+  await page.waitForFunction(() => M.redo.get(1) === null);
+}
 async function signs(browser) {
   const { page, errors, open, text, at, calls, shot, ready, tiles, gone } = await start(browser);
   await page.keyboard.press('w');
@@ -292,7 +320,7 @@ async function signs(browser) {
   // cała sesja: jasne zdjęcie dostaje znak dzienny, a znaki są pamiętane
   await open(); await at(n => { for (const [k, v] of n) window.pngs[k] = v; }, Object.entries((await at(async () => { const c = document.createElement('canvas'); c.width = 40; c.height = 10; c.getContext('2d').fillRect(0, 0, 40, 10); const b = await bytesOf(c); return { '© Jan   Test, ciemny': b, '© Jan   Test, jasny': b, 'Inny': b }; }))));
   await page.click('[data-view=all]'); await page.click('[data-many=sign]'); await page.click('[data-scope=all]'); await ready();
-  assert.deepEqual((await tiles()).map(t => t[1]), ['ma już znak', 'znak nocny', 'znak nocny', 'znak dzienny', 'znak nocny', 'znak nocny', 'znak nocny']);
+  assert.deepEqual((await tiles()).map(t => t[1]), ['Ma już znak', 'Będzie znak nocny', 'Będzie znak nocny', 'Będzie znak dzienny', 'Będzie znak nocny', 'Będzie znak nocny', 'Będzie znak nocny']);
   // jeden wybór dla wszystkich, a na kafelku drugi znak dla jednego zdjęcia
   const names = () => at(() => M.list.filter(x => M.on.has(x.id)).map(x => signFor(x.id) === M.day ? 'd' : 'n').join(''));
   await page.click('[data-tone2=day]'); assert.equal(await names(), 'dddddd');
@@ -321,9 +349,9 @@ async function signs(browser) {
   // zdjęcia, które mają już znak, są odznaczone i pokazują ten znak
   await at(() => setEdits([[1, null], [2, null]])); await page.click('[data-view=all]'); await page.click('[data-many=sign]'); await page.click('[data-scope=all]'); await ready();
   assert.deepEqual(await at(() => [[...M.on].sort(), M.cur, document.querySelector('#manyGo').textContent]), [[1, 2], await at(() => [...M.on][0]), 'Zastosuj do 2 zdjęć']);
-  assert.deepEqual((await tiles()).map(t => t[1] === 'ma już znak').filter(Boolean).length, 5);
+  assert.deepEqual((await tiles()).map(t => t[1] === 'Ma już znak').filter(Boolean).length, 5);
   assert.ok(await at(() => M.list.every(({ id }) => { const s = document.querySelector(`.mt[data-id="${id}"] img`).getAttribute('src'); return !s || s.includes('/mthumb/') === M.on.has(id); })));
-  assert.match(await page.textContent('#manyHint'), /mają już znak, są odznaczone/); await shot('znak-kolejne');
+  assert.match(await page.textContent('#manyHint'), /^Zaznaczone: 2 z 7\. Znak pojawi się tylko na nich/); await shot('znak-kolejne');
   await page.click('#manyCancel'); await gone();
   // pojedyncze zdjęcie ze znakiem można dalej zmieniać, a po przejściu na więcej zdjęć znów jest odznaczone
   await at(() => { S.edits[3].sign.x = .4; S.edits[3].sign.back = 'plate'; openMany('sign', 3); }); await ready(); assert.deepEqual(await at(() => [M.scope, [...M.on], M.sign.x, M.sign.back, M.tone]), ['one', [3], .4, 'plate', 'day']);
@@ -334,8 +362,8 @@ async function signs(browser) {
   await at(() => { S.view = 'all'; render(); }); await page.waitForSelector('.card .tag.signed'); await shot('znak-kafelki');
   assert.equal(await at(() => document.querySelectorAll('#page .card .tag.signed').length), 5);
   await at(() => { S.shots[1].signed = true; openMany('sign'); }); await page.click('[data-scope=all]'); await ready();
-  assert.deepEqual(await at(() => [[...M.on], document.querySelectorAll('.mt.signed').length, document.querySelector('.mt[data-id="1"] p span').textContent]), [[2], 6, 'ma już znak']);
-  await page.click('#manyCancel'); await gone(); await at(() => openMany('sign', 1)); await ready(); assert.match(await text('#manyHint'), /Nowy będzie drugim/);
+  assert.deepEqual(await at(() => [[...M.on], document.querySelectorAll('.mt.signed').length, document.querySelector('.mt[data-id="1"] p span').textContent]), [[2], 6, 'Ma już znak']);
+  await page.click('#manyCancel'); await gone(); await at(() => openMany('sign', 1)); await ready(); await signSwaps(page);
   await page.click('[data-scope=all]'); await ready(); await at(() => { S.shots[1].signed = false; });
   // „To zdjęcie” to ta wersja, którą widać, a nie najnowsza kopia; cała seria nadal bierze jedną wersję
   await page.click('#manyCancel'); await gone(); await at(() => openMany('sign', 6)); await ready();
@@ -347,6 +375,26 @@ async function signs(browser) {
   await page.click('#manyClear'); await page.waitForFunction(() => !Object.keys(S.edits).length);
   await page.keyboard.press('Escape'); await gone();
   assert.ok((await calls('approve')).length === 0);
+  // „Wybrane”: widać każdy plik, także bez oznaczenia i kopie, a znak tylko na zdjęciach klikniętych w tym oknie
+  await at(() => { S.marks['A5.JPG'] = 'drop'; S.shots[1].signed = true; S.shots.push({ ...S.shots[4], id: 8, name: 'dograne', jpg: { rel: 'dograne.jpg', size: 4e6 } }); S.info.push(S.info[4]); S.groups = [...S.groups, [8]]; S.series = sift(S.groups); render(); openMany('sign'); });
+  await ready(); await shot('znak-wybrane');
+  const picked = () => at(() => [...M.on].sort());
+  assert.deepEqual([await text('[data-scope][aria-pressed=true]'), await at(() => M.list.map(x => S.shots[x.id].name)), await picked()], ['Wybrane', ['A0', 'A1', 'A2', 'A3', 'A4', 'A6', 'A6_korekta', 'dograne'], []]);
+  assert.deepEqual([await page.locator('.mt .mark').count(), await page.locator('#signBox').isVisible(), await page.locator('#manyGo').isDisabled()], [0, false, true]);
+  assert.match(await text('#manyHint'), /Kliknij zdjęcia.*Odrzuconych nie widać \(1\)/);
+  // klik pokazuje i zaznacza, klik w inne zaznaczone tylko pokazuje, a drugi klik odznacza
+  await page.locator('.mt[data-id="8"] .pic').click(); await page.locator('.mt[data-id="3"] .pic').click();
+  assert.deepEqual([await picked(), await at(() => M.cur), await page.locator('.mt .mark').count(), await page.locator('#signBox').isVisible()], [[3, 8], 3, 2, true]);
+  await page.locator('.mt[data-id="8"] .pic').click(); assert.deepEqual([await picked(), await at(() => M.cur)], [[3, 8], 8]);
+  await page.locator('.mt[data-id="8"] .pic').click(); assert.deepEqual([await picked(), await page.locator('#signBox').isVisible()], [[3], false]);
+  // „Zaznacz wszystkie” bierze też zdjęcie ze znakiem, ale znaku bez oryginału nie da się podmienić, więc drugiego nie będzie
+  await page.click('#manyAll'); await ready(); assert.deepEqual(await picked(), [0, 1, 2, 3, 4, 6, 7, 8]);
+  await page.waitForFunction(() => document.querySelector('.mt[data-id="1"] p span').textContent === 'Nie da się podmienić');
+  assert.deepEqual([await text('#manyGo'), await page.locator('.mt[data-id="1"] .mark').count()], ['Zastosuj do 7 zdjęć', 0]);
+  await page.click('#manyNone'); assert.deepEqual(await picked(), []);
+  await page.click('[data-scope=all]'); await ready(); assert.ok(!(await picked()).includes(1) && (await picked()).includes(8));
+  await page.click('[data-scope=picked]'); assert.deepEqual(await picked(), []);
+  await page.click('#manyCancel'); await gone(); assert.equal(await at(() => Object.keys(S.edits).length), 0);
   // małe okno: główny przycisk i zdjęcie są widoczne
   await page.setViewportSize({ width: 1000, height: 640 });
   await at(() => openMany('sign')); await ready(); await shot('znak-male');

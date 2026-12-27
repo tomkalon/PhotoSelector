@@ -1,9 +1,10 @@
 //! Biblioteka w oknie: lista sesji i zdjęć, odświeżanie w tle oraz przenoszenie do innych folderów.
-use crate::{App, Shared, log, shell};
+use crate::{App, Shared, log, originals, shell};
 use photoselector_core::{
     backup::{INDEX, LOST, SAVED, SCORES, Scores},
+    kept,
     library::{self, Index, Progress, Saved},
-    lock,
+    lock, meta,
     moves::{self, Lost, Shots},
     scan::{self, FileRef, Shot},
     store::{self, Fate, Mark, Placed},
@@ -15,6 +16,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+pub mod spare;
 
 /// Tyle zaginionych ujęć pamiętamy. Większość to zdjęcia po prostu usunięte.
 const LOST_LIMIT: usize = 20_000;
@@ -41,9 +44,13 @@ pub struct Library {
     progress: Mutex<Option<Arc<Progress>>>,
     ids: Mutex<HashMap<String, u32>>,
     job: Mutex<Option<Job>>,
+    /// Miejsca spoza biblioteki wskazane w oknie Windows, od ostatniego. `None`: jeszcze nie odczytane z dysku.
+    spots: Mutex<Option<Vec<PathBuf>>>,
     stop: AtomicBool,
     /// Ostatnio wyrzucone z biblioteki, do przywrócenia.
     binned: Mutex<Option<Binned>>,
+    /// Oryginały z okna „Usuń oryginały”, także ukryte, pod numerami dla miniatur.
+    hidden: Mutex<HashMap<u32, (PathBuf, FileRef)>>,
 }
 
 #[derive(Default)]
@@ -190,6 +197,7 @@ impl Library {
             index: Mutex::new(app.read_file(INDEX).ok().flatten().unwrap_or_default()),
             scores: Mutex::new(scores),
             offline: Mutex::default(),
+            spots: Mutex::default(),
             gone: Mutex::default(),
             lost: Mutex::new(
                 app.read_file(LOST)
@@ -210,6 +218,7 @@ impl Library {
             job: Mutex::new(None),
             stop: AtomicBool::new(false),
             binned: Mutex::default(),
+            hidden: Mutex::default(),
         }
     }
     /// Ten sam numer dla tego samego pliku, dopóki program działa.
@@ -221,10 +230,14 @@ impl Library {
     fn session_id(&self, root: &Path) -> u32 {
         self.id(format!("s|{}", library::low(root)))
     }
+    /// Numer pliku zdjęcia: ten sam, dopóki plik się nie zmieni.
+    pub fn number(&self, root: &Path, f: &FileRef) -> u32 {
+        self.id(format!("{}|{}|{}", library::low(&root.join(&f.rel)), f.size, f.mtime))
+    }
     /// Plik do pokazania pod adresem z numerem zdjęcia.
     pub fn file(&self, id: u32) -> Option<(PathBuf, FileRef)> {
         let v = lock(&self.view).clone();
-        let (s, i) = *v.spots.get(&id)?;
+        let Some(&(s, i)) = v.spots.get(&id) else { return lock(&self.hidden).get(&id).cloned() };
         Some((v.sessions[s].root.clone(), v.sessions[s].shots[i].source().clone()))
     }
     pub fn saved(&self) -> Result<Saved, String> {
@@ -337,7 +350,7 @@ impl Library {
                 let (cover, mut chosen) = (saved.covers.get(&library::low(&s.root)), None);
                 for shot in &s.shots {
                     let f = shot.source();
-                    let id = self.id(format!("{}|{}|{}", library::low(&s.root.join(&f.rel)), f.size, f.mtime));
+                    let id = self.number(&s.root, f);
                     v.spots.insert(id, (at, shot.id));
                     if chosen.is_none() && cover.is_some_and(|c| *c == library::heart(&s.root, shot)) {
                         chosen = Some(id);
@@ -871,9 +884,6 @@ pub fn library_reveal(id: u32, app: Shared) -> Result<(), String> {
 
 #[cfg(test)]
 impl Library {
-    pub fn number(&self, root: &Path, f: &FileRef) -> u32 {
-        self.id(format!("{}|{}|{}", library::low(&root.join(&f.rel)), f.size, f.mtime))
-    }
     /// Dodaje folder i od razu go wczytuje.
     pub fn start(&self, app: &App, place: &Path) {
         self.change(app, |s| {
@@ -898,6 +908,8 @@ pub fn session_at(app: &App, root: &Path) -> Option<(u32, usize)> {
 }
 
 struct Plan {
+    /// Folder poza biblioteką: program nie pamięta w nim oznaczeń ani ulubionych.
+    outside: bool,
     target: PathBuf,
     name: String,
     fresh: bool,
@@ -918,6 +930,70 @@ pub struct Order {
     name: String,
     #[serde(rename = "move")]
     moves: bool,
+    /// `place` to gotowy folder wskazany w oknie Windows, także poza biblioteką.
+    #[serde(default)]
+    outside: bool,
+}
+
+/// Zapamiętane miejsca spoza biblioteki.
+const SPOTS: &str = "outside.json";
+fn spots(app: &App) -> Vec<PathBuf> {
+    lock(&app.library.spots).get_or_insert_with(|| app.store.read_file(SPOTS).ok().flatten().unwrap_or_default()).clone()
+}
+fn use_spot(app: &App, path: PathBuf) {
+    let mut all = spots(app);
+    all.retain(|p| library::low(p) != library::low(&path));
+    all.insert(0, path);
+    all.truncate(6);
+    if let Err(e) = app.store.save_file(SPOTS, &all, false) {
+        log::write("BŁĄD", &format!("ostatnie miejsca kopiowania: {e}"));
+    }
+    *lock(&app.library.spots) = Some(all);
+}
+
+#[derive(Serialize)]
+pub struct Spot {
+    path: PathBuf,
+    /// Czy folder teraz jest, na przykład czy dysk jest podłączony.
+    here: bool,
+}
+#[tauri::command(async)]
+pub fn outside_list(app: Shared) -> Vec<Spot> {
+    spots(&app).into_iter().map(|path| Spot { here: path.is_dir(), path }).collect()
+}
+/// Okno Windows z wyborem dowolnego folderu. Tylko tak wskazane miejsce może być celem poza biblioteką.
+#[tauri::command(async)]
+pub fn outside_pick(app: Shared) -> Option<PathBuf> {
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    let mut dialog = rfd::FileDialog::new().set_title("Gdzie skopiować zdjęcia?");
+    if let Some(p) = spots(&app).into_iter().chain(home).find(|p| p.is_dir()) {
+        dialog = dialog.set_directory(p);
+    }
+    let path = dialog.pick_folder()?;
+    use_spot(&app, path.clone());
+    Some(path)
+}
+/// Pokazuje w Eksploratorze to, co przed chwilą skopiowano.
+#[tauri::command(async)]
+pub fn transfer_show(app: Shared) -> Result<usize, String> {
+    let files: Vec<PathBuf> =
+        lock(&app.library.job).as_ref().map(|j| j.steps.iter().filter_map(|s| s.puts.first()).map(|p| p.to.clone()).collect()).unwrap_or_default();
+    crate::shell::reveal(&files)
+}
+
+fn outside_room(app: &App, o: &Order) -> Result<Room, String> {
+    if o.moves {
+        return Err("W inne miejsce można tylko kopiować.".into());
+    }
+    let place = o.place.clone().filter(|p| spots(app).contains(p)).ok_or("Wybierz folder w oknie Windows.")?;
+    if place.components().any(|c| c.as_os_str() == kept::DIR) {
+        return Err("To ukryty folder programu z oryginałami. Wybierz inny.".into());
+    }
+    if !place.is_dir() {
+        return Err("Tego folderu teraz nie ma. Podłącz dysk albo wybierz inne miejsce.".into());
+    }
+    let name = place.file_name().unwrap_or(place.as_os_str()).to_string_lossy().into_owned();
+    Ok(Room { homes: (place.clone(), place.clone()), disk: place.clone(), root: place, name, fresh: false })
 }
 
 /// Folder, do którego mają trafić zdjęcia, już sprawdzony.
@@ -984,11 +1060,20 @@ fn plan(app: &App, o: &Order) -> Result<Plan, String> {
     let v = lock(&app.library.view).clone();
     let away = lock(&app.library.offline).clone();
     let gone = lock(&app.library.gone).clone();
-    let Room { root: target, disk, name, fresh, homes } = room_in(app, &v, o.target, o.place.as_deref(), &o.name)?;
-    let there = o.target.and_then(|id| v.sessions.iter().find(|s| s.id == id));
+    // wskazany folder może być sesją z biblioteki
+    let aim = o.target.or_else(|| o.place.as_ref().filter(|_| o.outside).and_then(|p| v.sessions.iter().find(|s| s.root == *p)).map(|s| s.id));
+    let away_from_all = o.outside && aim.is_none();
+    let Room { root: target, disk, name, fresh, homes } =
+        if away_from_all { outside_room(app, o)? } else { room_in(app, &v, aim, o.place.as_deref(), &o.name)? };
+    let there = aim.and_then(|id| v.sessions.iter().find(|s| s.id == id));
+    let outside = !v.data.places.iter().any(|p| target.starts_with(&p.path));
+    // w obcym folderze nie znamy zdjęć, więc to samo poznajemy po nazwie i rozmiarze plików
+    let same = |s: &Shot| {
+        away_from_all && s.files().all(|f| Path::new(&f.rel).file_name().and_then(|n| scan::stat(&target.join(n)).ok()).is_some_and(|(size, _)| size == f.size))
+    };
     let sign = |s: &Shot| s.identity().unwrap_or_else(|| format!("{}|{}", s.name.to_lowercase(), s.source().size));
     let mut present: HashSet<String> = there.iter().flat_map(|s| s.shots.iter().map(sign)).collect();
-    let mut p = Plan { homes, free: transfer::free(&disk), target, name, fresh, go: vec![], skip: 0, need: 0 };
+    let mut p = Plan { outside, homes, free: transfer::free(&disk), target: target.clone(), name, fresh, go: vec![], skip: 0, need: 0 };
     for id in &o.ids {
         let (s, i) = *v.spots.get(id).ok_or("Lista zdjęć zmieniła się w międzyczasie. Zaznacz je jeszcze raz.")?;
         let (s, shot) = (&v.sessions[s], &v.sessions[s].shots[i]);
@@ -998,12 +1083,15 @@ fn plan(app: &App, o: &Order) -> Result<Plan, String> {
         if away.iter().any(|p| s.root.starts_with(p)) {
             return Err("Część zdjęć jest na odłączonym dysku".into());
         }
-        if !present.insert(sign(shot)) {
+        if !present.insert(sign(shot)) || same(shot) {
             p.skip += 1;
             continue;
         }
         if !o.moves || !transfer::same_disk(&s.root, &disk) {
             p.need += shot.files().map(|f| f.size).sum::<u64>();
+            if o.moves {
+                p.need += originals::of(&s.root, shot).iter().map(|f| f.size).sum::<u64>();
+            }
         }
         p.go.push((s.root.clone(), shot.clone(), s.marks.get(&shot.source().rel).copied(), library::heart(&s.root, shot)));
     }
@@ -1047,7 +1135,13 @@ pub fn transfer(order: Order, app: Shared) -> Result<(), String> {
             std::fs::create_dir(&p.target).map_err(|e| format!("Nie udało się utworzyć folderu: {e}"))?;
         }
         app.library.stop.store(false, Ordering::SeqCst);
-        let row = JobRow { name: p.name.clone(), moves: order.moves, total: p.go.len(), to: Some(app.library.session_id(&p.target)), ..Default::default() };
+        let row = JobRow {
+            name: p.name.clone(),
+            moves: order.moves,
+            total: p.go.len(),
+            to: (!order.outside).then(|| app.library.session_id(&p.target)),
+            ..Default::default()
+        };
         *job = Some(Job { row, target: p.target.clone(), created: p.fresh, steps: vec![] });
     }
     log::write("PRZENOSZENIE", &format!("{} ujęć {} do {}", if order.moves { "przenoszenie" } else { "kopiowanie" }, p.go.len(), p.target.display()));
@@ -1111,6 +1205,13 @@ fn follow(app: &App, puts: &[Put], copy: bool) {
             library::relocate(&mut index, &p.from, &p.to, (size, mtime), copy);
         }
     }
+    drop(index);
+    // ukryty oryginał nadpisanego zdjęcia idzie razem z nim
+    for p in puts.iter().filter(|p| !copy && meta::is_jpg(&p.to)) {
+        if let Err(e) = originals::follow(app, &p.from, &p.to) {
+            problem(app, e);
+        }
+    }
 }
 
 fn placed(mark: Mark, files: &[PathBuf]) -> Placed {
@@ -1158,6 +1259,11 @@ fn run(app: &App, p: Plan, copy: bool) {
         let _task = log::task(format!("przenoszenie {}", root.join(&shot.source().rel).display()));
         match transfer::shot(root, shot, &p.homes, copy) {
             Err(e) => problem(app, e),
+            Ok(puts) if p.outside => {
+                if let Some(j) = &mut *lock(&app.library.job) {
+                    j.steps.push(Step { root: root.clone(), puts, mark: None, old: vec![] });
+                }
+            }
             Ok(puts) => {
                 follow(app, &puts, copy);
                 // najpierw JPG, tak samo jak w `Shot::source`
@@ -1297,8 +1403,10 @@ fn purge(app: &App, ids: &[u32], raw: bool) -> Result<trashing::Report, String> 
     let _operation = lock(&app.operation);
     let by = rejected(app, ids)?;
     let _task = log::task(format!("przenoszenie do Kosza z biblioteki, ujęć {}", ids.len()));
-    let files: Vec<(&Path, Vec<Vec<FileRef>>)> =
-        by.iter().map(|(root, shots)| (root.as_path(), shots.iter().map(|s| s.doomed(raw).cloned().collect()).collect())).collect();
+    let files: Vec<(&Path, Vec<Vec<FileRef>>)> = by
+        .iter()
+        .map(|(root, shots)| (root.as_path(), shots.iter().map(|s| s.doomed(raw).cloned().chain(originals::of(root, s)).collect()).collect()))
+        .collect();
     let mut rep = trashing::to_bin_all(&files.iter().map(|(root, f)| (*root, &f[..])).collect::<Vec<_>>())?;
     if !rep.moved.is_empty() {
         let moved: HashSet<PathBuf> = rep.moved.iter().map(PathBuf::from).collect();
@@ -1319,6 +1427,7 @@ fn purge(app: &App, ids: &[u32], raw: bool) -> Result<trashing::Report, String> 
             }
         }
         // Po przeniesieniu nawet błąd zapisu oznaczeń nie może zgubić opcji przywracania.
+        originals::tidy(&moved);
         *lock(&app.library.binned) =
             (!rep.items.is_empty()).then(|| Binned { items: std::mem::take(&mut rep.items), raws: false, shots: kept, gone: gone.clone() });
         if let Err(e) = app.store.change_history(|h| h.extend(gone.into_iter().map(|i| (i, Fate::Gone)))) {
@@ -1468,7 +1577,9 @@ fn whole(app: &App, id: u32) -> Result<(Whole, PathBuf, Vec<Shot>, Groups), Stri
             s.files().flat_map(|f| std::iter::once(f.clone()).chain(transfer::sidecars(&root.join(&f.rel)).into_iter().filter_map(|p| extra(&p)))).collect();
         let copies =
             s.copies.iter().map(|rel| root.join(rel)).map(|p| std::iter::once(p.clone()).chain(transfer::sidecars(&p)).filter_map(|p| extra(&p)).collect());
-        for group in std::iter::once::<Vec<FileRef>>(own).chain(copies) {
+        for mut group in std::iter::once::<Vec<FileRef>>(own).chain(copies) {
+            let hidden: Vec<_> = group.iter().filter(|f| meta::is_jpg(Path::new(&f.rel))).flat_map(|f| kept::files(root, &f.rel)).collect();
+            group.extend(hidden);
             groups.push(group.into_iter().filter(|f| seen.insert(library::low(&root.join(&f.rel)))).collect());
         }
     }
@@ -1535,6 +1646,7 @@ fn purge_session(app: &App, id: u32, files: usize, size: u64) -> Result<trashing
         if let Err(e) = app.store.change_history(|h| h.extend(gone.into_iter().map(|i| (i, Fate::Gone)))) {
             rep.warnings.push(e);
         }
+        originals::tidy(&moved);
         sweep(&root, &moved, |dir| fixed(&lock(&app.library.view), dir));
         unlist(app, &moved);
     }
@@ -1691,6 +1803,46 @@ mod tests {
         assert_eq!((size(&format!("/{}", half.13)), size("")), ((150, 200), (300, 200)));
         assert_ne!(keep(Some(Edit { crop: Some(Crop { w: 0.6, ..Crop::FULL }), ..Edit::default() })).13, half.13);
         assert_eq!(keep(None).13, 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Kopiowanie w miejsce wskazane w oknie Windows: nic nie jest nadpisywane, a biblioteka go nie widzi.
+    #[test]
+    fn photos_are_copied_outside_the_library() {
+        let dir = std::env::temp_dir().join(format!("photoselector-lib-obok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (place, away) = (dir.join("zdjecia"), dir.join("Pendrive"));
+        std::fs::create_dir_all(&place).unwrap();
+        std::fs::create_dir_all(&away).unwrap();
+        for (name, data) in [("a.jpg", photo(false, 1)), ("a.raf", photo(true, 1)), ("b.jpg", photo(false, 2)), ("c.jpg", photo(false, 3))] {
+            std::fs::write(place.join(name), data).unwrap();
+        }
+        // to samo zdjęcie już tam jest, a pod drugą nazwą leży zupełnie inny plik
+        std::fs::copy(place.join("c.jpg"), away.join("c.jpg")).unwrap();
+        std::fs::write(away.join("b.jpg"), "cudzy plik").unwrap();
+        let app = App::new(store::Store::new(dir.join("dane")).unwrap(), 1, false).unwrap();
+        app.library
+            .change(&app, |s| {
+                s.add(&place);
+            })
+            .unwrap();
+        app.library.scan(&app);
+        let ids: Vec<u32> = lock(&app.library.view).data.shots.iter().map(|r| r.0).collect();
+        let order = |moves| Order { ids: ids.clone(), target: None, place: Some(away.clone()), name: String::new(), moves, outside: true };
+        // miejsce spoza biblioteki musi być najpierw wskazane, a zdjęć nie da się tam przenieść
+        assert!(plan(&app, &order(false)).is_err());
+        use_spot(&app, away.clone());
+        assert!(plan(&app, &order(true)).is_err() && plan(&app, &Order { outside: false, name: "x".into(), ..order(false) }).is_err());
+        let p = plan(&app, &order(false)).unwrap();
+        assert!((p.go.len(), p.skip, p.outside, p.fresh) == (2, 1, true, false) && p.need > 0);
+        run(&app, p, true);
+        let read = |p: PathBuf| std::fs::read(p).unwrap();
+        assert_eq!(read(away.join("b.jpg")), b"cudzy plik");
+        assert!(read(away.join("b (2).jpg")) == read(place.join("b.jpg")) && read(away.join("a.raf")) == read(place.join("a.raf")));
+        assert_eq!((std::fs::read_dir(&away).unwrap().count(), std::fs::read_dir(&place).unwrap().count()), (5, 4));
+        // drugi raz nie ma już czego kopiować oprócz pliku, który dostał inną nazwę
+        assert_eq!(plan(&app, &order(false)).unwrap().skip, 2);
+        assert_eq!(spots(&app), [away]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

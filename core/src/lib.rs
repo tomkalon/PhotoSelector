@@ -10,6 +10,7 @@ pub mod edit;
 pub mod effect;
 pub mod export;
 pub mod faces;
+pub mod kept;
 pub mod library;
 pub mod light;
 pub mod meta;

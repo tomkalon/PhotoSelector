@@ -49,7 +49,12 @@ pub fn jpg(edit: &Edit, path: &Path, kit: &Kit, side: u32) -> Result<Vec<u8>, St
     let img = whole.apply(whole.fitted(img, most)?, kit)?;
     let exif = meta::exif_for_copy(&bytes, img.width(), img.height());
     // 92 jak w plikach na stronę: różnicy nie widać, a plik jest kilka razy mniejszy
-    analyze::encode_fast(&img, icc.as_deref(), exif.as_deref(), 92, false)
+    let mut out = analyze::encode_fast(&img, icc.as_deref(), exif.as_deref(), 92, false)?;
+    // bez tej wiadomości taki plik, wrzucony z powrotem do sesji, wyglądałby na zdjęcie bez znaku
+    if edit.sign.is_some() || meta::read(path).is_ok_and(|m| m.signed) {
+        meta::note_sign(&mut out);
+    }
+    Ok(out)
 }
 
 /// Gotowy plik i jego rozmiar w punktach.
@@ -227,6 +232,32 @@ mod tests {
                 // przezroczystość WebP jest dokładna, choć kolor jest skompresowany
                 assert!(back.as_chunks::<4>().0.iter().zip(img.pixels()).all(|(a, b)| a[3] == b.0[3]));
             }
+        }
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_copied_photo_still_says_that_it_is_signed() {
+        let path = photo("znak-w-kopii", 900, 600, None);
+        let has = |data: Vec<u8>| {
+            let to = path.with_file_name("kopia.jpg");
+            std::fs::write(&to, data).unwrap();
+            meta::read(&to).unwrap().signed
+        };
+        let mark = std::sync::Arc::new(RgbaImage::from_pixel(80, 20, image::Rgba([255; 4])));
+        let sign = crate::sign::Sign { name: "Logo".into(), x: 1.0, y: 1.0, size: 0.2, power: 1.0, back: Default::default() };
+        let kit = Kit { sign: Some(mark), ..Kit::default() };
+        let (none, signed) = (Edit::default(), Edit { sign: Some(sign), ..Edit::default() });
+        let bright = Edit { light: crate::light::Light { exposure: 0.5, ..Default::default() }, ..Edit::default() };
+        // znak czeka w ustawieniach
+        assert!(has(jpg(&signed, &path, &kit, 0).unwrap()) && has(jpg(&signed, &path, &kit, 300).unwrap()));
+        assert!(!has(jpg(&none, &path, &kit, 300).unwrap()) && !has(jpg(&bright, &path, &kit, 0).unwrap()));
+        // znak jest już w pliku: bez zmian, zmniejszony i poprawiony
+        let mut data = std::fs::read(&path).unwrap();
+        meta::note_sign(&mut data);
+        std::fs::write(&path, data).unwrap();
+        for (e, side) in [(&none, 0), (&none, 300), (&bright, 0), (&bright, 300)] {
+            assert!(has(jpg(e, &path, &kit, side).unwrap()), "{side}");
         }
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }

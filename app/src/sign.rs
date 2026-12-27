@@ -42,14 +42,16 @@ pub fn sign_undo(name: String, app: Shared) -> Result<String, String> {
 const GRID: usize = 24;
 
 /// Jasność zdjęć z poprawkami w siatce 24 × 24, od lewego górnego rogu. Zdjęcie, którego nie da się odczytać, nie ma siatki.
+/// `work` to kopie liczone od oryginału: bez znaku, który już na nich jest.
 #[tauri::command(async)]
-pub fn sign_ground(turn: u64, ids: Vec<usize>, app: Shared) -> Vec<Option<Vec<u8>>> {
+pub fn sign_ground(turn: u64, ids: Vec<usize>, work: Option<Vec<usize>>, app: Shared) -> Vec<Option<Vec<u8>>> {
     let app: &App = &app;
+    let work = work.unwrap_or_default();
     app.thumb_pool.install(|| {
         ids.into_par_iter()
             .with_max_len(1)
             .map(|id| {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ground(app, turn, id)))
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ground(app, turn, id, work.contains(&id))))
                     .unwrap_or_else(|_| Err("uszkodzony plik".into()))
                     .inspect_err(|e| log::write("BŁĄD", &format!("jasność pod znakiem: {e}")))
                     .ok()
@@ -58,8 +60,8 @@ pub fn sign_ground(turn: u64, ids: Vec<usize>, app: Shared) -> Vec<Option<Vec<u8
     })
 }
 
-fn ground(app: &App, turn: u64, id: usize) -> Result<Vec<u8>, String> {
-    let (root, file, edit) = app.shown(turn, id)?;
+fn ground(app: &App, turn: u64, id: usize, work: bool) -> Result<Vec<u8>, String> {
+    let (root, file, edit) = if work { app.work(turn, id)? } else { app.shown(turn, id)? };
     let mut bytes = app.store.small(&root, &file)?;
     if let Some(e) = edit.map(edits::unframed).filter(|e| !e.is_none()) {
         bytes = edits::show(app, &bytes, e, false)?;

@@ -4,12 +4,14 @@
  * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
-  version: '0.12.1',
+  version: '0.12.2',
   items: [
-    { title: 'Efekt na efekt', text: 'Pod efektami jest nowy przycisk „Nałóż kolejny”. Zostawia to, co widać, i pozwala nałożyć na wierzch następne efekty. Kolejność ma znaczenie, a zamienisz ją jednym kliknięciem.', pics: [['efekt-jeden', 'Jeden poziom'], ['efekt-dwa', 'Zdjęcie na starej kartce']] },
-    { title: 'Tło pod zdjęciem', text: 'Nowa półka „Tło” kładzie zdjęcie na kartce: białej, kremowej, z zeszytu, z kartonu albo z albumu. Możesz też dodać własny obrazek. Kartka jest czysta albo ma swoje plamy i zagięcia.', pics: [['tlo-bez', 'Bez tła'], ['tlo-zeszyt', 'Kartka z zeszytu, z wadami']] },
-    { title: 'Do pięciu LUT-ów naraz', text: '„Nałóż kolejny” dokłada LUT na poprzednie. Każdy ma swój wiersz i siłę, a kolejność zmienisz przeciąganiem. „Miksuj” dalej łączy dwa w wybranych proporcjach.', pics: [['luty-dwa', 'Klisza, a na to Retro'], ['luty-trzy', 'I jeszcze Wyblakły']] },
-    { title: 'Tylko oryginały albo tylko korekty', text: 'Wybierzesz to pod przyciskiem „Wersje”, w sesji i w bibliotece.', pics: [['filtr', '']] },
+    { title: 'Oryginał zawsze zostaje', text: 'Nadpisane zdjęcie ma teraz swój oryginał w ukrytym folderze obok. W Korekcie jest przycisk „Przywróć oryginał”.', pics: [['nadpisane', 'Nadpisane zdjęcie'], ['przywrocone', 'Po przywróceniu']] },
+    { title: 'Nowy znak wodny zamiast drugiego', text: 'Program pokazuje, które zdjęcia mają już znak, i podmienia stary na nowy. Gdy się pomyli, poprawisz go sam. „Wybrane” zaczynają się teraz bez zaznaczonych zdjęć.', pics: [['znak-stary', 'Było'], ['znak-nowy', 'Jest']] },
+    { title: 'Własne presety łatwiej zmienić', text: 'Zmiany w presecie zapiszesz jednym kliknięciem i możesz to cofnąć. „Kopiuj…” robi z nich nowy preset w wybranym folderze.', pics: [['preset-zmiana', 'Zapisz albo cofnij zmiany'], ['preset-kopia', 'Zrób kopię']] },
+    { title: 'Kopiowanie w dowolne miejsce', text: 'Zdjęcia skopiujesz do każdego folderu na komputerze albo na pendrive. Program pamięta ostatnio używane miejsca.', pics: [['inne-miejsce', '']] },
+    { title: 'Usuń oryginały', text: 'W bibliotece, pod „Więcej” przy sesji. Lista pokazuje, co zostanie po każdym oryginale. Zapisane ustawienia najpierw stają się gotowym plikiem.', pics: [['oryginaly', '']] },
+    { title: 'Porządek w Korekcie', text: 'LUT-y i presety są obok siebie, pod nimi efekty i tło. Wczytywanie i zapisywanie jest pod małym plusem.', pics: [['polki', '']] },
   ],
 };
 /** Po aktualizacji z wersji `old`. Nowy użytkownik nie potrzebuje listy zmian. */

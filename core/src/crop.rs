@@ -699,7 +699,7 @@ fn cubic(t: f32) -> [f32; 4] {
 
 /// Końcówki nazw zapisanych kopii. Po nich poznajemy, do której serii należą.
 pub(crate) const SUFFIX: &str = "_kadr";
-pub(crate) const LIGHT_SUFFIX: &str = "_korekta";
+pub const LIGHT_SUFFIX: &str = "_korekta";
 pub(crate) const SIGN_SUFFIX: &str = "_znak";
 
 /// Nazwa oryginału (bez rozszerzenia), jeśli `stem` to nazwa kopii zapisanej w programie.
@@ -711,7 +711,7 @@ pub fn original(stem: &str) -> Option<&str> {
 }
 
 /// Zapisuje kopię obok `path`, pod pierwszą wolną nazwą z końcówką `suffix`.
-pub(crate) fn beside(path: &Path, data: &[u8], suffix: &str) -> Result<PathBuf, String> {
+pub fn beside(path: &Path, data: &[u8], suffix: &str) -> Result<PathBuf, String> {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = path.extension().map_or_else(|| "jpg".into(), |e| e.to_string_lossy().into_owned());
     for n in 1..1000 {

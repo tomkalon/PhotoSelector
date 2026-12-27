@@ -48,9 +48,11 @@ function fake({ kind }) {
       case 'library_add': { if (places.some(p => p.path === args.path)) return false; places.push({ path: args.path, offline: false }); fill(args.path + '\\Nowa', places.length - 1, '2026-08-01', 12, 0, 0); rev++; return true; }
       case 'library_remove': { places.splice(places.findIndex(p => p.path === args.path), 1); if (!places.length) { sessions.length = shots.length = 0; } rev++; return; }
       case 'library_main': main = args.path; if (main && !places.some(p => (main + '\\').startsWith(p.path + '\\'))) places.push({ path: main, offline: false }); rev++; return;
+      case 'library_originals': return { crowded: !!window.binFull, rows: window.originals ?? [] };
+      case 'library_purge_originals': return { moved: args.picks.map(p => p.id + '.jpg'), failed: window.unready ? ['c: gotowy plik nie zapisał się poprawnie, więc oryginał został.'] : [], warnings: [] };
       case 'library_purge_raws': { const own = args.ids.map(id => shots[id - 1]); if (own.some(x => !x[12] || x[7] === 'edit')) throw 'Lista zmieniła się w międzyczasie. Niczego nie usunięto.'; window.bin = own.map(x => [x, [...x]]); own.forEach(x => { x[10] -= x[12]; x[11] = 1; x[12] = 0; }); window.binned = own.length; rev++; return { moved: own.map(x => x[1]), failed: [], warnings: [] }; }
       case 'backup_save': return window.target ?? null;
-      case 'backup_open': return window.copyFile ?? null;
+      case 'backup_open': return window.savedCopy ?? null;
       case 'backup_load': return { settings: { settings: '{"level":2,"show":"all"}', library: '{"layout":"wall"}' }, before: 'C:\\Dane\\backup\\przed.json' };
       case 'library_heart': shots[args.id - 1][8] = args.on; return;
       case 'clip_holes': return args.ids.slice(0, 1);
@@ -72,9 +74,13 @@ function fake({ kind }) {
       }
       case 'library_restore': { for (const [, old] of window.bin) shots[old[0] - 1] = old; const n = window.binned ?? window.bin.length * 2; window.bin = window.binned = null; rev++; return [n, null]; }
       case 'library_undrop': args.ids.forEach(id => shots[id - 1][7] = null); rev++; return;
+      case 'outside_list': return (window.spots ?? []).map(path => ({ path, here: !path.startsWith('E:') }));
+      case 'outside_pick': if (window.chosen) window.spots = [window.chosen, ...(window.spots ?? []).filter(p => p !== window.chosen)]; return window.chosen ?? null;
+      case 'transfer_show': return 1;
       case 'transfer_check': { if (args.order.name === 'Portrety') throw 'Taki folder już tu jest. Wybierz go w zakładce „Istniejący folder”.'; const skip = args.order.target == null ? 0 : args.order.ids.filter(id => sessions[shots[id - 1][2]].id === args.order.target).length; return { go: args.order.ids.length - skip, skip, need: args.order.move ? 0 : 4e7 * args.order.ids.length, free: 5e11 }; }
       case 'transfer': {
         const o = args.order, total = o.ids.length; let to = o.target;
+        if (o.outside) { job = { name: o.place.split('\\').pop(), move: false, undo: false, done: total, total, ended: true, stopped: false, failed: 0, error: null, to: null, can_undo: true }; return; }
         if (to == null) { sessions.push({ id: to = 200000 + sessions.length, root: o.place + '\\' + o.name, place: 0, star: false, opened: 0 }); }
         const at = sessions.findIndex(s => s.id === to);
         job = { name: o.name || 'folder', move: o.move, undo: false, done: 0, total, ended: false, stopped: false, failed: 0, error: null, to, can_undo: false };
@@ -491,8 +497,51 @@ async function take(page, { at, calls, key, shot }) {
   await page.click(go('menu:stage')); await page.click('#library [data-a^="take:"]'); await page.click('#takeAll'); assert.equal(await text('#takeAll'), 'Odznacz wszystkie');
   await page.click('#takeInto'); assert.ok(await page.locator('#into').isVisible() && await page.locator('#take').isHidden());
   assert.deepEqual([await page.locator('#intoCopy').getAttribute('aria-pressed'), await at(() => B.into.chosen.length > 2)], ['true', true]);
-  await key('Escape');
+  // dowolne miejsce na komputerze: okno Windows, ostatnio używane i samo kopiowanie
+  assert.equal(await text('#intoTitle'), 'Kopiuj do folderu');
+  await at(() => { window.spots = ['C:\\Users\\ktos\\Documents\\Do druku', 'E:\\']; });
+  await page.click('#intoAway'); await page.waitForSelector('#intoLast [data-spot2]');
+  assert.deepEqual([await page.isDisabled('#intoGo'), await page.isHidden('#intoWay'), await page.locator('#intoLast [data-spot2]').allTextContents()], [true, true, ['Do drukuDokumenty › Do druku', 'Dysk E:Teraz niedostępny']]);
+  assert.ok(await page.locator('#intoLast [data-spot2]').nth(1).isDisabled());
+  // okno Windows zamknięte bez wyboru niczego nie zmienia
+  await page.click('#intoPick'); assert.ok(await page.isDisabled('#intoGo'));
+  await at(() => { window.chosen = 'C:\\Users\\ktos\\Desktop\\Dla rodziny'; }); await page.click('#intoPick'); await page.waitForSelector('#intoGo:enabled');
+  assert.match(await text('#intoSaid'), /Zdjęcia zostaną też w bibliotece\. Zajmą/); assert.equal(await text('#intoSpot small'), 'Pulpit › Dla rodziny');
+  for (const [w, h] of [[900, 600], [1440, 900]]) {
+    await page.setViewportSize({ width: w, height: h }); await shot('inne-miejsce-' + w);
+    assert.ok(await page.locator('#into').evaluate(e => { const r = e.getBoundingClientRect(), b = $('intoGo').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && b.bottom <= r.bottom && e.scrollWidth <= e.clientWidth; }), 'inne miejsce ' + w);
+  }
+  await page.click('#intoGo'); await page.waitForFunction(() => document.querySelector('#library .slot')?.textContent.includes('Skopiowano'));
+  const sent = (await last('transfer')).order; assert.deepEqual([sent.outside, sent.move, sent.place, sent.target], [true, false, 'C:\\Users\\ktos\\Desktop\\Dla rodziny', null]);
+  await page.click(go('showjob')); assert.equal((await calls('transfer_show')).length, 1); await page.click(go('closejob'));
   await at(() => { S.share = 2048; S.holes = 'jpg'; remember(); });
+}
+/** „Usuń oryginały”: trzy grupy, zaznaczanie i to, co po nich zostanie. */
+async function spare(page, { at, calls, shot, pickMore }) {
+  const text = s => page.locator(s).first().textContent(), last = async () => (await calls('library_purge_originals')).at(-1), before = await at(() => [innerWidth, innerHeight]);
+  await at(() => {
+    const row = (id, name, x) => ({ id, name, files: 1, size: 12e6, hidden: false, raw: false, mark: null, versions: [], waiting: [], shown: null, ...x }), color = { ...DULL, style: 'retro' }, sign = { name: 'Logo', x: 1, y: 1, size: .2, power: 1 };
+    window.originals = [row(9001, 'DSCF1', { raw: true, versions: [{ id: 3, edit: { effects: { seed: 1, paper: {}, frame: {} }, sign }, signed: true }] }), row(9002, 'DSCF2', { files: 2, size: 30e6, hidden: true, versions: [{ id: 4, edit: { color }, signed: false }] }),
+      row(9003, 'DSCF3', { waiting: [{ color, crop: { angle: 0, x: 0, y: 0, w: .5, h: 1 } }], shown: 5 }), ...Array.from({ length: 23 }, (_, i) => row(9010 + i, 'X' + i, {}))];
+  });
+  await at(() => { window.binFull = true; }); await pickMore('spare:100000'); await page.waitForSelector('#spare[open]');
+  await page.click('#spareAll'); assert.match(await text('#spareHot'), /^W Koszu może zabraknąć miejsca/);
+  await page.click('#spareNo'); await at(() => { window.binFull = false; });
+  await pickMore('spare:100000'); await page.waitForSelector('#spare[open]');
+  assert.deepEqual([await page.locator('#spare .gh h3').allTextContents(), await text('#spare summary b')], [['Mają gotową wersję (2)', 'Mają tylko zapisane ustawienia (1)'], 'Bez innej wersji (23)']);
+  assert.ok(await page.isDisabled('#spareYes') && await page.isDisabled('#spareNone'));
+  await page.click('#spareAll');
+  assert.deepEqual([await text('#spareOf'), await text('#spareYes'), await page.isHidden('#spareHot'), await page.isDisabled('#spareAll')], ['Zaznaczone: 3 z 26, zwolnisz 54,0 MB', 'Przenieś 3 oryginały do Kosza', true, true]);
+  assert.match(await text('[data-spare="9001"]'), /RAW zostaje.*1 gotowa wersja.*znak wodny/); assert.match(await text('[data-spare="9002"]'), /Nadpisane zdjęcie.*Oryginał jest dziś ukryty/); assert.match(await text('[data-spare="9003"]'), /Kadr, styl „Retro”.*program go zapisze/);
+  for (const [w, h] of [[900, 600], [1440, 900]]) {
+    await page.setViewportSize({ width: w, height: h }); await shot('oryginaly-' + w);
+    assert.ok(await page.locator('#spare').evaluate(e => { const r = e.getBoundingClientRect(), b = $('spareYes').getBoundingClientRect(); return r.top >= 0 && r.right <= innerWidth && b.bottom <= r.bottom && b.right <= r.right && $('spareList').clientHeight > 90 && e.scrollWidth <= e.clientWidth; }), 'okno oryginałów ' + w);
+  }
+  await page.click('[data-spare="9002"]'); await page.click('#spare summary'); await page.click('[data-spare="9010"]'); assert.match(await text('#spareHot'), /Bez innej wersji: 1/);
+  await page.click('[data-spare="9010"]'); await at(() => { window.unready = true; }); await page.click('#spareYes'); await page.waitForSelector('#library .slot');
+  assert.deepEqual(await last(), { id: 100000, picks: [{ id: 9001, files: 1, size: 12e6 }, { id: 9003, files: 1, size: 12e6 }] });
+  assert.match(await at(() => S.note), /Pominięto: 1\. c: gotowy plik/); assert.match(await text('#library .slot'), /W Koszu Windows: 2 pliki/);
+  await at(() => { window.unready = false; window.originals = []; S.note = ''; B.sent = null; note(); renderLib(); }); await page.setViewportSize({ width: before[0], height: before[1] });
 }
 /** Okładka z kafelka sesji i z selekcji. */
 async function covers(page, { at, calls, key, shot }) {
@@ -980,6 +1029,7 @@ async function settings(browser) {
   const asked = async () => { await page.waitForSelector('#ask[open]'); return text('#askText'); };
   // na scenie usuwanie jest pod „Więcej”
   const pickMore = async a => { await page.click(go('menu:stage')); await page.click(go(a)); };
+  await spare(page, { at, calls, shot, pickMore });
   await pickMore('raws:100000');
   const said = await asked(), n = await at(() => B.sessions[0].raws.length);
   assert.ok(said.includes('Ania i Marek') && said.includes(`${n} plik`) && said.includes('„Do edycji” (27)') && said.includes('RAW-y bez JPG (2)'), said);
@@ -1078,7 +1128,7 @@ async function settings(browser) {
   assert.ok(!('version' in save.settings));
   await page.click('#copyLoad');
   assert.ok(await page.locator('#ask').isHidden());
-  await at(() => { window.copyFile = { time: 1798000000, version: '0.4.0', places: ['C:\\Zdjęcia'], marked: 120, hearts: 7 }; });
+  await at(() => { window.savedCopy = { time: 1798000000, version: '0.4.0', places: ['C:\\Zdjęcia'], marked: 120, hearts: 7 }; });
   await page.click('#copyLoad');
   assert.ok((await asked()).includes('Oznaczone zdjęcia: 120, ulubione: 7, foldery: 1'));
   await shot('kopia-pytanie');

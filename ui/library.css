@@ -295,7 +295,7 @@ body:not(.lib) #places{display:none}
 .lseg{display:flex;flex:none;margin:22px 2px 0;padding:3px;border-radius:23px;background:rgba(255,255,255,.08)}
 .lseg button{flex:1;height:40px;border-radius:20px;font-weight:600;color:#d3d5da}
 .lseg button[aria-pressed=true]{background:#fff;color:var(--ink)}
-#into .lseg{margin:0}
+#into .lseg{margin:0}#intoOut .pickl button{min-height:60px;background:rgba(255,255,255,.05)}#intoOut .pickl button[aria-pressed=true]{background:#fff}#intoOut .pickl{display:grid;gap:8px;align-content:start}#intoOut .pickl button:disabled{opacity:.5}#intoOut svg{flex:none;width:20px;height:20px}#intoPick{height:48px;flex:none;gap:10px;justify-content:center}#intoOut .fld:not(.grow){flex:none}
 
 #places{display:grid;gap:8px}
 #tools #places h3:first-child{padding-top:0;border:0}
@@ -402,3 +402,13 @@ body.lib :is(#notice,#update,#moved):not([hidden])~#library{margin-top:14px}
 #take .how b{font-size:14px}
 #take .lseg{margin:0}#take .lseg button{min-width:72px}
 #take .how .go{display:flex;gap:10px;margin-left:auto}
+#spare{width:min(1000px,calc(100vw - 48px));max-width:none;height:min(760px,calc(100vh - 48px));max-height:none;overflow:hidden}#spare[open]{display:flex;flex-direction:column;gap:16px}#spare p{margin:0}#spare>p{color:#d3d5da;line-height:1.45}
+#spare .ends{display:flex;align-items:center;gap:10px}#spare .ends>div{flex:1;min-width:0}#spare h2{margin:0 0 4px}#spare .actions{margin:0}
+#spareList{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent}
+#spare .gh{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin:14px 2px 10px}#spare .gh:first-child{margin-top:0}#spare .gh h3{margin:0;font-size:16px}#spare .gh span,#spare small{font-size:14px;color:#d3d5da}
+#spare .rows{display:grid;gap:8px}#spare .rows button{display:grid;grid-template-columns:28px 84px minmax(0,1fr) 20px 84px minmax(0,1.7fr);align-items:center;gap:16px;min-height:78px;padding:10px 16px;border-radius:18px;background:rgba(255,255,255,.05);text-align:left;content-visibility:auto;contain-intrinsic-size:auto 78px}#spare .rows button:hover{background:rgba(255,255,255,.08)}#spare .rows button[aria-checked=true]{background:rgba(255,255,255,.15)}#spare .rows button:focus-visible{outline-offset:-3px}
+#spare .rows img{width:84px;height:58px;object-fit:cover;border-radius:11px;background:#15161a}#spare .rows span,#spare summary span{min-width:0}#spare b,#spare small{display:block;overflow:hidden;text-overflow:ellipsis}#spare .rows b,#spare .rows span:nth-of-type(1) small{white-space:nowrap}
+#spare .box{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;box-shadow:inset 0 0 0 2px rgba(255,255,255,.7);color:transparent}#spare .box svg{width:16px;height:16px}#spare [aria-checked=true] .box{background:#fff;color:var(--ink)}#spare .to svg{display:block;width:18px;height:18px;rotate:-90deg}
+#spare details{margin-top:14px}#spare summary{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 18px;border-radius:18px;background:rgba(255,255,255,.05);cursor:pointer;list-style:none}#spare summary i::after{content:"Pokaż";font-style:normal;font-weight:700}#spare details[open] summary i::after{content:"Ukryj"}#spare details .rows{margin-top:8px}
+@media(max-width:940px){#spare .rows button{grid-template-columns:28px 64px minmax(0,1fr) 16px 64px minmax(0,1.3fr);gap:10px;padding:8px 12px}#spare .rows img{width:64px;height:46px}#spare .ends .soft{padding:0 14px}}
+#spare [hidden]{display:none}

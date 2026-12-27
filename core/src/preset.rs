@@ -191,11 +191,18 @@ pub struct Presets {
     presets: Shelf,
     /// Zapis i podmiana pliku o tej samej nazwie.
     one: Mutex<()>,
+    /// Preset sprzed ostatniego zapisu zmian: nazwa i plik.
+    was: Mutex<Option<(String, Vec<u8>)>>,
 }
 
 impl Presets {
     pub fn new(store: &Store) -> Self {
-        Self { effects: Shelf::new(store.effects_dir(), EFFECT, "efektu"), presets: Shelf::new(store.presets_dir(), PRESET, "presetu"), one: Mutex::default() }
+        Self {
+            effects: Shelf::new(store.effects_dir(), EFFECT, "efektu"),
+            presets: Shelf::new(store.presets_dir(), PRESET, "presetu"),
+            one: Mutex::default(),
+            was: Mutex::default(),
+        }
     }
     fn shelf(&self, kind: Kind) -> &Shelf {
         match kind {
@@ -237,6 +244,41 @@ impl Presets {
             return Ok(old);
         }
         shelf.add(&name, if kind == Kind::Effect { "Efekt" } else { "Preset" }, &data)
+    }
+    fn ready(look: &Look) -> Result<Vec<u8>, String> {
+        let data = look.to_bytes(Kind::Preset)?;
+        Look::read(Kind::Preset, &data)?;
+        Ok(data)
+    }
+    /// Zapisuje zmiany w presecie użytkownika. Do zamknięcia programu ostatni zapis da się cofnąć.
+    pub fn keep(&self, name: &str, look: &Look) -> Result<(), String> {
+        let data = Self::ready(look)?;
+        let _one = lock(&self.one);
+        let old = std::fs::read(self.presets.path(name)?).map_err(|e| format!("Nie udało się odczytać pliku: {e}"))?;
+        self.presets.write(name, &data)?;
+        *lock(&self.was) = Some((name.into(), old));
+        Ok(())
+    }
+    /// Przywraca ustawienia sprzed ostatniego zapisu zmian.
+    pub fn unkeep(&self, name: &str) -> Result<(), String> {
+        let _one = lock(&self.one);
+        let mut was = lock(&self.was);
+        let (_, old) = was.as_ref().filter(|w| w.0 == name).ok_or("Nie da się już przywrócić poprzednich ustawień.")?;
+        self.presets.path(name)?;
+        self.presets.write(name, old)?;
+        *was = None;
+        Ok(())
+    }
+    /// Nowy, osobny preset. Zwraca nazwę, którą dostał.
+    pub fn copy(&self, name: &str, look: &Look) -> Result<String, String> {
+        let data = Self::ready(look)?;
+        let _one = lock(&self.one);
+        self.presets.create(name, &data)
+    }
+    /// Zapisuje plik presetu we wskazanym miejscu.
+    pub fn export(&self, name: &str, path: &Path) -> Result<(), String> {
+        let data = std::fs::read(self.presets.path(name)?).map_err(|e| format!("Nie udało się odczytać pliku: {e}"))?;
+        crate::store::write(path, &data).map_err(|e| format!("Nie udało się zapisać pliku: {e}"))
     }
     /// Przenosi plik z danych programu do Kosza Windows. Ostatnie usunięcie da się cofnąć.
     pub fn remove(&self, kind: Kind, name: &str) -> Result<(), String> {
@@ -366,6 +408,28 @@ mod tests {
         assert_eq!((p.list(Kind::Preset), p.get(Kind::Preset, "Mój").unwrap()), (vec!["Mój".to_string()], new));
         assert_eq!(p.save(Kind::Preset, &at, &look(), false).unwrap(), "Mój (2)");
         assert!(p.list(Kind::Effect).is_empty() && p.get(Kind::Preset, "..\\Mój").is_err() && p.add(Kind::Effect, &at).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Zapis zmian nie pyta o plik, da się cofnąć, a kopia jest osobnym presetem.
+    #[test]
+    fn changes_are_kept_in_a_preset_and_can_be_undone() {
+        let dir = std::env::temp_dir().join(format!("photoselector-preset-zmiany-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let all = Presets::new(&Store::new(dir.join("dane")).unwrap());
+        let (old, new) = (look(), Look { color: Color { contrast: 0.4, ..look().color }, ..look() });
+        let contrast = |name: &str| all.get(Kind::Preset, name).unwrap().color.contrast;
+        assert_eq!(all.copy("Lato", &old).unwrap(), "Lato");
+        // taka sama kopia też jest osobna, a zajęta nazwa dostaje numer
+        assert_eq!((all.copy("Lato 2", &old).unwrap(), all.copy("lato", &old).unwrap()), ("Lato 2".into(), "lato (2)".into()));
+        assert!(all.copy("../x", &old).is_err() && all.copy(" ", &old).is_err() && all.keep("Nie ma", &new).is_err());
+        all.keep("Lato", &new).unwrap();
+        assert_eq!((contrast("Lato"), contrast("Lato 2")), (0.4, -0.2));
+        assert!(all.unkeep("Lato 2").is_err());
+        all.unkeep("Lato").unwrap();
+        assert!(contrast("Lato") == -0.2 && all.unkeep("Lato").is_err());
+        all.export("Lato", &dir.join("plik.pspreset")).unwrap();
+        assert!(Look::read(Kind::Preset, &std::fs::read(dir.join("plik.pspreset")).unwrap()).unwrap().0.color == old.color);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

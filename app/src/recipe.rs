@@ -2,7 +2,7 @@
 use crate::{App, Shared, edits, jpg};
 use photoselector_core::{
     edit::Edit,
-    lock, meta,
+    kept, lock, meta,
     recipe::Recipe,
     scan::{self, FileRef, Shot},
 };
@@ -78,6 +78,8 @@ pub struct Found {
     /// Nazwa pliku oryginału i jego rozmiar. Bez rozmiaru: oryginału już nie ma.
     name: String,
     size: Option<[u32; 2]>,
+    /// Zdjęcie jest nadpisane, a jego oryginał leży w ukrytym folderze.
+    hidden: bool,
     edit: Edit,
     /// Czy z samej kopii powstanie plik z przezroczystym tłem.
     cuts: bool,
@@ -90,7 +92,14 @@ pub fn recipe(turn: u64, id: usize, app: Shared) -> Result<Option<Found>, String
     let (root, file) = jpg(&app, turn, id)?;
     Ok(app.recipe(&root, &file).map(|r| {
         let edit = start(&r);
-        Found { name: r.name.clone(), size: app.wide(&root, &file), cuts: r.cuts(), lacks: edits::kit(&app, &edit).err(), edit }
+        Found {
+            name: r.name.clone(),
+            size: app.wide(&root, &file),
+            hidden: !kept::files(&root, &file.rel).is_empty(),
+            cuts: r.cuts(),
+            lacks: edits::kit(&app, &edit).err(),
+            edit,
+        }
     }))
 }
 
@@ -99,7 +108,13 @@ fn left(app: &App, root: &Path, shots: &[Shot], going: &HashSet<usize>) -> usize
     let stay = shots.iter().enumerate().filter(|(i, s)| s.recipe && !going.contains(i));
     let from: HashSet<String> =
         stay.filter_map(|(_, s)| app.original(root, s.jpg.as_ref()?)).map(|(root, f)| root.join(f.rel).to_string_lossy().to_lowercase()).collect();
-    going.iter().filter_map(|i| shots.get(*i)?.jpg.as_ref()).filter(|f| from.contains(&root.join(&f.rel).to_string_lossy().to_lowercase())).count()
+    let lost = |rel: &str| from.contains(&root.join(rel).to_string_lossy().to_lowercase());
+    // nadpisane zdjęcie zabiera ze sobą także swój ukryty oryginał
+    going
+        .iter()
+        .filter_map(|i| shots.get(*i)?.jpg.as_ref())
+        .filter(|f| lost(&f.rel) || !from.is_empty() && kept::files(root, &f.rel).iter().any(|k| lost(&k.rel)))
+        .count()
 }
 #[tauri::command(async)]
 pub fn copies(turn: u64, ids: Vec<usize>, app: Shared) -> usize {

@@ -70,17 +70,23 @@ fn copy_and_overwrite_are_safe() {
     Edit { crop: Some(Crop { w: 0.5, ..Crop::FULL }), ..lit(l) }.overwrite(&dir, &file, &Kit::default()).unwrap();
     assert!(mean(&path) > dark + 10);
     assert_eq!(analyze::upright(&std::fs::read(&path).unwrap()).unwrap().0.dimensions(), (200, 300));
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    // oryginał leży obok w ukrytym folderze, a lista zdjęć go nie pokazuje
+    let hidden = photoselector_core::kept::all(&path);
+    assert!(hidden.len() == 1 && std::fs::read(&hidden[0]).unwrap() == before);
+    assert_eq!(scan::scan(&dir).0.len(), 1);
     let new = scan::one(&dir, &path).unwrap();
     assert!(new.identity().is_some() && new.identity() == shot.identity());
     assert!(meta::read(&path).unwrap().time.is_some());
 
-    // poprzednia wersja czeka w Koszu; po sprawdzeniu usuwamy z niego tylko plik tego testu
+    // następna korekta powstaje z oryginału, a poprzednia wersja czeka w Koszu; po sprawdzeniu usuwamy z niego tylko plik tego testu
+    let (first, now) = (std::fs::read(&path).unwrap(), scan::one(&dir, &path).unwrap().jpg.unwrap());
+    lit(l).overwrite_from(&hidden[0], &dir, &now, &Kit::default()).unwrap();
+    assert!(std::fs::read(&hidden[0]).unwrap() == before && photoselector_core::kept::all(&path) == hidden);
     let mine: Vec<_> = trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_path() == photoselector_core::trashing::long(&path)).collect();
     assert_eq!(mine.len(), 1);
     std::fs::remove_file(&path).unwrap();
     trash::os_limited::restore_all(mine).unwrap();
-    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(std::fs::read(&path).unwrap(), first);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

@@ -39,7 +39,8 @@ function stripHtml(all) {
 }
 function drawView() {
   $('looks').classList.toggle('low', S.low); $('lookTiles').classList.toggle('grouped', S.grouped);
-  put($('lookView'), `<button data-strip="grouped" aria-pressed="${S.grouped}" title="${S.grouped ? 'Pokaż wszystko w jednym rzędzie' : 'Pokaż w folderach'}">${icon('folders')}</button><button data-strip="new" title="Nowy folder">${icon('folderNew')}</button><button data-strip="low" title="${S.low ? 'Wyższy pasek' : 'Niższy pasek'}">${icon(S.low ? 'taller' : 'shorter')}</button>`);
+  put($('lookView'), `<button data-strip="grouped" aria-pressed="${S.grouped}" title="${S.grouped ? 'Pokaż wszystko w jednym rzędzie' : 'Pokaż w folderach'}">${icon('folders')}</button><button data-strip="new" title="Nowy folder">${icon('folderNew')}</button><button data-strip="low" title="${S.low ? 'Wyższy pasek' : 'Niższy pasek'}">${icon(S.low ? 'taller' : 'shorter')}</button><button id="addOpen" aria-expanded="${!!L.add}" aria-controls="addMenu" title="Wczytaj albo zapisz">${icon('plus')}</button>`);
+  drawAdd();
 }
 /** Wybrany kafelek ma być widoczny po otwarciu paska i po zmianie widoku. */
 function showPicked() { $('lookTiles').querySelector('[aria-pressed=true],.pile.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }

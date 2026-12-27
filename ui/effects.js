@@ -26,7 +26,7 @@ const PRESETS = Object.fromEntries(/** @type {[string, string, string, object, o
 ]).map(([id, name, about, color, fx]) => [id, { name, about, color: { ...DULL, ...color }, effects: fx }]));
 Object.assign(ICONS, { fx: 'M11 4l1.800 5.200L18 11l-5.200 1.800L11 18l-1.800-5.200L4 11l5.200-1.800zM18.500 16v4M16.500 18h4', layers: 'M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4' });
 const SHELVES = { lut: ['LUT-y', 'color', 'Style kolorów'], preset: ['Presety', 'layers', 'Gotowe połączenia stylu i efektów'], fx: ['Efekty', 'fx', 'Ziarno, ramki, stara kartka i inne'], back: ['Tło', 'page', 'Kartka, na której leży zdjęcie'] };
-const WHAT = { lut: ['Styl', 'styl'], effect: ['Efekt', 'efekt'], preset: ['Preset', 'preset'], card: ['Tło', 'tło'], folder: ['Folder', 'folder'] };
+const WHAT = { lut: ['Styl', 'styl'], effect: ['Efekt', 'efekt'], preset: ['Preset', 'preset'], card: ['Tło', 'tło'], folder: ['Folder', 'folder'], kept: ['Preset', 'preset'] };
 
 const near = v => Math.round(v * 100) / 100;
 const fxOf = e => Object.keys(e?.effects ?? {}).filter(k => k in FX);
@@ -105,7 +105,7 @@ function drawTiles() {
   strip.style.setProperty('--q', photoAspect(L.id).toFixed(4));
   put(strip, stripHtml(all));
   const n = active().length, luts = lutsOf(L.c).length, count = { lut: luts && [luts, luts > 1 ? 'Włączone LUT-y: ' + luts : 'Styl jest włączony'], fx: n && [n, 'Włączone efekty: ' + n], back: L.card.on && [1, 'Tło: ' + cardName(L.card)] };
-  put($('lookKinds'), `<button id="lookLoad" title="Wczytaj pliki .cube, .psfx albo .pspreset">${icon('plus')}<span>Wczytaj</span></button>` + Object.entries(SHELVES).map(([k, [t, i, tip]]) => `<button data-kind="${k}" title="${tip}">${icon(i)}<span>${t}</span>${count[k] ? `<i title="${count[k][1]}">${count[k][0]}</i>` : ''}</button>`).join(''));
+  put($('lookKinds'), Object.entries(SHELVES).map(([k, [t, i, tip]]) => `<button data-kind="${k}" title="${tip}">${icon(i)}<span>${t}</span>${count[k] ? `<i title="${count[k][1]}">${count[k][0]}</i>` : ''}</button>`).join(''));
   for (const b of $('lookKinds').querySelectorAll('[data-kind]')) b.setAttribute('aria-pressed', b.dataset.kind === L.kind);
   const by = new Map(all.map(t => [t.id, t]));
   for (const el of strip.querySelectorAll('.cell')) {
@@ -114,6 +114,7 @@ function drawTiles() {
     el.firstElementChild.setAttribute('aria-pressed', t.on);
     el.dataset.nth = t.nth ?? '';
     if (t.tick) el.querySelector('.tick').setAttribute('aria-checked', lit(t));
+    el.classList.toggle('changed', t.id === L.preset && presetChanged());
   }
   // nowe kafelki dostają obrazek dopiero z następnym arkuszem
   for (const s of strip.querySelectorAll('[data-at]')) { const p = L.tiles.get(s.dataset.at); s.style.background = p ? shotOf(p) : ''; }
@@ -126,6 +127,7 @@ function drawPanel() {
   const box = $('lookPanel'), lut = L.kind === 'lut';
   box.hidden = lut; $('colorLut').hidden = !lut;
   $('lightAuto').hidden = L.tab === 'color' && !lut;
+  $('colorNew').hidden = L.kind !== 'preset' || !presetChanged();
   $('lightZero').title = L.tab === 'color' ? 'Usuń style, wszystkie efekty, tło i ustawienia koloru' : '';
   drawLayers();
   if (lut) return;
@@ -136,7 +138,7 @@ function drawPanel() {
     $('colorAbout').textContent = L.said || (fx ? L.level && L.pick === 'frame' ? 'Otacza wszystko, co jest w numerze 1.' : fx.about : L.level ? 'Wybierz na pasku efekty, które mają leżeć na numerze 1.' : 'Kliknij efekt, żeby go włączyć i ustawić, a drugi raz, żeby go wyłączyć. Można łączyć kilka, a wyłączony pamięta swoje ustawienia.');
     const next = L.rest || !active().length ? '' : `<hr><div class="only"><button id="levelNew" class="soft next">${icon('plus')}Nałóż kolejny</button></div><p class="dim">Zostawia to, co widać, i pozwala nałożyć na wierzch następne efekty, od nowa.</p>`;
     if (!fx) return put(box, next);
-    put(box, `<label class="fxOn"><span>Włączony</span><input id="fxOn" type="checkbox"></label><div id="fxAll">${fx.kinds ? fxChoice('fxkind', fx.kinds, 'Rodzaj') : ''}${fx.colors ? fxChoice('fxcolor', fx.colors, 'Kolor ramki') : ''}${fx.sliders.map(([k, t]) => fxSlider('fx-' + k, t)).join('')}<div class="${fx.random ? 'twin' : 'only'}">${fx.random ? '<button id="fxRandom" class="soft" title="Wylosuj inny układ. Każde zdjęcie i tak ma własny.">Inny układ</button>' : ''}<button id="fxSave" class="soft" title="Zapisz te ustawienia do pliku .psfx i dodaj do swoich efektów">Zapisz efekt</button></div></div>${next}`);
+    put(box, `<label class="fxOn"><span>Włączony</span><input id="fxOn" type="checkbox"></label><div id="fxAll">${fx.kinds ? fxChoice('fxkind', fx.kinds, 'Rodzaj') : ''}${fx.colors ? fxChoice('fxcolor', fx.colors, 'Kolor ramki') : ''}${fx.sliders.map(([k, t]) => fxSlider('fx-' + k, t)).join('')}${fx.random ? '<div class="only"><button id="fxRandom" class="soft" title="Wylosuj inny układ. Każde zdjęcie i tak ma własny.">Inny układ</button></div>' : ''}</div>${next}`);
     $('fxOn').checked = e.on; $('fxAll').inert = !e.on;
     for (const [k] of fx.sliders) set('fx-' + k, e[k]);
     for (const b of box.querySelectorAll('[data-fxkind]')) b.setAttribute('aria-pressed', b.dataset.fxkind === e.kind);
@@ -145,11 +147,11 @@ function drawPanel() {
   }
   const p = presetOf(L.preset);
   $('colorPick').textContent = p ? p.name : 'Presety';
-  $('colorAbout').textContent = L.said || (p ? p.about ?? 'Twój preset.' : 'Gotowe połączenia stylu i efektów. Kliknij jeden, a potem zmień w nim, co chcesz. Tło zostaje.');
+  $('colorAbout').textContent = L.said || (p ? p.about ?? `Twój preset${folderOf(L.preset) ? `, folder „${folderOf(L.preset)}”` : ''}.` : 'Gotowe połączenia stylu i efektów. Kliknij jeden, a potem zmień w nim, co chcesz. Tło zostaje.');
   const luts = lutsOf(L.c), any = luts.length || active().length || L.card.on;
   const part = (k, i) => `<button data-go="${k}" data-level="${i}" title="${FX[k].kinds?.[levelsOf(L)[i][k].kind] ?? FX[k].name}">${L.rest ? `${i + 1}. ` : ''}${FX[k].name}</button>`;
-  put(box, `${p ? fxSlider('preset-strength', 'Siła presetu', 'Osłabia styl i efekty naraz, a ramka i tło zostają') : ''}${any ? `<p class="dim">Z czego się składa. Kliknij, żeby zmienić:</p><div class="partsOf">${luts.length ? `<button data-go="lut">LUT: ${esc(lookNames(L.c))}</button>` : ''}${levelsOf(L).flatMap((fx, i) => onIn(fx).map(k => part(k, i))).join('')}${L.card.on ? `<button data-go="back">Tło: ${cardName(L.card)}</button>` : ''}</div>` : ''}
-    <div class="only"><button id="presetSave" class="soft" title="Zapisz obecny styl i efekty do pliku .pspreset i dodaj do swoich presetów"${any || !dull(L.c) ? '' : ' disabled'}>Zapisz preset</button></div>`);
+  put(box, `${p ? fxSlider('preset-strength', 'Siła presetu', 'Osłabia styl i efekty naraz, a ramka i tło zostają') : ''}${any ? `<p class="dim">Z czego się składa. Kliknij, żeby zmienić:</p><div class="partsOf">${luts.length ? `<button data-go="lut">LUT: ${esc(lookNames(L.c))}</button>` : ''}${levelsOf(L).flatMap((fx, i) => onIn(fx).map(k => part(k, i))).join('')}${L.card.on ? `<button data-go="back">Tło: ${cardName(L.card)}</button>` : ''}</div>` : ''}${p ? `<hr><button id="presetKeep" class="main green">${p.about ? 'Zapisz jako mój preset…' : 'Zapisz zmiany w presecie'}</button><div class="twin"><button id="presetCopy" class="soft" title="Osobny preset z tym, co teraz widać">${icon('copy')}Kopiuj…</button><button id="presetBack" class="soft" title="Wróć do ustawień presetu">Cofnij zmiany</button></div><p id="presetTip" class="dim">${p.about ? 'Gotowego presetu programu nie da się nadpisać, więc zapisze się jako Twój.' : 'Zdjęcia, które już mają ten preset, się nie zmienią.'}</p>` : ''}`);
+  if (p) for (const id of ['presetKeep', 'presetBack', 'presetTip']) $(id).hidden = !presetChanged();
   if (p) set('preset-strength', L.strength);
 }
 /** Preset z paska: gotowy albo własny. */
@@ -178,11 +180,11 @@ function tickFx(k, on = !L.fx[k]?.on) {
   relook();
 }
 function changeFx(change) { bake(); Object.assign(L.fx[L.pick], change); L.said = ''; drawLight(); previewLight(); }
-/** Klik w podświetlony preset go zdejmuje i wraca to, co było przed nim. */
-async function pickPreset(id) {
+/** Klik w podświetlony preset go zdejmuje i wraca to, co było przed nim. `again`: od nowa ten sam, bez zmian zrobionych po drodze. */
+async function pickPreset(id, again = false) {
   const mine = L;
-  if (L.preset === id) {
-    Object.assign(L, { c: { ...DULL }, fx: {}, rest: null, level: 0 }, structuredClone(L.under), { preset: null, under: null, strength: 1, pick: null, why: 'Bez presetu' });
+  if (L.preset === id && !again) {
+    Object.assign(L, { c: { ...DULL }, fx: {}, rest: null, level: 0 }, structuredClone(L.under), { preset: null, clean: null, under: null, strength: 1, pick: null, why: 'Bez presetu' });
     return relook();
   }
   let p = presetOf(id);
@@ -195,14 +197,128 @@ async function pickPreset(id) {
     L.wait = false;
   }
   bake();
+  // jego własne tło mogło się zmienić po drodze
+  if (again && !p.effects.back) L.card = structuredClone(L.clean.card);
   // preset bez tła zostawia kartkę, na której leży zdjęcie
   const { card, ...look } = lookState(p.effects), { c, fx, rest, level } = L, back = !!p.effects.back;
   // preset od kogoś innego nie ma w sobie jego obrazka
   if (card.kind === 'own' && !L.own.cards.some(x => x.id === card.own)) Object.assign(card, { kind: 'white', own: 0 });
   const was = { c, fx, rest, level, ...(back && { card: L.card }) };
-  Object.assign(L, { under: L.preset ? { ...(back && { card: L.card }), ...L.under } : structuredClone(was), preset: id, strength: 1, arm: '', slot: 0, c: { ...DULL, ...p.color }, ...look, ...(back && { card }), pick: null });
+  Object.assign(L, { under: again ? L.under : L.preset ? { ...(back && { card: L.card }), ...L.under } : structuredClone(was), preset: id, strength: 1, arm: '', slot: 0, c: { ...DULL, ...p.color }, ...look, ...(back && { card }), pick: null, ...(again && { why: 'Powrót do presetu' }) });
+  L.clean = cleanNow(back);
   relook();
 }
+/** Wygląd zaraz po wybraniu presetu: po nim poznajemy, że coś w nim zmieniono. `back`: tło jest jego częścią. */
+const lookNow = () => canon({ light: FLAT, ...looked() });
+const cleanNow = back => ({ look: lookNow(), card: structuredClone(L.card), back });
+const presetChanged = () => !!L.preset && !!L.clean && lookNow() !== L.clean.look;
+/** To, co widać, do zapisania w presecie. Kartka spoza niego, na której zdjęcie już leżało, do niego nie wchodzi. */
+function presetLook() {
+  const { color, effects = { seed: 0 } } = looked(), { back: _, ...rest } = /** @type {any} */ (effects), was = L.clean;
+  return { color, effects: !was || was.back || JSON.stringify(was.card) !== JSON.stringify(L.card) ? effects : rest };
+}
+/** Po zapisie widoczny wygląd jest już presetem, bez osobnej siły. */
+function wearSaved(name, effects) {
+  bake();
+  if (!L.preset) L.under = null;
+  Object.assign(L, { preset: 'own-preset:' + name, clean: cleanNow(!!effects.back) });
+  L.tiles.delete(L.preset);
+}
+/** „Zapisz zmiany w presecie”: bez okna Windows, a poprzednie ustawienia można przywrócić. */
+async function keepPreset() {
+  const mine = L, p = presetOf(L.preset);
+  if (p.about) return openCopy();
+  const { name } = p, look = presetLook(), { clean } = L;
+  L.wait = true;
+  try {
+    await invoke('preset_keep', { name, ...look });
+    if (L !== mine) return;
+    await readOwn(mine);
+    if (L !== mine) return;
+    L.wait = false;
+    wearSaved(name, look.effects);
+    L.gone = { what: 'kept', name, clean };
+    keepGone(); drawGone();
+    relook();
+  } catch (e) { if (L !== mine) return; report('zapis zmian w presecie: ' + e); L.wait = false; L.said = String(e); drawLight(); }
+}
+/** Przywraca poprzednie ustawienia presetu. Zdjęcie zostaje takie, jakie jest. */
+async function unkeepPreset() {
+  const mine = L, { name, clean } = L.gone;
+  clearTimeout(L.fade);
+  L.wait = true;
+  try {
+    await invoke('preset_unkeep', { name });
+    if (L !== mine) return;
+    await readOwn(mine);
+    if (L !== mine) return;
+    L.wait = false;
+    hideGone();
+    L.tiles.delete('own-preset:' + name);
+    if (L.preset === 'own-preset:' + name) L.clean = clean;
+    relook();
+  } catch (e) { if (L !== mine) return; report('cofnięcie zmian w presecie: ' + e); L.wait = false; L.said = String(e); hideGone(); drawLight(); }
+}
+
+/* Okno „Kopiuj preset” */
+/** Wybrany folder: numer, -1 to „Bez folderu”, a -2 nowy. */
+let copyTo = -1;
+function openCopy() {
+  const p = presetOf(L.preset), taken = new Set([...Object.values(PRESETS), ...L.own.presets].map(x => x.name.toLowerCase())), base = p.name.replace(/ \d{1,2}$/, '');
+  let n = 2; while (taken.has(`${base} ${n}`.toLowerCase())) n++;
+  $('copyName').value = `${base} ${n}`;
+  $('copyPic').src = $('lightPhoto').src;
+  copyTo = S.folders.preset.list.findIndex(f => f.ids.includes(L.preset));
+  $('copyFolder').value = ''; $('copySaid').textContent = '';
+  drawCopy();
+  $('copyBox').showModal();
+  $('copyName').focus(); $('copyName').select();
+}
+function drawCopy() {
+  put($('copyFolders'), [...S.folders.preset.list.map((f, n) => [n, f.name]), [-1, LOOSE], [-2, 'Nowy folder…']].map(([n, name]) => `<button data-copyto="${n}">${icon(n === -2 ? 'plus' : 'folders')}<span>${esc(name)}</span>${icon('keep')}</button>`).join(''));
+  for (const b of $('copyFolders').children) b.setAttribute('aria-pressed', +b.dataset.copyto === copyTo);
+  $('copyNew').hidden = copyTo !== -2;
+}
+/** `file`: po skopiowaniu Windows zapyta jeszcze, gdzie zapisać plik. */
+async function copyPreset(file) {
+  const mine = L, name = $('copyName').value.trim(), look = presetLook(), folder = $('copyFolder').value.trim().slice(0, 40) || 'Nowy folder', to = copyTo;
+  if (!name) { $('copySaid').textContent = 'Podaj nazwę kopii.'; return $('copyName').focus(); }
+  L.wait = true;
+  let got;
+  try { got = await invoke('preset_copy', { name, ...look }); } catch (e) { if (L === mine) { L.wait = false; $('copySaid').textContent = String(e); } return; }
+  if (L !== mine) return;
+  $('copyBox').close();
+  await readOwn(mine);
+  if (L !== mine) return;
+  L.wait = false;
+  wearSaved(got, look.effects);
+  const { list } = S.folders.preset, id = L.preset;
+  if (to === -2) { S.grouped = true; changeFolders([...list, { name: folder, ids: [id] }]); }
+  else if (to >= 0) changeFolders(list.map((f, i) => i === to ? { ...f, ids: [...f.ids, id] } : f));
+  relook(`Zapisano jako „${got}”.`); showPicked();
+  if (!file) return;
+  L.wait = true;
+  try { const path = await invoke('preset_file', { name: got }); if (L === mine && path) L.said = `Zapisano jako „${got}”, a plik jest tutaj: ${path}`; } catch (e) { if (L === mine) L.said = String(e); }
+  if (L === mine) { L.wait = false; drawLight(); }
+}
+$('copyBox').addEventListener('click', e => {
+  e.stopPropagation();
+  const b = e.target.closest('button');
+  if (e.target === $('copyBox') || b?.id === 'copyNo') return $('copyBox').close();
+  if (!b || !L || L.wait) return;
+  if (b.dataset.copyto) { copyTo = +b.dataset.copyto; drawCopy(); if (copyTo === -2) $('copyFolder').focus(); }
+  else if (b.id === 'copyYes') copyPreset(false);
+  else if (b.id === 'copyFile') copyPreset(true);
+});
+$('copyBox').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); if (L && !L.wait) copyPreset(false); } });
+/** Małe menu obok paska: wczytanie plików i zapis tego, co widać. */
+function drawAdd() {
+  const any = !dull(L.c) || active().length || L.card.on, one = L.kind === 'fx' && L.fx[L.pick]?.on;
+  $('addMenu').hidden = !L.add;
+  put($('addMenu'), [['lookLoad', 'Wczytaj z plików', 'LUT-y, presety i efekty'], ['presetSave', 'Zapisz preset', any ? 'Wszystko, co teraz widać: style, efekty i tło' : 'Najpierw wybierz styl albo efekt', !any], ...(one ? [['fxSave', 'Zapisz efekt', `Tylko „${FX[L.pick].name}”, z tymi suwakami`]] : [])]
+    .map(([id, name, tip, off]) => `<button id="${id}" class="kind"${off ? ' disabled' : ''}><b>${name}</b><small>${tip}</small></button>`).join(''));
+}
+function openAdd(on) { L.add = on; L.zero = L.web = false; drawLight(); if (on) $('addMenu').firstElementChild.focus(); }
 /** Wczytuje pliki użytkownika i od razu używa ostatniego. */
 async function loadLook() {
   const mine = L;
@@ -239,7 +355,7 @@ async function saveLook(kind) {
     if (got == null) return drawLight();
     await readOwn(mine);
     if (L !== mine) return;
-    if (!one) { bake(); if (!L.preset) L.under = null; L.preset = 'own-preset:' + got; }
+    if (!one) wearSaved(got, effects ?? {});
     relook(`Zapisano ${WHAT[kind][1]} „${got}”. Jest ${S.grouped ? 'w „Bez folderu”' : 'na końcu paska'}, a plik możesz komuś wysłać.`);
   } catch (e) { if (L !== mine) return; report('zapis presetu: ' + e); L.wait = false; L.said = String(e); drawLight(); }
 }
@@ -255,9 +371,13 @@ function clickLook(b) {
   else if (d.fxkind) { changeFx({ kind: d.fxkind }); drawSheet(); }
   else if (d.fxcolor) { changeFx({ color: d.fxcolor }); drawSheet(); }
   else if (b.id === 'fxRandom') { changeFx({ layout: (L.fx[L.pick].layout ?? 0) + 1 }); drawSheet(); }
-  else if (b.id === 'fxSave') saveLook('effect');
-  else if (b.id === 'presetSave') saveLook('preset');
-  else if (b.id === 'lookLoad') loadLook();
+  else if (b.id === 'presetKeep') keepPreset();
+  else if (b.id === 'presetCopy') openCopy();
+  else if (b.id === 'presetBack') pickPreset(L.preset, true);
+  else if (b.id === 'addOpen') openAdd(!L.add);
+  else if (b.id === 'fxSave') { openAdd(false); saveLook('effect'); }
+  else if (b.id === 'presetSave') { openAdd(false); saveLook('preset'); }
+  else if (b.id === 'lookLoad') { openAdd(false); loadLook(); }
   else return false;
   return true;
 }

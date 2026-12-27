@@ -90,6 +90,21 @@ async function folders(page, row, drag, usual) {
   assert.deepEqual([await names(), (await row()).slice(-2)], [['Stonowane', 'Ciepłe', 'Naturalne', 'Bez folderu'], ['film', 'mono']]);
   await page.click('#lutUndo');
   assert.equal((await names()).at(-1), 'Moje <b>');
+  // cztery półki w dwóch rzędach, a obok cztery małe ikony; menu wczytywania mieści się w oknie
+  const size = page.viewportSize();
+  for (const low of [false, true]) for (const [w, h] of [[900, 600], [1440, 900]]) {
+    await page.setViewportSize({ width: w, height: h }); await page.evaluate(l => { S.low = l; drawLight(); }, low);
+    await page.click('#addOpen');
+    assert.deepEqual(await page.evaluate(() => {
+      const rows = s => { const by = new Map(); for (const b of document.querySelectorAll(s)) { const r = b.getBoundingClientRect(); by.set(r.top, [...by.get(r.top) ?? [], b.textContent.trim() || b.title]); } return [...by.values()].map(r => r.length); };
+      const r = $('addMenu').getBoundingClientRect(), k = $('looks').getBoundingClientRect(), v = $('lookView').getBoundingClientRect(), n = $('lookKinds').getBoundingClientRect();
+      return [rows('#lookKinds button'), rows('#lookView button'), r.top >= 0 && r.left >= 0 && r.right <= innerWidth, v.bottom <= k.bottom && v.right <= k.right && n.bottom <= k.bottom, !!document.elementFromPoint(r.left + 40, r.top + 30).closest('#addMenu')];
+    }), [[2, 2], [2, 2], true, true, true], `półki ${w} ${low}`);
+    if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: `target/dodaj-${w}-${low ? 'nisko' : 'wysoko'}.png` });
+    await page.keyboard.press('Escape'); assert.ok(await page.locator('#addMenu').isHidden() && await page.locator('#light').isVisible());
+  }
+  await page.setViewportSize(size); await page.evaluate(() => { S.low = false; drawLight(); $('lookTiles').scrollLeft = 0; });
+  assert.deepEqual(await page.locator('#lookKinds button span').allTextContents(), ['LUT-y', 'Presety', 'Efekty', 'Tło']);
   // Esc zamyka samo okno folderu, a niższy pasek jest naprawdę niższy i zapamiętany
   await page.click('[data-strip=new]'); await page.keyboard.press('Escape');
   assert.ok(await page.locator('#folderBox').isHidden() && await page.locator('#light').isVisible());
@@ -179,7 +194,7 @@ async function panel(page, key) {
   // poza ekran nie wyjedzie, a po zmniejszeniu programu wraca na swoje miejsce
   await drag([320, 128], [3000, 3000]);
   b = await box(); near(b.x + b.width, 1388); near(b.y + b.height, 908);
-  await page.setViewportSize({ width: 900, height: 600 });
+  await page.setViewportSize({ width: 900, height: 600 }); await page.waitForTimeout(100);
   b = await box(); assert.ok(b.x >= 12 && b.x + b.width <= 888.5 && b.y >= 12 && b.y + b.height <= 588.5);
   await page.setViewportSize({ width: 1400, height: 920 });
   await page.waitForTimeout(100);
@@ -631,6 +646,10 @@ async function extras(browser) {
         const { kind, color, effects } = args, list = kind === 'effect' ? 'ownFx' : 'ownPresets';
         window[list] = [...(window[list] ?? []), { name: 'Mój <1>', color, effects }]; return 'Mój <1>';
       }
+      if (method === 'preset_keep') { window.keptOld = window.ownPresets; window.ownPresets = window.ownPresets.map(p => p.name === args.name ? { ...p, color: args.color, effects: args.effects } : p); return null; }
+      if (method === 'preset_unkeep') { window.ownPresets = window.keptOld; return null; }
+      if (method === 'preset_copy') { if (args.name.includes('?')) throw 'Tej nazwy nie da się użyć.'; window.ownPresets = [...(window.ownPresets ?? []), { name: args.name, color: args.color, effects: args.effects }]; return args.name; }
+      if (method === 'preset_file') return 'D:\\' + args.name + '.pspreset';
       if (method === 'preset_remove') { window.binned = window.ownPresets; window.ownPresets = []; return null; }
       if (method === 'preset_undo') { window.ownPresets = window.binned; return args.name; }
       if (method === 'color_sheet' || method === 'look_sheet') { if (window.fail) throw new Error('test miniatur'); return new TextEncoder().encode('style').buffer; }
@@ -948,7 +967,7 @@ async function extras(browser) {
   await page.locator('#color-clarity').dblclick();
   assert.equal(await page.evaluate(() => L.c.clarity), 0);
   // własny LUT od razu działa, błędny plik mówi dlaczego, a usunięty wraca do zdjęcia bez stylu
-  await page.click('#lookLoad');
+  await page.click('#addOpen'); await page.click('#lookLoad'); assert.ok(await page.locator('#addMenu').isHidden());
   await page.waitForFunction(() => L.c.style === 'lut:Kodak <2383>' && !L.wait && L.tiles.size === 13);
   assert.ok((await text('#colorAbout')).includes('zly.cube') && await text('#colorPick') === 'Kodak <2383>');
   await page.hover('[data-look^="lut:"]');
@@ -992,15 +1011,19 @@ async function extras(browser) {
   const kept = (await calls('mark')).length;
   await key('Delete'); await key('k'); await key('c');
   assert.ok((await calls('mark')).length === kept && await page.locator('#crop').isHidden());
+  // pytanie pokazuje oryginał i wynik, a rezygnacja klawiszem Esc zostawia otwartą Korektę
+  await page.click('#lightOver'); await page.waitForSelector('#overBox[open]');
+  assert.ok((await text('#overKept')).startsWith('Ukryty i bezpieczny, ') && await page.locator('#overTo').evaluate(e => e.src.startsWith('blob:')));
+  await key('Escape'); await page.waitForFunction(() => !L.wait); assert.ok(await page.locator('#overBox').isHidden() && await page.locator('#light').isVisible());
   await page.evaluate(() => window.fail = true);
-  await page.click('#lightOver');
+  await page.click('#lightOver'); await page.click('#overYes');
   await page.waitForFunction(() => document.querySelector('#lightSaid').textContent.includes('test zapisu zdjęcia'));
   await page.evaluate(() => window.fail = false);
-  await page.click('#lightOver');
+  await page.click('#lightOver'); await page.click('#overYes');
   await page.waitForSelector('#light', { state: 'hidden' });
   const { over, jobs: [[litId, lit]] } = (await calls('approve')).at(-1);
   assert.ok(over && litId === 0 && lit.light.exposure === .8 && lit.color.style === 'mono' && lit.color.tint === .1);
-  assert.ok((await text('#message')).includes('w Koszu') && (await page.locator('.photo .full').getAttribute('src')).match(/\/view\/1\/0\?\d+$/));
+  assert.ok((await text('#message')).includes('Oryginał jest zachowany') && (await page.locator('.photo .full').getAttribute('src')).match(/\/view\/1\/0\?\d+$/));
   await key('l');
   await page.waitForFunction(() => L?.v.exposure === .5);
   await page.click('#lightZero');
@@ -1094,8 +1117,8 @@ async function extras(browser) {
   assert.equal(await page.evaluate(() => L.fx.grain.amount), .5);
   if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/efekty.png' });
   // zapis do pliku: rezygnacja nic nie zmienia, a zapisany efekt dochodzi do paska
-  await page.evaluate(() => window.cancel = true); await page.click('#fxSave');
-  await page.evaluate(() => window.cancel = false); await page.click('#fxSave');
+  await page.evaluate(() => window.cancel = true); await page.click('#addOpen'); await page.click('#fxSave');
+  await page.evaluate(() => window.cancel = false); await page.click('#addOpen'); await page.click('#fxSave');
   await page.waitForSelector('[data-fx^="own-fx:"]');
   assert.deepEqual((await calls('preset_save')).at(-1).effects, { seed: 0, grain: { kind: 'coarse', amount: .5, size: .4 } });
   const mineFx = page.locator('[data-fx^="own-fx:"]');
@@ -1127,8 +1150,33 @@ async function extras(browser) {
   await page.click('[data-go=leak]');
   await slide('fx-amount', .9);
   assert.deepEqual([(await shown()).grain.amount, (await shown()).leak.amount], [.21, .9]);
+  // gotowego presetu nie da się nadpisać: zmiany idą do kopii, a „Cofnij zmiany” wraca do niego
+  await page.click('[data-kind=preset]');
+  assert.deepEqual([await page.isVisible('#colorNew'), await text('#presetKeep'), await page.locator('.cell.changed').getAttribute('data-cell')], [true, 'Zapisz jako mój preset…', 'preset:album']);
+  const changedLook = JSON.stringify(await shown());
+  await page.click('#presetBack'); assert.deepEqual([await page.isVisible('#colorNew'), await page.isVisible('#presetKeep'), await page.evaluate(() => [L.preset, L.fx.leak.amount])], [false, false, ['preset:album', .4]]);
+  await page.waitForTimeout(500); await key('Control+z'); assert.equal(JSON.stringify(await shown()), changedLook); assert.ok(await page.isVisible('#colorNew'));
+  await page.click('#presetKeep'); assert.equal(await page.inputValue('#copyName'), 'Album 1974 2');
+  await page.fill('#copyName', 'co?'); await page.click('#copyYes'); assert.match(await text('#copySaid'), /nie da się użyć/);
+  await page.fill('#copyName', 'Ciepłe lato'); await page.click('[data-copyto="-2"]'); await page.fill('#copyFolder', 'Wyjazdy');
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/preset-kopia.png' });
+  await page.click('#copyYes'); await page.waitForSelector('#copyBox', { state: 'hidden' });
+  assert.deepEqual(await page.evaluate(() => [L.preset, folderOf(L.preset), presetChanged(), JSON.stringify(L.own.presets.at(-1).effects.leak.amount)]), ['own-preset:Ciepłe lato', 'Wyjazdy', false, '0.9']);
+  assert.equal(JSON.stringify(await shown()), changedLook);
+  // zmiany w swoim presecie zapisuje jeden przycisk, a „Cofnij” oddaje poprzednie ustawienia; zdjęcie zostaje
+  await page.click('[data-go=leak]'); await slide('fx-amount', .7); await page.click('[data-kind=preset]');
+  assert.deepEqual([await text('#presetKeep'), await page.isVisible('#colorNew')], ['Zapisz zmiany w presecie', true]); assert.match(await text('#colorAbout'), /folder „Wyjazdy”/);
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/preset-zmiana.png' });
+  await page.click('#presetKeep'); await page.waitForFunction(() => !presetChanged());
+  assert.deepEqual([(await calls('preset_keep')).at(-1).name, (await calls('preset_keep')).at(-1).effects.leak.amount, await text('#lutGone span')], ['Ciepłe lato', .7, 'Preset „Ciepłe lato” ma nowe ustawienia']);
+  await page.click('#lutUndo'); await page.waitForFunction(() => presetChanged()); assert.deepEqual([await page.evaluate(() => window.ownPresets.at(-1).effects.leak.amount), (await shown()).leak.amount], [.9, .7]);
+  // kopia z plikiem na dysku
+  await page.click('#presetCopy'); assert.equal(await page.inputValue('#copyName'), 'Ciepłe lato 2'); await page.click('#copyFile');
+  await page.waitForFunction(() => document.querySelector('#colorAbout').textContent.includes('D:\\')); assert.deepEqual((await calls('preset_file')).at(-1), { name: 'Ciepłe lato 2' });
+  await page.evaluate(() => { window.ownPresets = []; S.folders = { ...S.folders, preset: { list: [], rest: false } }; S.grouped = false; remember(); return readOwn(); });
+  await page.click('[data-preset="preset:album"]'); await page.click('[data-go=leak]'); await slide('fx-amount', .9); await page.evaluate(() => { L.fx.grain.amount = .21; drawLight(); previewLight(); });
   // własny preset: zapis, usunięcie i cofnięcie
-  await page.click('[data-kind=preset]'); await page.click('#presetSave');
+  await page.click('[data-kind=preset]'); await page.click('#addOpen'); await page.click('#presetSave');
   await page.waitForSelector('[data-preset^="own-preset:"]');
   assert.ok((await text('#colorAbout')).includes('„Mój <1>”'));
   // zapisany preset jest od razu wybrany, więc pierwszy klik go zdejmuje
@@ -1582,7 +1630,8 @@ async function recipes(browser) {
       if (method === 'open') return { root: args.path, shots, turn: 1, errors: [], marks: window.marks ?? {}, legacy: [], gone: [], edits: window.edits, from: window.edits[1] ? { 1: [6000, 4000] } : {} };
       if (method === 'snapshot') return { turn: 1, info, failed: {}, series: [[0, 1], [2]] };
       if (method === 'charts') return { hist: [], map: [], cols: 0 };
-      if (method === 'recipe') return { name: args.id === 1 ? 'A.JPG' : 'B.JPG', size: args.id === 1 ? [6000, 4000] : null, edit, cuts: args.id === 2, lacks: null };
+      if (method === 'recipe') return { name: args.id === 1 ? 'A.JPG' : 'B.JPG', size: args.id === 1 ? [6000, 4000] : null, edit, cuts: args.id === 2, lacks: null, hidden: args.id === window.hiddenId };
+      if (method === 'original_back') { window.hiddenId = null; return { shot: { ...shots[args.id], recipe: false, jpg: { rel: shots[args.id].jpg.rel, size: 7e6 } }, copy: args.keep ? { ...shot(shots.length, 'A_korekta2', true) } : null, copy_rel: args.keep ? 'A_korekta2.JPG' : null }; }
       if (method === 'copies') return args.ids.includes(0) ? 1 : 0;
       if (method === 'crop_ideas') return { best: 'keep', faces: 0, list: [{ kind: 'keep', crop: { angle: 0, x: 0, y: 0, w: 1, h: 1 }, spot: [.5, .5] }] };
       if (method === 'light_plan') return { exposure: args.exposure ?? .5, faces: 0, light: { exposure: args.exposure ?? .5, highlights: 0, shadows: 0 } };
@@ -1648,10 +1697,28 @@ async function recipes(browser) {
   await show(2); await key('b'); await page.waitForFunction(() => L); await page.waitForFunction(() => !L.said.includes('Sprawdzam'));
   assert.ok((await text('#lightNote')).includes('Nie ma już oryginału (B.JPG)') && (await at(() => L.original)).includes('/cview/') && !await at(() => lightEdit().origin));
   await page.click('#webOpen'); assert.ok((await text('#webNote')).includes('będzie przezroczyste')); await key('Escape'); await key('Escape');
-  // nadpisanie albo usunięcie oryginału, z którego są kopie
-  await show(0); await key('b'); await page.click('[data-look=retro]'); await page.click('#lightOver');
-  await page.waitForSelector('#ask[open]'); assert.ok((await text('#askText')).includes('masz kopie')); await page.click('#askNo');
-  assert.ok(await at(() => !L.wait && window.calls.filter(c => c.method === 'approve').length === 1)); await key('Escape');
+  // nadpisanie kopii: jej oryginał jest osobnym plikiem, a „Zapisz jako kopię” w pytaniu naprawdę zapisuje kopię
+  await show(1); await key('b'); await page.waitForFunction(() => L); assert.ok(await page.locator('#keptCard').isHidden());
+  await page.click('[data-look=retro]'); await page.click('#lightOver'); await page.waitForSelector('#overBox[open]');
+  assert.ok((await text('#overKept')).includes('A.JPG') && (await page.locator('#overFrom').getAttribute('src')).includes('/rothumb/'));
+  await page.click('#overCopy'); await page.waitForFunction(() => L.said.includes('test zapisu')); assert.equal((await last('approve')).over, false); await key('Escape');
+  // nadpisane zdjęcie ma w Korekcie kartę z powrotem do oryginału
+  await at(() => { window.hiddenId = 1; S.recipes.clear(); });
+  for (const [w, h] of [[900, 600], [1440, 900]]) {
+    await page.setViewportSize({ width: w, height: h }); await show(1); await page.waitForSelector('.tag.again'); assert.equal(await text('.tag.again'), 'Nadpisane');
+    await key('b'); await page.waitForFunction(() => L); assert.ok(await page.locator('#keptBack').isVisible()); await shot('nadpisane-' + w);
+    await page.click('[data-look=film]'); await page.click('#lightOver'); await page.waitForSelector('#overBox[open]'); await shot('nadpisz-' + w);
+    const fits = id => at(id => { const e = $(id), r = e.getBoundingClientRect(); return r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1; }, id);
+    assert.ok(await fits('overBox'), 'okno nadpisania ' + w); await page.click('#overNo'); await page.waitForFunction(() => !L.wait);
+    await page.click('#keptBack'); await shot('przywroc-' + w); assert.ok(await fits('backBox'), 'okno przywracania ' + w);
+    assert.equal(await page.locator('[data-way=keep]').getAttribute('aria-checked'), 'true');
+    await key('Escape'); assert.ok(await page.locator('#backBox').isHidden() && await page.locator('#light').isVisible()); await key('Escape'); await page.waitForFunction(() => !L);
+  }
+  await key('b'); await page.waitForFunction(() => L); await page.click('#keptBack'); await page.click('[data-way=drop]'); await page.click('[data-way=keep]'); await page.click('#backYes');
+  await page.waitForFunction(() => document.querySelector('#message').textContent.includes('Przywrócono oryginał A_korekta. Poprzedni wygląd jest w pliku A_korekta2.JPG'));
+  assert.deepEqual([await last('original_back'), await at(() => [S.shots.length, S.shots[1].jpg.size, S.shots[1].recipe, S.cur, !!L])], [{ turn: 1, id: 1, keep: true }, [4, 7e6, false, 1, false]]);
+  await at(() => { S.shots.pop(); S.shots[1].recipe = true; S.recipes.clear(); });
+  // usunięcie oryginału, z którego są kopie
   await at(() => { S.marks = { 'A.JPG': 'drop' }; confirmPurge(); }); await page.waitForSelector('#copiesNote:not([hidden])');
   assert.equal(await text('#copiesNote'), 'Z jednego z tych zdjęć masz kopie. Zostaną, ale nie zmienisz już w nich suwaków.'); await shot('usuwanie-kopie'); await key('Escape');
   // poprawka kopii po ponownym otwarciu katalogu, a potem bez oryginału

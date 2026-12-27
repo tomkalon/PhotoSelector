@@ -50,6 +50,10 @@ istniejącego. Domyślnie zdjęcia są przenoszone, można też wybrać kopiowan
 - Oznaczenia, oceny i serduszka idą za zdjęciem.
 - **Cofnij** przywraca zdjęcia na dawne miejsca, a kopie przenosi do Kosza. Działa do zamknięcia komunikatu.
 
+**Inne miejsce** kopiuje zdjęcia do dowolnego folderu na komputerze albo na pendrivie. Folder wybierasz w okienku Windows,
+a ostatnio używane są pod ręką. To zawsze jest kopia: zdjęcia zostają też w bibliotece, a oznaczenia i oceny nie idą za nimi.
+Plik, który już tam jest, program pomija.
+
 **Katalog główny** w ustawieniach to folder, w którym domyślnie powstają nowe sesje, także z aparatu i telefonu. Trafia też na listę
 folderów biblioteki. Przy każdej sesji można nadal wybrać inne miejsce.
 
@@ -222,6 +226,18 @@ dysku zostają na liście. **Przywróć ostatnio usunięte** działa do zamknię
 Przycisk jest na scenie sesji pod **Więcej**, na jej karcie na osi czasu i nad jej zdjęciami w widoku **Wszystkie zdjęcia**. Najpierw pojawia się pytanie z liczbą
 i rozmiarem plików. RAW-y zdjęć „Do edycji” i RAW-y bez JPG zostają zawsze. **Przywróć** cofa ostatnie usunięcie.
 
+### Usuwanie oryginałów
+
+**Usuń oryginały…** jest pod **Więcej** na ekranie sesji. Lista pokazuje każdy oryginał i to, co po nim zostanie:
+
+- **Mają gotową wersję**: zostaje zapisana kopia albo nadpisane zdjęcie.
+- **Mają tylko zapisane ustawienia**: program najpierw zapisze zdjęcie z poprawkami jako gotowy plik, a dopiero potem usunie oryginał.
+  Gdy zapis się nie uda, oryginał zostaje.
+- **Bez innej wersji**: po usunięciu nie zostanie nic, dlatego trzeba je zaznaczyć osobno.
+
+Na początku nic nie jest zaznaczone. Oryginały trafiają do Kosza Windows, a RAW-y zostają. **Przywróć** cofa ostatnie
+usunięcie do zamknięcia programu. Bez oryginału poprawiasz dalej sam gotowy plik.
+
 ### Usuwanie całej sesji
 
 **Usuń sesję** jest obok **Usuń RAW-y** i przenosi do Kosza wszystkie zdjęcia sesji: JPG-i, RAW-y, zapisane kopie i pliki XMP.
@@ -272,7 +288,7 @@ zostawia w spokoju.
 ### Kolor
 
 Pod zdjęciem jest pasek kafelków, każdy pokazany na tym właśnie zdjęciu. Przyciski obok paska wybierają, co na nim jest:
-**LUT-y** (style kolorów), **Presety**, **Efekty** albo **Tło**. Plus (**Wczytaj**) dodaje pliki LUT, efektów i presetów.
+**LUT-y** (style kolorów), **Presety**, **Efekty** albo **Tło**. Mały plus z prawej (**Wczytaj albo zapisz**) dodaje pliki LUT, efektów i presetów i zapisuje własne.
 Podobne barwy są obok siebie, a kafelki można ułożyć po swojemu przeciąganiem.
 
 Kafelki leżą w **folderach**: belka z nazwą jest nad tym, co do folderu należy. Kliknięcie belki zwija folder do jednego
@@ -281,7 +297,7 @@ i przycisk **Nowy folder** otwierają okno, w którym zaznacza się zawartość.
 Przyciski z prawej włączają i wyłączają widok folderów oraz zmieniają wysokość paska. Program pamięta cały ten układ
 i ostatnio otwartą półkę, a **Przywróć domyślne** nie rusza folderów.
 
-Gotowe style to Ciepły, Retro, Klisza, Negatyw 90 (szmaragdowa zieleń i twardy kontrast), Portret, Wyrazisty, Chłodny, Wyblakły i trzy czarno-białe: Czarno-biały (jasna skóra), Monochrom (czysta szarość) i Srebrny (głęboka czerń i miękkie światła). **Wczytaj** dodaje własne style z plików `.cube`, takich jak w DaVinci Resolve, Photoshopie
+Gotowe style to Ciepły, Retro, Klisza, Negatyw 90 (szmaragdowa zieleń i twardy kontrast), Portret, Wyrazisty, Chłodny, Wyblakły i trzy czarno-białe: Czarno-biały (jasna skóra), Monochrom (czysta szarość) i Srebrny (głęboka czerń i miękkie światła). **Wczytaj z plików** pod plusem dodaje własne style z plików `.cube`, takich jak w DaVinci Resolve, Photoshopie
 czy LightCraft. Program kopiuje je do swoich danych, więc plik źródłowy nie musi zostać na miejscu, a kopia danych
 z ustawień też je obejmuje. Krzyżyk na kafelku usuwa wczytany styl do Kosza, a **Cofnij**
 u góry zdjęcia (Ctrl+Z) przez kilka sekund pozwala go przywrócić. Wybieraj LUT-y do zwykłych zdjęć
@@ -340,6 +356,10 @@ Układ zagięć, wykruszeń, plam i kurzu jest losowy: każde zdjęcie ma własn
 Tak robi się na przykład stare zdjęcie z ramką na starej kartce. Kliknięcie numeru wybiera, które efekty zmieniasz,
 **Zamień kolejność** przestawia oba numery, a krzyżyk zdejmuje jeden z nich. Więcej niż dwóch poziomów nie ma.
 
+Po zmianie suwaków przy włączonym presecie pojawia się napis **Zmieniony**. **Zapisz zmiany w presecie** poprawia go od razu
+i można to cofnąć, a **Cofnij zmiany** wraca do zapisanego wyglądu. Wbudowanych presetów nie da się zmienić, więc zapisują się
+jako Twoje. **Kopiuj…** robi kopię pod nową nazwą, w wybranym folderze na półce, a na życzenie także jako plik na dysku.
+
 ### Tło
 
 **Tło** kładzie zdjęcie, razem z jego ramką i efektami, na kartce: białej, kremowej, z zeszytu, z kartonu albo z czarnego
@@ -376,7 +396,7 @@ nie pokazuje, nie ocenia i nie dodaje do biblioteki.
 
 ### Kopiowanie zdjęć
 
-**Więcej**, a potem **Kopiuj zdjęcia…** na ekranie sesji kopiuje wybrane zdjęcia do folderu albo do schowka. Ze schowka wkleisz je
+**Więcej**, a potem **Kopiuj zdjęcia…** na ekranie sesji kopiuje wybrane zdjęcia do folderu, w dowolne miejsce na komputerze albo do schowka. Ze schowka wkleisz je
 (Ctrl+V) w przeglądarce, w poczcie albo w folderze. Do schowka trafiają w pełnym rozmiarze albo z dłuższym bokiem 2048 px,
 a zdjęcia z przezroczystymi miejscami jako JPG, WebP albo PNG.
 
@@ -392,8 +412,12 @@ Do wyboru są:
 
 - **Zostaw jako ustawienia** niczego nie zmienia na dysku.
 - **Zapisz jako kopie** zapisuje zaznaczone zdjęcia w nowych plikach, a oryginałów nie zmienia.
-- **Nadpisz oryginały** zastępuje zaznaczone JPG-i po potwierdzeniu, a poprzednie wersje trafiają do Kosza Windows. Oznaczenia
-  i pary z RAW-ami zostają. Na dyskach bez Kosza działa tylko zapis kopii.
+- **Nadpisz oryginały** zastępuje zaznaczone JPG-i po potwierdzeniu. Oznaczenia i pary z RAW-ami zostają, a oryginał
+  chowa się w ukrytym folderze `.photoselector-oryginaly` obok zdjęć i nie widać go w bibliotece. Dzięki temu suwaki dalej działają,
+  a jakość nie spada przy następnych zmianach.
+
+**Przywróć oryginał** w Korekcie nadpisanego zdjęcia przywraca plik sprzed zmian. Obecną wersję możesz zachować obok jako kopię
+albo przenieść do Kosza Windows. Ukryte oryginały zajmują miejsce na dysku. Niepotrzebne usuniesz przez **Usuń oryginały…** pod **Więcej**.
 
 **Cofnij poprawkę** przy zdjęciu i **Usuń wszystkie** wracają do wyglądu z pliku.
 
@@ -416,6 +440,9 @@ Trzy przyciski są na stronie **Wszystkie** w selekcji. Każdy pokazuje od razu 
 te, których nie chcesz zmieniać, a potem zapisuje poprawki w ustawieniach zdjęć. **Wyzeruj** wraca do ustawień
 początkowych okna, a przycisk **z zaznaczonych** na dole zdejmuje to, co dodano wcześniej.
 
+**Wybrane** są na początku puste i pokazują każdy plik: zaznaczasz tylko te, które chcesz zmienić.
+**Cała sesja** od razu zaznacza wszystkie zdjęcia, a Ty odznaczasz wyjątki. Przy znaku wodnym omija te, które mają już znak.
+
 ### Dopasuj do wzoru
 
 Wybierz zdjęcie, które wygląda tak, jak chcesz. Pozostałe dostaną podobną jasność, barwę światła, kontrast i styl.
@@ -434,8 +461,9 @@ takiego kadru, zostaje bez zmian.
 
 Znak dodasz do wielu zdjęć albo do jednego (**W** na dużym zdjęciu). **Wczytaj logo** przyjmuje PNG, SVG, WebP i JPG,
 a **Wpisz podpis** robi znak z tekstu. Znak przesuwasz na zdjęciu, a wielkość zmieniasz, ciągnąc za jego róg albo suwakiem.
-Zdjęcia, które mają już znak, są przy wielu zdjęciach odznaczone, więc nic się na nich nie zmieni bez Twojej zgody.
-Poznasz je też po ikonie pieczątki na zdjęciu. Program dopisuje przy zapisie krótki komentarz w pliku JPG, więc pamięta
+Kafelek mówi, czy zdjęcie ma już znak i co się z nim stanie. Dla takich zdjęć wybierasz **Podmień** albo **Pomiń**. Podmiana liczy
+zdjęcie od oryginału, więc dwa znaki nigdy nie leżą na sobie. Gdy oryginału nie ma, zdjęcie zostaje bez zmian. Jeśli program
+się pomylił, oznacz zdjęcie sam: **Ma znak** albo **Nie ma znaku**. Program dopisuje przy zapisie krótki komentarz w pliku JPG, więc pamięta
 o znaku także po nadpisaniu, przeniesieniu i zmianie nazwy.
 
 Są dwa miejsca na znak: **Dzienny**, na jasne tło, i **Nocny**, na ciemne. Gdy oba są zajęte, **Auto** wybiera według
@@ -546,9 +574,9 @@ przerwany. Dziennik zawiera ścieżki do zdjęć i nie jest nigdzie wysyłany.
 
 - Para to ta sama nazwa, data z EXIF (z ułamkiem sekundy) i aparat. Gdy coś się nie zgadza, pliki nie są łączone.
 - Inne kopie i obróbki tego samego ujęcia nigdy nie są usuwane razem z parą.
-- Biblioteka sama niczego nie przenosi ani nie zmienia. Pliki zmieniają miejsce tylko po użyciu **Dodaj do folderu**.
+- Biblioteka sama niczego nie przenosi ani nie zmienia. Pliki zmieniają miejsce tylko po użyciu **Dodaj do folderu**, a kopie w innym miejscu powstają tylko na Twoje polecenie.
 - **Usuń RAW-y** nie rusza RAW-a, którego JPG zmienił się lub zniknął.
-- Poprawki to ustawienia przy zdjęciu. Plik zmienia się dopiero po **Nadpisz**. Przy nadpisaniu poprzednia wersja trafia do Kosza.
+- Poprawki to ustawienia przy zdjęciu. Plik zmienia się dopiero po **Nadpisz**. Przy pierwszym nadpisaniu oryginał zostaje w ukrytym folderze obok zdjęć, a przy następnych poprzednia wersja trafia do Kosza.
 - Usuwanie odbywa się wyłącznie przez Kosz. Na dyskach bez Kosza apka odmawia.
 - Przed przeniesieniem sprawdź ścieżki w zakładce **Odrzucone**. Tu też możesz przywrócić ostatnią partię z bieżącej sesji po otwarciu odpowiedniego katalogu. Gdy plik o danej nazwie już istnieje, przywracanie zostanie zatrzymane.
 - Nowe oznaczenia uwzględniają ścieżki, rozmiary i czasy modyfikacji plików ujęcia. Dogranie RAW-a do oznaczonego JPG rozszerza oznaczenie na oba pliki. Przy starszych oznaczeniach do usunięcia, zapisanych według samej ścieżki, aplikacja pokazuje ostrzeżenie.

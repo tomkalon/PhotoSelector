@@ -2,6 +2,50 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.12.2
+
+### Oryginał zawsze zostaje
+
+Nadpisane zdjęcie ma teraz swój oryginał w ukrytym folderze obok. W Korekcie jest przycisk „Przywróć oryginał”.
+
+| Nadpisane zdjęcie | Po przywróceniu |
+| --- | --- |
+| ![Nadpisane zdjęcie](upgrades/0.12.2/nadpisane.webp) | ![Po przywróceniu](upgrades/0.12.2/przywrocone.webp) |
+
+### Nowy znak wodny zamiast drugiego
+
+Program pokazuje, które zdjęcia mają już znak, i podmienia stary na nowy. Gdy się pomyli, poprawisz go sam. „Wybrane” zaczynają się teraz bez zaznaczonych zdjęć.
+
+| Było | Jest |
+| --- | --- |
+| ![Było](upgrades/0.12.2/znak-stary.webp) | ![Jest](upgrades/0.12.2/znak-nowy.webp) |
+
+### Własne presety łatwiej zmienić
+
+Zmiany w presecie zapiszesz jednym kliknięciem i możesz to cofnąć. „Kopiuj…” robi z nich nowy preset w wybranym folderze.
+
+| Zapisz albo cofnij zmiany | Zrób kopię |
+| --- | --- |
+| ![Zapisz albo cofnij zmiany](upgrades/0.12.2/preset-zmiana.webp) | ![Zrób kopię](upgrades/0.12.2/preset-kopia.webp) |
+
+### Kopiowanie w dowolne miejsce
+
+Zdjęcia skopiujesz do każdego folderu na komputerze albo na pendrive. Program pamięta ostatnio używane miejsca.
+
+![Kopiowanie w dowolne miejsce](upgrades/0.12.2/inne-miejsce.webp)
+
+### Usuń oryginały
+
+W bibliotece, pod „Więcej” przy sesji. Lista pokazuje, co zostanie po każdym oryginale. Zapisane ustawienia najpierw stają się gotowym plikiem.
+
+![Usuń oryginały](upgrades/0.12.2/oryginaly.webp)
+
+### Porządek w Korekcie
+
+LUT-y i presety są obok siebie, pod nimi efekty i tło. Wczytywanie i zapisywanie jest pod małym plusem.
+
+![Porządek w Korekcie](upgrades/0.12.2/polki.webp)
+
 ## 0.12.1
 
 ### Efekt na efekt

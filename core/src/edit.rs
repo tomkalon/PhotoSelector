@@ -3,12 +3,14 @@ use crate::analyze;
 use crate::color::{Color, Cubes};
 use crate::crop::{self, Crop};
 use crate::effect::{self, Effects, Whole};
+use crate::kept;
 use crate::light::{self, Around, Light};
 use crate::meta;
 use crate::recipe::Recipe;
-use crate::scan::FileRef;
+use crate::scan::{self, FileRef};
 use crate::sign::Sign;
 use crate::store::{Store, write};
+use crate::transfer::rename_new;
 use crate::under::{Under, least, most};
 use crate::{lock, trashing};
 use image::{Pixel, RgbImage, RgbaImage};
@@ -155,7 +157,7 @@ impl Edit {
         )
     }
     /// Gotowy plik JPG w pełnej rozdzielczości.
-    fn render(&self, path: &Path, kit: &Kit) -> Result<Vec<u8>, String> {
+    fn render(&self, path: &Path, kit: &Kit, over: bool) -> Result<Vec<u8>, String> {
         if !meta::is_jpg(path) {
             return Err("Poprawiać można tylko JPG".into());
         }
@@ -173,7 +175,8 @@ impl Edit {
         let exif = meta::exif_for_copy(&bytes, img.width(), img.height());
         let mut out = analyze::encode_copy(&img, icc.as_deref(), exif.as_deref())?;
         under.write(&mut out);
-        if let Some(r) = path.file_name().and_then(|n| Recipe::new(&n.to_string_lossy(), &bytes, size, self)) {
+        if let Some(mut r) = path.file_name().and_then(|n| Recipe::new(&n.to_string_lossy(), &bytes, size, self)) {
+            r.over = over;
             r.write(&mut out);
         }
         // znak z poprawianego pliku zostaje na zdjęciu, więc i wiadomość o nim
@@ -218,16 +221,18 @@ impl Edit {
             (Some(_), true) if self.crop.is_none_or(|c| c == Crop::FULL) => crop::SIGN_SUFFIX,
             _ => crop::LIGHT_SUFFIX,
         };
-        crop::beside(&near.with_file_name(path.file_name().unwrap_or_default()), &self.render(path, kit)?, suffix)
+        crop::beside(&near.with_file_name(path.file_name().unwrap_or_default()), &self.render(path, kit, false)?, suffix)
     }
-    /// Zastępuje JPG poprawionym. Poprzednia wersja trafia do Kosza Windows, a gdy to niemożliwe, nic się nie zmienia.
-    pub fn overwrite(&self, root: &Path, file: &FileRef, kit: &Kit) -> Result<(), String> {
+    /// Zastępuje JPG poprawionym i zwraca miejsce, w którym jest teraz oryginał. Gdy nie da się go zachować, nic się nie zmienia.
+    pub fn overwrite(&self, root: &Path, file: &FileRef, kit: &Kit) -> Result<PathBuf, String> {
         self.overwrite_from(&root.join(&file.rel), root, file, kit)
     }
-    /// Jak `overwrite`, ale obraz powstaje ze zdjęcia `from`, na przykład z oryginału nadpisywanej kopii.
-    pub fn overwrite_from(&self, from: &Path, root: &Path, file: &FileRef, kit: &Kit) -> Result<(), String> {
+    /// Jak `overwrite`, ale obraz powstaje ze zdjęcia `from`, na przykład z oryginału nadpisywanej kopii. Wtedy ten
+    /// oryginał zostaje na miejscu, a poprzednia wersja trafia do Kosza Windows.
+    pub fn overwrite_from(&self, from: &Path, root: &Path, file: &FileRef, kit: &Kit) -> Result<PathBuf, String> {
         let path = root.join(&file.rel);
-        let data = self.render(from, kit)?;
+        let first = from == path;
+        let data = self.render(from, kit, first || kept::over(&path).is_some())?;
         // nowy plik jest w całości na dysku, zanim ruszymy stary
         let mut name = path.file_name().unwrap_or_default().to_os_string();
         name.push(".nowy");
@@ -243,19 +248,41 @@ impl Edit {
             if id(&path) != id(&ready) {
                 return Err("Nie da się zachować danych EXIF tego pliku. Zapisz go jako kopię.".into());
             }
+            if scan::stat(&path).ok() != Some((file.size, file.mtime)) {
+                return Err("Plik zmienił się lub zniknął od czasu wczytania.".into());
+            }
+            if first {
+                return kept::hide(&path);
+            }
             let _one = lock(&BIN);
             let r = trashing::to_bin(root, &[vec![file.clone()]])?;
-            r.failed.first().map_or(Ok(()), |e| Err(e.clone()))
+            r.failed.first().map_or(Ok(from.to_path_buf()), |e| Err(e.clone()))
         });
-        if let Err(e) = done {
-            let _ = std::fs::remove_file(&ready);
-            return Err(e.replace("Niczego nie usunięto.", "Zapisz zdjęcie jako kopię."));
-        }
+        let original = match done {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = std::fs::remove_file(&ready);
+                return Err(e.replace("Niczego nie usunięto.", "Zapisz zdjęcie jako kopię."));
+            }
+        };
         // miejsce jest wolne; gdyby ktoś zdążył je zająć, poprawiony plik zostaje pod nazwą tymczasową
         if path.exists() {
             return Err(format!("Plik {} pojawił się ponownie. Poprawiona wersja: {}", path.display(), ready.display()));
         }
-        std::fs::rename(&ready, &path).map_err(|e| format!("Poprzednia wersja jest w Koszu, a poprawiona w pliku {}: {e}", ready.display()))
+        if let Err(e) = rename_new(&ready, &path) {
+            // schowany oryginał wraca, więc zostaje tak, jak było
+            if first && rename_new(&original, &path).is_ok() {
+                let _ = std::fs::remove_file(&ready);
+                path.parent().into_iter().for_each(kept::tidy);
+                return Err(format!("Nie udało się zapisać zdjęcia: {e}"));
+            }
+            return Err(format!(
+                "Poprzednia wersja jest w {}, a poprawiona w pliku {}: {e}",
+                if first { original.display().to_string() } else { "Koszu".into() },
+                ready.display()
+            ));
+        }
+        Ok(original)
     }
 }
 

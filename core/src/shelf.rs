@@ -58,6 +58,16 @@ impl Shelf {
         self.write(&name, data)?;
         Ok(name)
     }
+    /// Zapisuje nowy plik, także taki sam jak inny. Zajęta nazwa dostaje numer.
+    pub(crate) fn create(&self, name: &str, data: &[u8]) -> Result<String, String> {
+        let name = name.trim();
+        if !is_name(name) {
+            return Err("Tej nazwy nie da się użyć. Nie może mieć znaków / \\ : * ? \" < > | ani kropki na końcu.".into());
+        }
+        let name = self.free(name);
+        self.write(&name, data)?;
+        Ok(name)
+    }
     /// Przenosi plik do Kosza Windows. Do zamknięcia programu ostatnie usunięcie da się cofnąć.
     pub(crate) fn remove(&self, name: &str) -> Result<(), String> {
         let path = self.path(name)?;

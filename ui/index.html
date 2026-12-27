@@ -109,11 +109,12 @@
   <div id="lightLeft"><div id="lightArea"><img id="lightPhoto" alt="Podgląd poprawionego zdjęcia" draggable="false"><img id="lightExact" alt="" draggable="false" hidden><span id="lightTag" class="tag" hidden>Oryginał</span>
     <div id="lutGone" role="status"><div class="panel" hidden><span></span><button id="lutUndo" class="soft" title="Ctrl+Z">Cofnij</button></div></div>
     <div id="lightZoom" class="seg" role="group" aria-label="Powiększenie"><button data-scale="0" title="Całe zdjęcie">Całe</button><button data-scale="1" title="Prawdziwe punkty zdjęcia. To samo daje kliknięcie w zdjęcie"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16.500 16.500 21 21M11 8v6M8 11h6"/></svg><span>100%</span></button><button data-scale="2" title="Dwa razy większe">200%</button><button data-scale="4" title="Cztery razy większe, na ekran o dużej rozdzielczości">400%</button></div></div>
-  <div id="looks" class="panel" role="group" aria-label="Style, efekty, tło i presety" hidden><div id="lookTiles"></div><div id="lookKinds" role="group" aria-label="Co wybierasz"></div><div id="lookView" role="group" aria-label="Układ paska"></div><input id="cardFile" type="file" accept="image/*" hidden></div></div>
+  <div id="looks" class="panel" role="group" aria-label="Style, efekty, tło i presety" hidden><div id="lookTiles"></div><div id="lookKinds" role="group" aria-label="Co wybierasz"></div><div id="lookView" role="group" aria-label="Układ paska"></div><div id="addMenu" class="panel" role="group" aria-label="Wczytaj albo zapisz" hidden></div><input id="cardFile" type="file" accept="image/*" hidden></div></div>
   <aside class="panel">
     <div id="lightTop"><div><h2>Korekta</h2><p id="lightName" class="dim"></p></div><div id="steps" role="group" aria-label="Historia zmian"><button id="stepUndo" aria-label="Cofnij"></button><button id="stepRedo" aria-label="Ponów"></button><button id="pastOpen" title="Wszystkie zmiany tego zdjęcia"><span>Historia</span><b id="pastCount"></b></button></div></div>
+    <div id="keptCard" hidden><img id="keptPic" alt="Oryginał"><p><b>Zdjęcie nadpisane</b><span>Oryginał jest zachowany.</span></p><button id="keptBack">Przywróć oryginał</button></div>
     <div id="lightTabs" class="seg" role="group" aria-label="Co poprawiasz"><button data-tab="light">Światło</button><button data-tab="color">Kolor</button></div>
-    <div id="colorWhy" data-part="color"><div id="layers" role="group" aria-label="Kolejność nakładania" hidden></div><h3 id="colorPick"></h3><p id="colorAbout" class="dim" role="status"></p></div>
+    <div id="colorWhy" data-part="color"><div id="layers" role="group" aria-label="Kolejność nakładania" hidden></div><div class="picked"><h3 id="colorPick"></h3><span id="colorNew" hidden>Zmieniony</span></div><p id="colorAbout" class="dim" role="status"></p></div>
     <div class="twin"><button id="lightAuto" class="soft" title="Dobierz ustawienia do zdjęcia (A)">Auto</button><span class="split"><button id="lightZero"></button><button id="zeroOpen" class="arrow" aria-expanded="false" aria-controls="zeroMenu" aria-label="Więcej powrotów" title="Więcej powrotów"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></svg></button></span><div id="zeroMenu" class="panel" role="group" aria-label="Do czego wrócić" hidden></div></div>
     <p id="lightSaid" role="status" data-part="light"></p>
     <div data-part="light">
@@ -133,7 +134,7 @@
     <button id="lightHold" class="soft" title="Przytrzymaj przycisk albo spację">Przytrzymaj, aby zobaczyć oryginał</button>
     <div class="last"><p id="lightNote" class="dim">„Zapisz ustawienia” zapamiętuje korektę przy zdjęciu i nie zmienia pliku. Kopię lub nadpisanie możesz zrobić później w „Poprawki”.</p>
       <div class="twin lead2"><button id="lightCancel" class="soft" title="Zamknij bez zmian (Esc)">Anuluj</button><button id="lightKeep" class="main" title="Zapamiętaj korektę przy zdjęciu, bez zmiany pliku (Enter)">Zapisz ustawienia</button></div>
-      <div class="twin"><span class="split"><button id="lightCopy" title="Zapisz od razu osobny plik obok oryginału">Zapisz kopię</button><button id="webOpen" class="arrow" aria-expanded="false" aria-controls="webMenu" aria-label="Zapisz jako WebP albo PNG" title="Zapisz jako WebP albo PNG z przezroczystym tłem"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 14l5-5 5 5"/></svg></button></span><button id="lightOver" class="soft" title="Poprzednia wersja trafi do Kosza Windows. RAW się nie zmieni.">Nadpisz JPG</button></div>
+      <div class="twin"><span class="split"><button id="lightCopy" title="Zapisz od razu osobny plik obok oryginału">Zapisz kopię</button><button id="webOpen" class="arrow" aria-expanded="false" aria-controls="webMenu" aria-label="Zapisz jako WebP albo PNG" title="Zapisz jako WebP albo PNG z przezroczystym tłem"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 14l5-5 5 5"/></svg></button></span><button id="lightOver" class="soft" title="Oryginał zostanie w ukrytym folderze. RAW się nie zmieni.">Nadpisz JPG</button></div>
       <div id="webSaid" role="status" hidden><span></span><button id="webShow" class="soft">Pokaż plik</button></div>
       <div id="webMenu" class="panel" role="group" aria-label="Plik na stronę internetową" hidden><h3>Plik na stronę internetową</h3><p id="webNote" class="dim"></p>
         <div class="seg" role="group" aria-label="Dłuższy bok"><button data-side="0">Pełny</button><button data-side="2560">2560 px</button><button data-side="1600">1600 px</button></div>
@@ -149,6 +150,18 @@
   <p class="dim">Pliki z listy trafią do Kosza systemu Windows.</p>
   <p id="copiesNote" class="note" role="status" hidden></p>
   <div class="actions"><button id="cancel" class="soft" autofocus>Anuluj</button><button id="confirmPurge" class="warn">Przenieś do Kosza</button></div>
+</dialog>
+<dialog id="overBox" aria-labelledby="overTitle">
+  <h2 id="overTitle">Nadpisać ten JPG?</h2>
+  <div class="befores"><figure><span class="stay">Zostaje</span><img id="overFrom" alt="Zdjęcie bez zmian"><figcaption><b>Oryginał</b><small id="overKept"></small></figcaption></figure><figure><img id="overTo" alt="Zdjęcie po korekcie"><figcaption><b>Po nadpisaniu</b><small>To zobaczysz w sesji i w bibliotece</small></figcaption></figure></div>
+  <p id="overText"></p>
+  <div class="actions"><button id="overNo" class="soft" autofocus>Anuluj</button><button id="overCopy" class="soft">Zapisz jako kopię</button><button id="overYes" class="main">Nadpisz JPG</button></div>
+</dialog>
+<dialog id="backBox" aria-labelledby="backTitle">
+  <h2 id="backTitle">Przywrócić oryginał?</h2>
+  <p>Wróci plik sprzed nadpisania. Oznaczenie i miejsce w sesji się nie zmienią.</p>
+  <div id="backWays" role="radiogroup" aria-label="Co zrobić z obecną wersją"><button role="radio" data-way="keep"><i></i><span><b>Zachowaj też obecną wersję</b><small>Zostanie obok jako kopia „korekta”.</small></span></button><button role="radio" data-way="drop"><i></i><span><b>Usuń obecną wersję</b><small>Trafi do Kosza Windows.</small></span></button></div>
+  <div class="actions"><button id="backNo" class="soft">Anuluj</button><button id="backYes" class="main">Przywróć oryginał</button></div>
 </dialog>
 <dialog id="ask" aria-labelledby="askTitle">
   <h2 id="askTitle"></h2>
@@ -177,12 +190,28 @@
   <div id="folderAll" role="group" aria-label="Zawartość folderu"></div>
   <div class="actions"><button id="folderDrop" class="soft" title="Kafelki zostaną w pasku">Usuń folder</button><button id="folderNo" class="soft">Anuluj</button><button id="folderYes" class="main">Zapisz folder</button></div>
 </dialog>
+<dialog id="copyBox" aria-labelledby="copyTitle">
+  <h2 id="copyTitle">Kopiuj preset</h2>
+  <div class="head"><img id="copyPic" alt=""><label class="fld"><span>Nazwa kopii</span><input id="copyName" type="text" maxlength="60" spellcheck="false"></label></div>
+  <div class="fld"><span>Do folderu</span><div id="copyFolders" role="group" aria-label="Do folderu"></div></div>
+  <label class="fld" id="copyNew" hidden><span>Nazwa nowego folderu</span><input id="copyFolder" type="text" maxlength="40" spellcheck="false" placeholder="Np. Moje wyjazdy"></label>
+  <p class="dim">Kopia jest osobnym presetem. Zmienisz ją bez ruszania pierwszego.</p>
+  <p id="copySaid" role="status"></p>
+  <div class="actions"><button id="copyFile" class="soft" title="Plik możesz komuś wysłać">Zapisz też plik na dysku…</button><button id="copyNo" class="soft">Anuluj</button><button id="copyYes" class="main">Kopiuj</button></div>
+</dialog>
 <dialog id="look" tabindex="-1" aria-label="Zdjęcie">
   <div class="view"></div>
   <div class="top"></div>
   <button class="bar round" data-l="prev" aria-label="Poprzednie zdjęcie" title="Poprzednie (←)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9.500 6l6 6-6 6"/></svg></button>
   <button class="bar round" data-l="next" aria-label="Następne zdjęcie" title="Następne (→)"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9.500 6l6 6-6 6"/></svg></button>
   <button class="main" data-l="enter" title="Otwórz sesję od tego zdjęcia (Enter)">Otwórz w selekcji<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+</dialog>
+<dialog id="spare" aria-labelledby="spareTitle">
+  <div class="ends"><div><h2 id="spareTitle">Usuń oryginały</h2><p id="spareOf" class="dim" role="status"></p></div><button id="spareAll" class="soft">Zaznacz wszystkie</button><button id="spareNone" class="soft">Odznacz wszystkie</button></div>
+  <div id="spareList"></div>
+  <p id="spareHot" class="note" hidden></p>
+  <p>Gotowych zdjęć nie cofniesz już suwakami ani nie zdejmiesz z nich znaku. RAW-y zostają. Oryginały trafią do Kosza Windows, a po przywróceniu wszystko znów zadziała.</p>
+  <div class="actions"><button id="spareNo" class="soft">Anuluj</button><button id="spareYes" class="warn"></button></div>
 </dialog>
 <dialog id="covers" aria-labelledby="coversTitle">
   <div class="ends"><div><h2 id="coversTitle">Wybierz okładkę</h2><p id="coversOf" class="dim"></p></div><button id="coversAuto" class="soft">Dobieraj automatycznie</button><button id="coversClose" class="soft">Zamknij</button></div>
@@ -199,11 +228,12 @@
   <div class="pics"></div>
   <div class="form">
     <h2 id="intoTitle">Dodaj do folderu</h2>
-    <div class="lseg" role="group" aria-label="Dokąd"><button id="intoNew">Nowy folder</button><button id="intoOld">Istniejący folder</button></div>
+    <div class="lseg" role="group" aria-label="Dokąd"><button id="intoNew">Nowy folder</button><button id="intoOld">Istniejący folder</button><button id="intoAway" title="Dowolny folder na komputerze albo pendrive">Inne miejsce</button></div>
     <div class="part" id="intoFresh"><label class="fld"><span>Nazwa folderu</span><input id="intoName" type="text" maxlength="120" spellcheck="false" placeholder="Np. Wyjazd nad morze"></label>
       <div class="fld grow"><span>Gdzie</span><div class="pickl" id="intoPlaces" role="group" aria-label="Gdzie"></div></div><p id="intoPath"></p></div>
     <div class="part" id="intoThere" hidden><div class="fld grow"><span>Folder</span><div class="pickl tall" id="intoTargets" role="group" aria-label="Folder"></div></div></div>
-    <div class="lseg" role="group" aria-label="Przenieś czy kopiuj"><button id="intoMove">Przenieś</button><button id="intoCopy">Kopiuj</button></div>
+    <div class="part" id="intoOut" hidden><div class="fld" id="intoSpot"></div><button id="intoPick" class="soft"></button><div class="fld grow" id="intoLast"></div></div>
+    <div class="lseg" id="intoWay" role="group" aria-label="Przenieś czy kopiuj"><button id="intoMove">Przenieś</button><button id="intoCopy">Kopiuj</button></div>
     <p id="intoSaid" role="status"></p>
     <div class="end"><button id="intoCancel" class="soft">Anuluj</button><button id="intoGo" class="main"></button></div>
   </div>
@@ -225,6 +255,7 @@
 <script src="folders.js"></script>
 <script src="zoom.js"></script>
 <script src="past.js"></script>
+<script src="originals.js"></script>
 <script src="edits.js"></script>
 <script src="many.js"></script>
 <script src="import.js"></script>
