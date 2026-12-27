@@ -1284,7 +1284,7 @@ async function news(page, { open, key, text }) {
     await page.setViewportSize({ width: w, height: h });
     await page.waitForFunction(() => [...document.querySelectorAll('#newsBox img')].every(i => i.complete && i.naturalWidth));
     if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: `target/nowosci-${w}.png` });
-    assert.ok(await page.evaluate(() => { const r = $('newsBox').getBoundingClientRect(), b = $('newsClose').getBoundingClientRect(), a = $('newsAll'); return r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && b.bottom <= r.bottom && a.scrollHeight > a.clientHeight && a.scrollWidth <= a.clientWidth; }), 'co nowego ' + w);
+    assert.ok(await page.evaluate(() => { const r = $('newsBox').getBoundingClientRect(), b = $('newsClose').getBoundingClientRect(), a = $('newsAll'); a.scrollTop = 1e6; const end = a.lastElementChild.getBoundingClientRect().bottom <= a.getBoundingClientRect().bottom + 1; a.scrollTop = 0; return end && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && b.bottom <= r.bottom && a.scrollWidth <= a.clientWidth; }), 'co nowego ' + w);
   }
   assert.ok((await text('#newsTitle')).includes('Co nowego w '));
   await key('Escape'); assert.equal(await seen(), false);

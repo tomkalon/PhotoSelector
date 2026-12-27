@@ -181,6 +181,14 @@ async function start(browser, kind, size = { width: 1440, height: 900 }) {
     end: async () => { assert.deepEqual(errors, []); await page.close(); } };
 }
 const go = name => `#library [data-a="${name}"]`;
+/** Napisy w otwartym menu nie są ucięte, a samo menu mieści się w oknie. */
+async function menuFits(page, name) {
+  const bad = await page.locator('#library .pop').evaluate(e => {
+    const r = e.getBoundingClientRect(), cut = [...e.querySelectorAll('.opt')].filter(b => b.scrollWidth > b.clientWidth + 1).map(b => b.textContent);
+    return [...cut, ...e.scrollWidth > e.clientWidth + 1 ? ['przewija się w bok'] : [], ...r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight ? [`poza oknem: ${[r.left, r.top, r.right, r.bottom].map(Math.round)}`] : []];
+  });
+  assert.deepEqual(bad, [], `menu ${name} przy ${JSON.stringify(page.viewportSize())}`);
+}
 
 /** Sesje, wejście do selekcji i powrót, filtry, kolejność, układy i ulubione. */
 async function browse(browser) {
@@ -216,14 +224,14 @@ async function browse(browser) {
   await page.click('#library .stage .heart');
   assert.deepEqual((await calls('library_star')).at(-1), { id: 100000, on: true });
   await page.click(go('menu:sort'));
-  await shot('kolejnosc');
+  await shot('kolejnosc'); await menuFits(page, 'kolejności');
   await page.click(go('sort:name'));
   assert.deepEqual((await page.locator('#library .t b').allTextContents()).slice(0, 3), ['Ania i Marek', 'Bieszczady', 'Gdańsk nocą']);
   await page.click(go('menu:sort')); await page.click(go('way:1'));
   assert.ok((await page.locator('#library .t b').first().textContent()).startsWith('Zima'));
   await page.click(go('menu:sort')); await page.click(go('sort:date'));
   // filtry: włączony widać i da się wyłączyć jednym kliknięciem
-  await page.click(go('menu:cam')); await page.click(go('filter:cam:NIKON Z5_2'));
+  await page.click(go('menu:cam')); await menuFits(page, 'aparatów'); await page.click(go('filter:cam:NIKON Z5_2'));
   assert.equal(await page.locator('#library .t').count(), 3);
   await page.click(go('filter:open:1'));
   assert.equal(await page.locator('#library .t').count(), 2);
@@ -231,6 +239,10 @@ async function browse(browser) {
   await page.click(go('wipe'));
   assert.equal(await page.locator('#library .t').count(), 8);
   await page.click(go('menu:more')); await shot('wiecej');
+  // długie nazwy obiektywów nie wchodzą na sąsiednią kolumnę
+  await at(() => { window.lenses = B.lenses; B.lenses = ['NIKKOR Z 24-120mm f/4 S', 'XF100-400mmF4.5-5.6 R LM OIS WR']; renderLib(); });
+  for (const width of [1440, 1000]) { await page.setViewportSize({ width, height: 900 }); await menuFits(page, 'filtrów'); }
+  await page.setViewportSize({ width: 1440, height: 900 }); await at(() => { B.lenses = window.lenses; renderLib(); });
   await page.click(go('filter:date:2025-'));
   assert.equal(await page.locator('#library .t').count(), 2);
   await page.click(go('filter:open:1')); await page.click(go('menu:mark')); await page.click(go('filter:mark:edit')); await page.click(go('menu:cam')); await page.click(go('filter:cam:X-S20'));
@@ -1033,7 +1045,7 @@ async function versions(browser) {
   assert.deepEqual([await page.locator('.kinplate').count(), await page.locator('.ph.pile').count()], [2, 0]);
   // tylko oryginały albo tylko korekty: znacznik zostaje na pasku, a liczby zgadzają się z listą
   const everything = await at(() => B.photos.map(p => p.name)), copies = everything.filter(n => /_(kadr|korekta|znak)/.test(n)), before = await rows();
-  await page.click('[data-a="menu:versions"]');
+  await page.click('[data-a="menu:versions"]'); await menuFits(page, 'wersji');
   assert.deepEqual(await page.locator('#library .pop [data-a*=kind] em, #library .pop [data-a^="only:"] em').allTextContents(), [everything.length, everything.length - copies.length, copies.length].map(String));
   await key('Escape');
   const listed = () => at(() => B.line.map(p => p.name).sort());
@@ -1349,6 +1361,10 @@ async function ai(browser) {
 
   // zadanie do oceny
   await page.click('[data-a="menu:stage"]'); await shot('ai-menu');
+  // najdłuższe menu: są już wyniki wszystkich trzech zadań
+  await at(() => { window.jobs = AI.state.jobs; AI.state.jobs = ['ocena', 'wybor', 'przerobka'].map((kind, i) => ({ id: 'm' + i, kind, sid: 100000, ready: 128, total: 128 })); renderLib(); });
+  for (const [width, height] of [[1440, 900], [1920, 1080], [1280, 720], [1000, 640]]) { await page.setViewportSize({ width, height }); await menuFits(page, 'sesji'); await shot('ai-menu-' + width); }
+  await page.setViewportSize({ width: 1440, height: 900 }); await at(() => { AI.state.jobs = window.jobs; renderLib(); });
   await page.click('[data-a^="airate"]');
   await page.locator('#aiTask .rules b').first().waitFor();
   assert.ok((await text('#aiFoot')).includes('35% limitu 5 godzin'));
@@ -1435,9 +1451,12 @@ async function ai(browser) {
   const w = (await last('ai_prepare')).order;
   assert.deepEqual([w.kind, w.tasks, w.words], ['przerobka', { style: true, light: false, crop: true }, 'Jednolite retro, jak ze starego filmu.']);
   await page.click('#aiGo');
+  // podglądy powstają tylko dla wierszy, które widać, a nie dla wszystkich 20 zdjęć (40 obrazów)
+  const viewed = (await calls('ai_view')).length, visible = () => at(() => { const end = $('aiPage').querySelector('main').getBoundingClientRect().bottom + 300; return [...document.querySelectorAll('#aiPage [data-view]')].filter(i => i.getBoundingClientRect().top < end).length; });
   await at(() => { const j = AIF.jobs[0]; AIF.rows[j.id] = j.ids.slice(0, 20).map((id, i) => ({ nr: i + 1, id, name: 'DSCF' + id, crop: i === 2, plain: false, reason: ['Pasuje do reszty serii.', 'Brzeg ginął w czerni.'][i % 2], edit: { light: { exposure: i % 3 ? 0 : .4, highlights: i % 4 ? 0 : -.3, shadows: 0 }, color: { style: 'retro', power: 1, warm: 0, contrast: i % 5 ? 0 : .08, saturation: 0 } } })); return loadAi().then(() => openJob(j.id)); });
-  await page.waitForFunction(() => document.querySelectorAll('#aiPage img[src^=blob]').length >= 8);
-  assert.ok((await calls('ai_view')).length < 40);
+  const seen = await visible(); assert.ok(seen >= 8 && seen < 40, String(seen));
+  await page.waitForFunction(n => document.querySelectorAll('#aiPage img[src^=blob]').length >= n, seen); await page.waitForTimeout(200);
+  assert.equal((await calls('ai_view')).length - viewed, seen);
   assert.ok((await text('#aiPage h1')).includes('jednolite retro'));
   await page.locator('#aiPage .deal').nth(1).click(); assert.ok((await text('#aiPage [data-p=save]')).includes('19'));
   await shot('ai-propozycje');

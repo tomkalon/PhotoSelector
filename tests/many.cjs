@@ -126,8 +126,8 @@ async function pending(browser) {
   // przy błędzie jednego zdjęcia zostaje ono na liście, a reszta jest zapisana
   await at(() => { window.broken = 3; window.slow = true; });
   await page.click('[data-fix=copies]');
-  await page.waitForFunction(() => document.querySelector('#busytext').textContent.includes('1 z 3'));
-  assert.ok(await page.locator('#busyStop').isVisible()); await shot('poprawki-zapis');
+  // napis i przycisk sprawdzane w tej samej chwili, bo na zajętym komputerze okienko zdąży zniknąć
+  await page.waitForFunction(() => document.querySelector('#busytext').textContent.includes('1 z 3') && document.querySelector('#busyStop').checkVisibility()); await shot('poprawki-zapis');
   await page.waitForFunction(() => document.querySelector('#message').textContent.includes('uszkodzony plik'));
   assert.deepEqual((await calls('approve')).at(-1).jobs.map(j => j[0]), [0, 3]);
   assert.deepEqual(await at(() => [Object.keys(S.edits), S.shots.length, S.shots.every((s, i) => s.id === i), S.view]), [['3', '4'], 9, true, 'fix']);

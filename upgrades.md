@@ -2,6 +2,24 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.13.1
+
+### Całe nazwy w menu
+
+Menu rozszerza się do najdłuższej nazwy. Wcześniej długie nazwy obiektywów w filtrach wchodziły na sąsiednią kolumnę.
+
+| Przed | Po |
+| --- | --- |
+| ![Przed](upgrades/0.13.1/menu-przed.webp) | ![Po](upgrades/0.13.1/menu-po.webp) |
+
+### Kolaż ze zdjęć, od wersji 0.13.0
+
+Zaznacz zdjęcia w bibliotece i naciśnij „Zrób kolaż”. Program sam je ułoży, a każde możesz przesunąć, obrócić i przyciąć.
+
+| Rozrzucone | Obok siebie |
+| --- | --- |
+| ![Rozrzucone](upgrades/0.13.1/kolaz-rozrzucony.webp) | ![Obok siebie](upgrades/0.13.1/kolaz-obok.webp) |
+
 ## 0.13.0
 
 ### Kolaż ze zdjęć

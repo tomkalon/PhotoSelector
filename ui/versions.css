@@ -29,7 +29,7 @@
 .verpick .opts{display:grid;gap:2px;min-width:230px}
 .verpick .opts b{padding:6px 14px 8px;font-size:13px;color:#c9ccd2}
 .verpick .opts .cut{margin-top:8px;padding-top:14px;border-top:1px solid rgba(255,255,255,.12)}
-.verpick .opt{height:44px;padding:0 14px;border-radius:14px;text-align:left;font-weight:600;white-space:nowrap}
+.verpick .opt{height:44px;min-width:max-content;padding:0 14px;border-radius:14px;text-align:left;font-weight:600;white-space:nowrap}
 .verpick .opt:hover{background:rgba(255,255,255,.1)}
 .verpick .opt[aria-pressed=true]{background:#fff;color:var(--ink)}
 .opt:has(>em){display:flex;align-items:center;justify-content:space-between;gap:28px}

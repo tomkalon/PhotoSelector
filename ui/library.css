@@ -52,7 +52,7 @@ body:not(.lib) #places{display:none}
   .opts{display:grid;align-content:start;gap:2px;min-width:176px}
   .opts b{padding:6px 14px 8px;font-size:13px;color:#c9ccd2}
   .opts .cut{margin-top:8px;padding-top:14px;border-top:1px solid rgba(255,255,255,.12)}
-  .opt{height:44px;padding:0 14px;border-radius:14px;text-align:left;font-weight:600;white-space:nowrap}
+  .opt{height:44px;min-width:max-content;padding:0 14px;border-radius:14px;text-align:left;font-weight:600;white-space:nowrap}
   .opt:hover{background:rgba(255,255,255,.1)}
   .opt[aria-pressed=true]{background:#fff;color:var(--ink)}
   .opt.pic{display:flex;align-items:center;gap:12px;padding-right:20px}
