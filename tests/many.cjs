@@ -350,7 +350,8 @@ async function signs(browser) {
   await at(() => setEdits([[1, null], [2, null]])); await page.click('[data-view=all]'); await page.click('[data-many=sign]'); await page.click('[data-scope=all]'); await ready();
   assert.deepEqual(await at(() => [[...M.on].sort(), M.cur, document.querySelector('#manyGo').textContent]), [[1, 2], await at(() => [...M.on][0]), 'Zastosuj do 2 zdjęć']);
   assert.deepEqual((await tiles()).map(t => t[1] === 'Ma już znak').filter(Boolean).length, 5);
-  assert.ok(await at(() => M.list.every(({ id }) => { const s = document.querySelector(`.mt[data-id="${id}"] img`).getAttribute('src'); return !s || s.includes('/mthumb/') === M.on.has(id); })));
+  // kafelki zmieniają obraz dopiero, gdy przeglądarka zgłosi, że je widać
+  await page.waitForFunction(() => M.list.every(({ id }) => { const s = document.querySelector(`.mt[data-id="${id}"] img`).getAttribute('src'); return !s || s.includes('/mthumb/') === M.on.has(id); }));
   assert.match(await page.textContent('#manyHint'), /^Zaznaczone: 2 z 7\. Znak pojawi się tylko na nich/); await shot('znak-kolejne');
   await page.click('#manyCancel'); await gone();
   // pojedyncze zdjęcie ze znakiem można dalej zmieniać, a po przejściu na więcej zdjęć znów jest odznaczone

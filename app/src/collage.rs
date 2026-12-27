@@ -520,7 +520,9 @@ mod tests {
         let marks = r.app.store.marks_in(&root, std::slice::from_ref(&new), &mut r.app.store.mark_files()).unwrap();
         assert_eq!(marks.get("Kolaż.jpg").and_then(|m| m.for_shot(&new)), Some(Mark::Keep));
         // własny śmieć z Kosza znika razem z próbą
-        let mine: Vec<_> = trash::os_limited::list().unwrap().into_iter().filter(|i| i.original_parent == root).collect();
+        // Kosz podaje pełne ścieżki, a folder tymczasowy bywa skrócony, jak RUNNER~1 na GitHubie
+        let home = trashing::long(&root);
+        let mine: Vec<_> = trash::os_limited::list().unwrap().into_iter().filter(|i| trashing::long(&i.original_parent) == home).collect();
         assert_eq!(mine.len(), 1);
         trash::os_limited::purge_all(mine).unwrap();
         std::fs::remove_dir_all(&r.dir).unwrap();

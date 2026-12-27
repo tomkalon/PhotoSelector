@@ -1390,8 +1390,13 @@ async function ai(browser) {
   assert.deepEqual((await calls('ai_mark')).map(c => [c.part, c.good]), [['photo', true], ['tech', false]]); assert.ok((await text('#aiPage aside')).includes('trafne: 1, nietrafne: 1'));
   await page.waitForFunction(() => [...document.querySelectorAll('#aiPage main .see img')].slice(0, 2).every(i => i.naturalWidth)); await shot('ai-oceny');
   await page.locator('#aiPage [data-mine="photo:1"]').nth(0).click(); assert.equal((await last('ai_mark')).good, null);
+  // wiersze poza ekranem nie wydłużają strony, a po przewinięciu mają swoje zdjęcia
+  const tall = () => at(() => document.querySelector('#aiPage main').scrollHeight), guess = await tall();
+  await page.addStyleTag({ content: '#aiPage.ocena .row{content-visibility:visible}' }); const real = await tall(); assert.ok(Math.abs(guess / real - 1) < .2, `${guess} zamiast ${real}`);
+  await at(() => { [...document.querySelectorAll('style')].at(-1).remove(); document.querySelector('#aiPage main').scrollTop = 1e6; });
+  await page.waitForFunction(() => /** @type {HTMLImageElement} */ ([...document.querySelectorAll('#aiPage main .see img')].at(-1)).naturalWidth);
   // widać wszystkie części albo wybrane, ale zawsze choć jedną
-  const parts = () => page.locator('#aiPage .row').first().locator('h3').allInnerTexts().then(all => all.map(t => t.split(' ')[0]));
+  const parts = () => page.locator('#aiPage .row').first().locator('h3').allTextContents().then(all => all.map(t => t.split(' ')[0]));
   assert.deepEqual(await parts(), ['Zdjęcie', 'Technika', 'Co']);
   await page.click('#aiPage [data-p="show:tech"]'); await page.click('#aiPage [data-p="show:fixes"]'); assert.deepEqual(await parts(), ['Zdjęcie']); await shot('ai-samo-zdjecie');
   await page.click('#aiPage [data-p="show:photo"]'); assert.deepEqual(await parts(), ['Zdjęcie']);
