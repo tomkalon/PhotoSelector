@@ -43,7 +43,7 @@ async function start(browser) {
       if (m === 'approve_check') return true;
       if (m === 'approve_state') return [1, 3];
       if (m === 'approve') {
-        if (window.slow) await wait(700);
+        while (window.slow) await wait(20);
         // zapis kończy się w dowolnej kolejności, a jedno zdjęcie się nie udaje
         const out = a.jobs.map(([id]) => {
           if (window.broken === id) return { id, rel: '', shot: null, error: 'uszkodzony plik' };
@@ -126,12 +126,13 @@ async function pending(browser) {
   // przy błędzie jednego zdjęcia zostaje ono na liście, a reszta jest zapisana
   await at(() => { window.broken = 3; window.slow = true; });
   await page.click('[data-fix=copies]');
-  // napis i przycisk sprawdzane w tej samej chwili, bo na zajętym komputerze okienko zdąży zniknąć
+  // zapis trwa, dopóki test nie obejrzy okienka, więc szybkość komputera nie ma znaczenia
   await page.waitForFunction(() => document.querySelector('#busytext').textContent.includes('1 z 3') && document.querySelector('#busyStop').checkVisibility()); await shot('poprawki-zapis');
+  await at(() => { window.slow = false; });
   await page.waitForFunction(() => document.querySelector('#message').textContent.includes('uszkodzony plik'));
   assert.deepEqual((await calls('approve')).at(-1).jobs.map(j => j[0]), [0, 3]);
   assert.deepEqual(await at(() => [Object.keys(S.edits), S.shots.length, S.shots.every((s, i) => s.id === i), S.view]), [['3', '4'], 9, true, 'fix']);
-  await at(() => { window.broken = null; window.slow = false; });
+  await at(() => { window.broken = null; });
   await page.locator('[data-fix=undo]').first().click();
   await page.waitForFunction(() => !S.edits[3]);
   await page.click('[data-fix=tick]');

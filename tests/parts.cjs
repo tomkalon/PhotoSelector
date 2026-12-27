@@ -35,6 +35,8 @@ exports.tellsAll = async (/** @type {import('playwright').Page} */ page, /** @ty
     const b = all.nth(i), pressed = () => page.evaluate(w => [...document.querySelectorAll(w + ' button')].map(x => x.getAttribute('aria-pressed')).join(), where), before = await pressed();
     await b.scrollIntoViewIfNeeded(); await b.hover();
     await page.waitForFunction(k => { const e = document.getElementById('about'), r = e.getBoundingClientRect(); return e.matches(':popover-open') && k.endsWith(e.textContent.slice(-30)) && r.width > 100 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }, await b.getAttribute('aria-label'));
+    // spóźnione przewinięcie nie chowa dymka, dopóki kursor stoi na „?”
+    await page.evaluate(() => document.dispatchEvent(new Event('scroll'))); assert.ok(await page.locator('#about').isVisible(), 'po przewinięciu ' + keys[i]);
     await b.click();
     assert.ok(await b.isVisible() && await page.locator('#about').isVisible(), 'kliknięte ' + keys[i]);
     assert.equal(await pressed(), before, 'kliknięte ' + keys[i]);

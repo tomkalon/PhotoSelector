@@ -34,14 +34,19 @@ function tellAbout(b) {
   // pokazany od nowa staje nad okienkiem, które otwarto w międzyczasie
   if (aboutAt) box.hidePopover();
   aboutAt = b; box.showPopover();
-  const r = b.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight, under = r.bottom + 8;
+  placeAbout();
+}
+function placeAbout() {
+  const box = $('about'), b = aboutAt, r = b.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight, under = r.bottom + 8;
   box.style.left = Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2)) + 'px';
   box.style.top = (under + h > innerHeight - 12 ? Math.max(12, r.top - 8 - h) : under) + 'px';
 }
 const aboutOf = e => e.target instanceof Element ? e.target.closest('[data-about]') : null;
 document.addEventListener('pointerover', e => tellAbout(aboutOf(e)));
-document.addEventListener('focusin', e => tellAbout(e.target.matches(':focus-visible') ? aboutOf(e) : null));
-for (const k of ['scroll', 'close', 'wheel']) document.addEventListener(k, () => tellAbout(null), { capture: true, passive: true });
+document.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) tellAbout(aboutOf(e)); });
+// przewijanie bywa zgłaszane z opóźnieniem, więc dymek idzie za swoim „?”, a znika dopiero, gdy nikt na nim nie stoi
+document.addEventListener('scroll', () => { if (aboutAt) { if (aboutAt.isConnected && aboutAt.matches(':hover,:focus-visible')) placeAbout(); else tellAbout(null); } }, { capture: true, passive: true });
+document.addEventListener('close', () => tellAbout(null), true);
 document.addEventListener('pointerleave', () => tellAbout(null));
 addEventListener('blur', () => tellAbout(null));
 addEventListener('keydown', e => { if (e.key === 'Escape') tellAbout(null); }, true);
