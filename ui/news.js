@@ -7,6 +7,7 @@ const NEWS = {
   version: '0.13.1',
   items: [
     { title: 'Całe nazwy w menu', text: 'Menu rozszerza się do najdłuższej nazwy. Wcześniej długie nazwy obiektywów w filtrach wchodziły na sąsiednią kolumnę.', pics: [['menu-przed', 'Przed'], ['menu-po', 'Po']] },
+    { title: 'Objaśnienia przy znaku wodnym', text: 'Najedź na znak zapytania, a dowiesz się, do czego służy dane ustawienie.', pics: [['znak-dwa', 'Dwa znaki'], ['znak-pod', 'Cień, obrys i tło']] },
     { title: 'Kolaż ze zdjęć, od wersji 0.13.0', text: 'Zaznacz zdjęcia w bibliotece i naciśnij „Zrób kolaż”. Program sam je ułoży, a każde możesz przesunąć, obrócić i przyciąć.', pics: [['kolaz-rozrzucony', 'Rozrzucone'], ['kolaz-obok', 'Obok siebie']] },
   ],
 };

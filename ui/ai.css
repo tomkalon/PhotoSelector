@@ -5,7 +5,7 @@
 #dev,#devParts{display:grid;gap:14px}
 #dev{h3{display:flex;align-items:center;gap:10px}.on2{padding:3px 11px;border-radius:12px;background:var(--keep);color:#0d2a1d;font-size:12px}
   >label small{display:block;font-weight:500;color:#c9ccd2;font-size:13px}
-  .fld>b{display:flex;justify-content:space-between}.fld label{min-height:0;display:inline;font-weight:inherit}.soft{width:100%}.file .soft{width:auto}
+  .fld>b{display:flex;justify-content:space-between;align-items:center}.fld>b .about{margin-right:auto}.fld label{min-height:0;display:inline;font-weight:inherit}.soft{width:100%}.file .soft{width:auto}
   .bad{color:var(--drop)}#devParts>*{padding-top:14px;border-top:1px solid rgba(255,255,255,.12)}#devParts>:is(:first-child,.soft,:nth-child(3)){padding-top:0;border:0}
   input[type=range]{height:28px;padding:0;margin:0;background:none}input[type=range]::-webkit-slider-runnable-track{background:linear-gradient(90deg,#fff calc(var(--at,0)*100%),#44464e 0)}
   #devJobs{display:grid;gap:6px;max-height:216px;overflow-y:auto;scrollbar-width:thin}

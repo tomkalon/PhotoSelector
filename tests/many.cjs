@@ -1,6 +1,6 @@
 // Poprawki do zatwierdzenia, dopasowanie do wzoru, kadrowanie wielu zdjęć i znak wodny. Atrapa zamiast programu.
 const { chromium } = require('playwright');
-const { runParts, visit, WAIT } = require('./parts.cjs');
+const { runParts, visit, tellsAll, WAIT } = require('./parts.cjs');
 const assert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
@@ -305,6 +305,7 @@ async function signs(browser) {
   const b = await box();
   near(b.w, .22 * Math.sqrt(1.5) / 1.5, .003); near(b.x, .97 * (1 - b.w), .003); near(b.y, .97 * (1 - b.h), .003);
   await shot('znak');
+  await tellsAll(page, '#many', ['sign', 'signTwo', 'signPower', 'signBack', 'signSpots', 'signWrong']);
   // przesuwanie, brzeg zdjęcia i zmiana wielkości za róg
   await page.mouse.move(b.cx, b.cy); await page.mouse.down(); await page.mouse.move(b.cx - 300, b.cy - 200, { steps: 4 }); await page.mouse.up(); await page.waitForTimeout(60);
   const c = await box(); near(c.cx, b.cx - 300, 2); near(c.cy, b.cy - 200, 2);
@@ -399,6 +400,7 @@ async function signs(browser) {
   // małe okno: główny przycisk i zdjęcie są widoczne
   await page.setViewportSize({ width: 1000, height: 640 });
   await at(() => openMany('sign')); await ready(); await shot('znak-male');
+  for (const k of ['signPower', 'signSpots']) { await page.locator(`[data-about=${k}]`).scrollIntoViewIfNeeded(); await page.hover(`[data-about=${k}]`); await page.waitForFunction(() => { const r = $('about').getBoundingClientRect(); return r.width && r.bottom <= innerHeight; }); }
   assert.ok(await at(() => { const b = document.querySelector('#manyGo').getBoundingClientRect(), p = document.querySelector('#signPhoto').getBoundingClientRect(); return b.bottom <= innerHeight && b.top >= 0 && p.height > 150; }));
   assert.deepEqual(errors, []);
   await page.close();

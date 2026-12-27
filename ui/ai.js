@@ -42,8 +42,8 @@ const jobsOf = s => aiOn() ? (AI.state?.jobs ?? []).filter(j => j.sid === s.id &
 /** Pozycje w menu „Więcej” przy sesji. */
 function aiMenu(s) {
   if (!aiOn()) return '';
-  const last = kind => jobsOf(s).find(j => j.kind === kind), row = (a, i, t) => `<button class="opt pic" data-a="${a}">${icon(i)}${t}</button>`;
-  return `<i class="line"></i>${row(`airate:${s.id}`, 'ai', 'Oceń z AI…')}${row(`aipick:${s.id}`, 'ai', 'Wybierz na sociale z AI…')}${row(`airework:${s.id}`, 'ai', 'Przerób z AI…')}${['ocena', 'wybor', 'przerobka'].map(last).filter(Boolean).map(j => row(`aiopen:${j.id}`, 'note3', `${KINDS_AI[j.kind].open}${j.kind === 'wybor' ? '' : ` (${j.ready})`}`)).join('')}`;
+  const last = kind => jobsOf(s).find(j => j.kind === kind), row = (a, i, t, tip) => { const b = `<button class="opt pic" data-a="${a}">${icon(i)}${t}</button>`; return tip ? `<span class="told">${b}${about(tip)}</span>` : b; };
+  return `<i class="line"></i>${row(`airate:${s.id}`, 'ai', 'Oceń z AI…', 'rate')}${row(`aipick:${s.id}`, 'ai', 'Wybierz na sociale z AI…', 'pick')}${row(`airework:${s.id}`, 'ai', 'Przerób z AI…', 'rework')}${['ocena', 'wybor', 'przerobka'].map(last).filter(Boolean).map(j => row(`aiopen:${j.id}`, 'note3', `${KINDS_AI[j.kind].open}${j.kind === 'wybor' ? '' : ` (${j.ready})`}`)).join('')}`;
 }
 
 /* Ustawienia */
@@ -143,20 +143,20 @@ const copyRow = (text, under, what) => `<div class="cmd">${icon('next')}<span><b
 function drawTask() {
   const t = AI.task; if (!t) return;
   const rate = t.kind === 'ocena', pick = t.kind === 'wybor', n = forAi(t).length, name = esc(t.s.name), own = AI.state.own, cmd = KINDS_AI[t.kind].cmd, many = n > 1000;
-  $('aiTaskTitle').innerHTML = `${icon('ai')}<span>${t.done ? 'Zadanie jest gotowe' : rate ? 'Przygotuj do oceny AI' : pick ? 'Wybierz na sociale' : 'Zadanie dla AI'}</span>`;
+  $('aiTaskTitle').innerHTML = `${icon('ai')}<span>${t.done ? 'Zadanie jest gotowe' : rate ? 'Przygotuj do oceny AI' : pick ? 'Wybierz na sociale' : 'Zadanie dla AI'}</span>${t.done ? '' : about(rate ? 'rate' : pick ? 'pick' : 'rework')}`;
   $('aiForm').hidden = !!t.done; $('aiDone').hidden = !t.done;
   $('aiWordsBox').hidden = rate;
   if (t.done) {
-    put($('aiDone'), `<ol><li><b>Otwórz Claude Code w folderze wymiany.</b><p class="dim">W wierszu poleceń wklej te dwa wiersze. W aplikacji Claude wybierz ten folder jako miejsce pracy.</p>${copyRow('claude', esc(AI.state.dir), 'start')}<p class="dim">Za pierwszym razem Claude zapyta, czy ufasz temu folderowi. Potwierdź, bo od tego zależy pilnowanie limitu i zdjęć. Jeśli Claude jest już tu otwarty, uruchom go od nowa, żeby wziął wybrany model.</p></li><li><b>Wpisz polecenie.</b>${copyRow(cmd, `${photosWord(t.done.n)} z sesji „${name}”`, 'cmd')}</li><li><b>Wróć tutaj.</b><p class="dim">Wyniki wczytają się same po każdej porcji. Znajdziesz je w ustawieniach oraz pod „Więcej” przy sesji.</p></li></ol>`);
+    put($('aiDone'), `<ol><li><b>Otwórz Claude Code w folderze wymiany.</b><p class="dim">W wierszu poleceń wklej te dwa wiersze. W aplikacji Claude wybierz ten folder jako miejsce pracy.</p>${copyRow('claude', esc(AI.state.dir), 'start')}<p class="dim">Za pierwszym razem Claude zapyta, czy ufasz temu folderowi. Potwierdź, bo od tego zależy pilnowanie limitu i zdjęć.</p><p class="dim"><b>Masz tu już otwartego Claude?</b> Wpisz od razu polecenie z punktu 2. Uruchom go od nowa tylko po zmianie modelu albo wysiłku.</p></li><li><b>Wpisz polecenie.</b>${copyRow(cmd, `${photosWord(t.done.n)} z sesji „${name}”`, 'cmd')}</li><li><b>Wróć tutaj.</b><p class="dim">Wyniki wczytają się same po każdej porcji. Znajdziesz je w ustawieniach oraz pod „Więcej” przy sesji.</p></li></ol>`);
   } else {
     const scopes = `<div class="fld"><b>Które zdjęcia</b>${segAi('scope', AI_SCOPES, t.scope, k => !forAi(t, k).length)}<small>${n ? `${photosWord(n)} z sesji „${name}”. Innych AI nie zobaczy.` : 'Nie ma tu takich zdjęć.'}</small></div>`;
     const file = (title, under, act, label) => `<div class="file">${icon('note3')}<span><b>${title}</b><small>${under}</small></span><button class="soft" data-do="${act}">${label}</button></div>`;
-    const how = `<div class="fld"><b>Model</b>${segAi('model', AI_MODELS, t.model)}<small>Haiku zużywa najmniej limitu. Sonnet jest dokładniejszy.</small></div><div class="fld"><b>Ile ma myśleć</b>${segAi('effort', AI_EFFORTS, t.effort)}<small>Więcej myślenia to dłuższe czekanie i więcej limitu.</small></div>`;
-    const eye = `<div class="fld"><b>Okiem jakiego fotografa</b>${segAi('eye', AI_EYES, t.eye)}<small>${AI_EYES[t.eye][1]}</small></div>`;
-    put($('aiLeft'), scopes + (pick ? `<div class="fld"><b>Ile zdjęć we wpisie</b>${segAi('count', AI_COUNTS, String(t.count))}<small>Najwyżej tyle. Gdy pasuje mniej, AI wybierze mniej.</small></div>${eye}` : rate ? eye + how + `<div class="fld"><b>Zapis w plikach</b>${file('Dziennik AI', AI.state.log === AI.state.dir ? 'W folderze wymiany' : esc(parts2(AI.state.log).slice(-2).join('\\')), 'log', 'Zmień…')}<small>Oceny i opisy, liczby programu, rady i Twoje kciuki.</small></div>`
+    const how = `<div class="fld"><b>Model${about('model')}</b>${segAi('model', AI_MODELS, t.model)}<small>Haiku zużywa najmniej limitu. Sonnet jest dokładniejszy.</small></div><div class="fld"><b>Ile ma myśleć${about('effort')}</b>${segAi('effort', AI_EFFORTS, t.effort)}<small>Więcej myślenia to dłuższe czekanie i więcej limitu.</small></div>`;
+    const eye = `<div class="fld"><b>Okiem jakiego fotografa${about('eye')}</b>${segAi('eye', AI_EYES, t.eye)}<small>${AI_EYES[t.eye][1]}</small></div>`;
+    put($('aiLeft'), scopes + (pick ? `<div class="fld"><b>Ile zdjęć we wpisie</b>${segAi('count', AI_COUNTS, String(t.count))}<small>Najwyżej tyle. Gdy pasuje mniej, AI wybierze mniej.</small></div>${eye}` : rate ? eye + how + `<div class="fld"><b>Zapis w plikach${about('log')}</b>${file('Dziennik AI', AI.state.log === AI.state.dir ? 'W folderze wymiany' : esc(parts2(AI.state.log).slice(-2).join('\\')), 'log', 'Zmień…')}<small>Oceny i opisy, liczby programu, rady i Twoje kciuki.</small></div>`
       : `<div class="fld"><b>Co ma zrobić</b><div class="todo">${Object.entries(AI_TASKS).map(([k, [a, b]]) => `<button data-todo="${k}" aria-pressed="${t.tasks[k]}"><i>${icon('keep')}</i><span><b>${a}</b><small>${b}</small></span></button>`).join('')}</div></div>`));
     const face = [...forAi(t)].slice(0, 3).map(p => `<img alt="" src="${pic(p)}">`).join('');
-    put($('aiRight'), rate ? `<div class="fld"><b>Umiejętność</b>${file('Ocena zdjęć.md', own ? 'Twoja wersja' : 'Domyślna, dołączona do programu', 'rules', 'Edytuj')}</div><div class="rules">${plainRules(t.rules)}</div>`
+    put($('aiRight'), rate ? `<div class="fld"><b>Umiejętność${about('rules')}</b>${file('Ocena zdjęć.md', own ? 'Twoja wersja' : 'Domyślna, dołączona do programu', 'rules', 'Edytuj')}</div><div class="rules">${plainRules(t.rules)}</div>`
       : pick ? `${how}<div class="fld"><b>Co dostaniesz</b><small>Zdjęcia w kolejności publikacji, z krótkim uzasadnieniem. Potem jednym kliknięciem skopiujesz je do schowka albo folderu lub zrobisz z nich kolaż. Program niczego nie publikuje.</small></div>`
       : `<div class="fld"><b>Gdzie program zapisze</b><div class="where"><div><span class="pics3">${face}</span><b>${icon('lock')}<span>${name}</span></b><small>Zostaje bez zmian</small></div><div class="new"><span class="pics3">${face}</span><b>${icon('add')}<span>${name} AI</span></b><small>Kopia z przerobionymi</small></div></div></div>${how}`);
   }

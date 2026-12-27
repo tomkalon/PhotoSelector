@@ -1,6 +1,6 @@
 // Test biblioteki na zmyślonych danych, bez dostępu do zdjęć. Wymaga Node.js, Playwright i Chrome.
 const { chromium } = require('playwright');
-const { runParts, WAIT } = require('./parts.cjs');
+const { runParts, tellsAll, WAIT } = require('./parts.cjs');
 const assert = require('node:assert/strict');
 const { pathToFileURL } = require('node:url');
 const path = require('node:path');
@@ -1357,10 +1357,11 @@ async function ai(browser) {
   await page.waitForFunction(() => AIF.state.setup.five === 35);
   assert.deepEqual(await last('ai_setup'), { five: 35, week: 10, model: 'haiku', effort: 'medium' });
   await shot('ai-ustawienia');
+  await tellsAll(page, '#dev', ['claude', 'folder', 'five', 'week']); assert.ok(await page.isChecked('#devUse'));
   await at(() => { options(false); });
 
   // zadanie do oceny
-  await page.click('[data-a="menu:stage"]'); await shot('ai-menu');
+  await page.click('[data-a="menu:stage"]'); await tellsAll(page, '#library .pop', ['rate', 'pick', 'rework']); await page.hover('[data-about=pick]'); await shot('ai-menu');
   // najdłuższe menu: są już wyniki wszystkich trzech zadań
   await at(() => { window.jobs = AI.state.jobs; AI.state.jobs = ['ocena', 'wybor', 'przerobka'].map((kind, i) => ({ id: 'm' + i, kind, sid: 100000, ready: 128, total: 128 })); renderLib(); });
   for (const [width, height] of [[1440, 900], [1920, 1080], [1280, 720], [1000, 640]]) { await page.setViewportSize({ width, height }); await menuFits(page, 'sesji'); await shot('ai-menu-' + width); }
@@ -1368,7 +1369,8 @@ async function ai(browser) {
   await page.click('[data-a^="airate"]');
   await page.locator('#aiTask .rules b').first().waitFor();
   assert.ok((await text('#aiFoot')).includes('35% limitu 5 godzin'));
-  await shot('ai-ocena');
+  assert.ok(await page.locator('#about').isHidden()); await tellsAll(page, '#aiTask', ['rate', 'eye', 'model', 'effort', 'log', 'rules']);
+  await page.hover('#aiTask [data-about=eye]'); await shot('ai-ocena');
   await page.click('#aiTask [data-scope=fav]'); await page.click('#aiTask [data-model=sonnet]'); await page.click('#aiTask [data-effort=low]');
   assert.equal(await page.locator('#aiTask [data-eye=world]').getAttribute('aria-pressed'), 'true');
   await page.click('#aiTask [data-eye=street]'); assert.ok((await text('#aiLeft')).includes('Ułamek sekundy'));
@@ -1445,7 +1447,7 @@ async function ai(browser) {
   await at(() => { B.sent = null; B.menu = 'stage'; renderLib(); });
   await page.click('[data-a^="airework"]'); await page.fill('#aiWords', 'Jednolite retro, jak ze starego filmu.');
   assert.equal(await at(() => AI.task.scope), 'keep');
-  await shot('ai-zadanie');
+  await tellsAll(page, '#aiTask', ['rework', 'model', 'effort']); await shot('ai-zadanie');
   await page.click('#aiTask [data-todo=style]'); await page.click('#aiTask [data-todo=light]'); assert.ok(await page.locator('#aiGo').isDisabled());
   await page.click('#aiTask [data-todo=style]'); await page.click('#aiTask [data-todo=crop]'); await page.click('#aiGo'); await page.locator('#aiDone').waitFor();
   const w = (await last('ai_prepare')).order;

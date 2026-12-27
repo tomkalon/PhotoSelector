@@ -36,11 +36,11 @@
   <button id="log" class="soft" title="Pokaż plik z zapisem błędów i awarii">Pokaż dziennik błędów</button>
   <div id="dev" hidden>
     <h3>Programista <span class="on2">Włączony</span></h3>
-    <label><span>Praca z Claude Code<small>Pokazuje „Oceń z AI” i „Przerób z AI” przy sesji</small></span><input type="checkbox" id="devUse"></label>
+    <label><span>Praca z Claude Code <i data-tip="claude"></i><small>Pokazuje „Oceń z AI” i „Przerób z AI” przy sesji</small></span><input type="checkbox" id="devUse"></label>
     <div id="devParts">
-      <div class="fld"><b>Folder wymiany</b><div class="file"><span id="devDir"></span><button id="devPick" class="soft">Zmień…</button></div><small>Claude widzi tylko ten folder z małymi kopiami. Zdjęć w bibliotece nie może zmienić ani usunąć.</small></div>
-      <div class="fld"><b><label for="devFive">Najwyżej z limitu 5 godzin</label><span id="devFiveOf"></span></b><input type="range" id="devFive" min="1" max="100"></div>
-      <div class="fld"><b><label for="devWeek">Najwyżej z limitu tygodnia</label><span id="devWeekOf"></span></b><input type="range" id="devWeek" min="1" max="100"><small>To część Twojego planu Claude. Po dojściu do progu praca staje, a resztę dokończysz później.</small></div>
+      <div class="fld"><b>Folder wymiany<i data-tip="folder"></i></b><div class="file"><span id="devDir"></span><button id="devPick" class="soft">Zmień…</button></div><small>Claude widzi tylko ten folder z małymi kopiami. Zdjęć w bibliotece nie może zmienić ani usunąć.</small></div>
+      <div class="fld"><b><label for="devFive">Najwyżej z limitu 5 godzin</label><i data-tip="five"></i><span id="devFiveOf"></span></b><input type="range" id="devFive" min="1" max="100"></div>
+      <div class="fld"><b><label for="devWeek">Najwyżej z limitu tygodnia</label><i data-tip="week"></i><span id="devWeekOf"></span></b><input type="range" id="devWeek" min="1" max="100"><small>To część Twojego planu Claude. Po dojściu do progu praca staje, a resztę dokończysz później.</small></div>
       <div class="fld" id="devJobsBox"><b>Zadania</b><div id="devJobs"></div></div>
       <button id="devNotes" class="soft"></button>
     </div>
@@ -274,7 +274,7 @@
   <div class="actions"><button id="movesForget" class="soft" title="Oznaczenia tych zdjęć przepadną, a program nie zapyta o nie więcej">Nie przypisuj</button><button id="movesClose" class="soft" autofocus>Zamknij</button><button id="movesYes" class="main">Zaktualizuj</button></div>
 </dialog>
 <div id="aiPage" tabindex="-1" hidden></div>
-<dialog id="aiTask" aria-labelledby="aiTaskTitle">
+<dialog id="aiTask" autofocus aria-labelledby="aiTaskTitle">
   <h2 id="aiTaskTitle"></h2>
   <div id="aiForm" class="two2"><div id="aiLeft"></div><div><label class="fld" id="aiWordsBox"><b id="aiWordsName"></b><textarea id="aiWords" rows="3" maxlength="600" spellcheck="false" placeholder="Np. jednolite retro, jak ze starego filmu"></textarea></label><div id="aiRight"></div></div></div>
   <div id="aiDone" hidden></div>
@@ -282,6 +282,7 @@
   <div class="actions"><p id="aiFoot" class="dim"></p><button id="aiNo" class="soft"></button><button id="aiGo"></button></div>
 </dialog>
 <dialog id="aiBig" aria-label="Zdjęcie"><img id="aiBigPic" alt=""></dialog>
+<div id="about" popover="manual" role="tooltip"></div>
 <div id="busy" hidden><div class="panel"><p id="busytext"></p><button id="busyStop" class="soft" hidden>Przerwij</button></div></div>
 <script src="versions.js"></script>
 <script src="app.js"></script>
@@ -294,7 +295,7 @@
 <script src="past.js"></script>
 <script src="originals.js"></script>
 <script src="edits.js"></script>
-<script src="many.js"></script>
+<script src="tips.js"></script><script src="many.js"></script>
 <script src="import.js"></script>
 <script src="phone.js"></script>
 <script src="news.js"></script>

@@ -1,6 +1,6 @@
 // Wspólne dla testów okna: części idą równolegle, ale nie więcej niż pół liczby rdzeni.
 // Na słabszym komputerze (GitHub ma 4 rdzenie) kilkanaście okien naraz przekraczało czas oczekiwania.
-const os = require('node:os');
+const os = require('node:os'), assert = require('node:assert/strict');
 
 /** Ile czekać na element. Udany test nigdy tyle nie czeka, więc długi czas niczego nie spowalnia. */
 exports.WAIT = 20000;
@@ -25,4 +25,19 @@ exports.visit = async (/** @type {import('playwright').Page} */ page, /** @type 
     await page.addInitScript(kept => { [localStorage, sessionStorage].forEach((s, i) => { s.clear(); for (const k in kept[i]) s.setItem(k, kept[i][k]); }); }, kept);
   }
   await page.goto(url, { timeout: exports.WAIT });
+};
+
+/** Każdy „?” w `where` pokazuje w całości swoje objaśnienie, a kliknięcie niczego obok nie rusza. */
+exports.tellsAll = async (/** @type {import('playwright').Page} */ page, /** @type {string} */ where, /** @type {string[]} */ wanted) => {
+  const all = page.locator(`${where} [data-about]:visible`), keys = await all.evaluateAll(l => l.map(b => /** @type {HTMLElement} */ (b).dataset.about));
+  assert.deepEqual(keys, wanted, 'objaśnienia w ' + where);
+  for (let i = 0; i < keys.length; i++) {
+    const b = all.nth(i), pressed = () => page.evaluate(w => [...document.querySelectorAll(w + ' button')].map(x => x.getAttribute('aria-pressed')).join(), where), before = await pressed();
+    await b.scrollIntoViewIfNeeded(); await b.hover();
+    await page.waitForFunction(k => { const e = document.getElementById('about'), r = e.getBoundingClientRect(); return e.matches(':popover-open') && k.endsWith(e.textContent.slice(-30)) && r.width > 100 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; }, await b.getAttribute('aria-label'));
+    await b.click();
+    assert.ok(await b.isVisible() && await page.locator('#about').isVisible(), 'kliknięte ' + keys[i]);
+    assert.equal(await pressed(), before, 'kliknięte ' + keys[i]);
+  }
+  await page.mouse.move(1, 1); await page.locator('#about').waitFor({ state: 'hidden' });
 };

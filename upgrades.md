@@ -12,6 +12,14 @@ Menu rozszerza się do najdłuższej nazwy. Wcześniej długie nazwy obiektywów
 | --- | --- |
 | ![Przed](upgrades/0.13.1/menu-przed.webp) | ![Po](upgrades/0.13.1/menu-po.webp) |
 
+### Objaśnienia przy znaku wodnym
+
+Najedź na znak zapytania, a dowiesz się, do czego służy dane ustawienie.
+
+| Dwa znaki | Cień, obrys i tło |
+| --- | --- |
+| ![Dwa znaki](upgrades/0.13.1/znak-dwa.webp) | ![Cień, obrys i tło](upgrades/0.13.1/znak-pod.webp) |
+
 ### Kolaż ze zdjęć, od wersji 0.13.0
 
 Zaznacz zdjęcia w bibliotece i naciśnij „Zrób kolaż”. Program sam je ułoży, a każde możesz przesunąć, obrócić i przyciąć.

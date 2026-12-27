@@ -10,5 +10,5 @@
     "moduleDetection": "legacy",
     "strict": false
   },
-  "files": ["globals.d.ts", "versions.js", "app.js", "panel.js", "crop.js", "light.js", "luts.js", "layers.js", "back.js", "effects.js", "folders.js", "zoom.js", "past.js", "originals.js", "edits.js", "many.js", "import.js", "phone.js", "news.js", "layouts.js", "collage.js", "kolsave.js", "library.js", "ai.js"]
+  "files": ["globals.d.ts", "versions.js", "app.js", "panel.js", "crop.js", "light.js", "luts.js", "layers.js", "back.js", "effects.js", "folders.js", "zoom.js", "past.js", "originals.js", "edits.js", "many.js", "import.js", "phone.js", "news.js", "tips.js", "layouts.js", "collage.js", "kolsave.js", "library.js", "ai.js"]
 }

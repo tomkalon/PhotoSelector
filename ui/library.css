@@ -55,6 +55,7 @@ body:not(.lib) #places{display:none}
   .opt{height:44px;min-width:max-content;padding:0 14px;border-radius:14px;text-align:left;font-weight:600;white-space:nowrap}
   .opt:hover{background:rgba(255,255,255,.1)}
   .opt[aria-pressed=true]{background:#fff;color:var(--ink)}
+  .told{display:flex;align-items:center;min-width:max-content}.told .opt{flex:1}.told .about{flex:none;margin:0 12px 0 4px}
   .opt.pic{display:flex;align-items:center;gap:12px;padding-right:20px}
   .opts .line{height:1px;margin:6px 14px;background:rgba(255,255,255,.12)}
   /* usuwanie zawsze jest czerwone */
