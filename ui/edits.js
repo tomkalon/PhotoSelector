@@ -69,7 +69,7 @@ function fixWords(e) {
   const names = effects => fxOf({ effects }).map(k => FX[k].name.toLowerCase()).join(', '), [low, high, page, back] = [names(e.effects), names(e.effects?.over), e.effects?.page, e.effects?.back];
   const c = e.color ?? {}, hue = !dull({ ...DULL, ...c, style: '', ...ONE });
   return [hasCrop(e) && 'kadr', !flatLight(e.light) && 'światło' + (Math.abs(e.light.exposure) >= .05 ? ` ${sign(e.light.exposure)}${decimal(Math.abs(e.light.exposure))} EV` : ''),
-    styled({ ...DULL, ...c }) && (lutsOf(c).length > 1 ? `LUT-y „${lookNames(c)}”` : `styl „${lookName(c.style)}”`), hue && 'kolor', low && `efekty: ${low}`, high && `${low ? 'na nich' : 'efekty'}: ${high}`, page && `papier: ${pageName(page).toLowerCase()}`, back && `tło: ${cardName(back).toLowerCase()}`, e.effects?.caption && (e.effects.caption.title ? `podpis „${e.effects.caption.title}”` : 'podpis'), e.sign && 'znak wodny'].filter(Boolean).join(', ').replace(/^./, x => x.toUpperCase());
+    styled({ ...DULL, ...c }) && (lutsOf(c).length > 1 ? `LUT-y „${lookNames(c)}”` : `styl „${lookName(c.style)}”`), hue && 'kolor', low && `efekty: ${low}`, high && `${low ? 'na nich' : 'efekty'}: ${high}`, page && `papier: ${pageName(page).toLowerCase()}`, back && `tło: ${cardName(back).toLowerCase()}`, e.effects?.caption && (oneLine(e.effects.caption.title) ? `podpis „${oneLine(e.effects.caption.title)}”` : 'podpis'), e.sign && 'znak wodny'].filter(Boolean).join(', ').replace(/^./, x => x.toUpperCase());
 }
 
 /** Obrazy zdjęcia mają nowy adres po każdej zmianie, inaczej przeglądarka pokazałaby stare. */

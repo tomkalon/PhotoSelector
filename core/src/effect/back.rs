@@ -4,7 +4,7 @@
 use super::caption::{Caption, Form, Printed};
 use super::leaf::Leaf;
 use super::paper::Card;
-use super::{Back, BackKind, BackShape, Field, Page, bright, mixed, rounded};
+use super::{Back, BackKind, BackShape, Field, Page, Wave, bright, mix, mixed, rounded};
 use crate::light::step;
 use image::{RgbImage, RgbaImage};
 use rayon::prelude::*;
@@ -44,8 +44,8 @@ impl Page {
 /// W jaki sposób odbitka trafia na kartkę.
 #[derive(Clone, Copy)]
 pub(super) enum Way<'a> {
-    /// Leży na niej i rzuca cień.
-    Lay,
+    /// Leży na niej i rzuca cień. Podpis jest na kartce.
+    Lay(Option<&'a Caption>),
     /// Jest na niej wydrukowana, razem z podpisem.
     Print(Option<&'a Caption>),
 }
@@ -144,6 +144,60 @@ impl Table {
     }
 }
 
+/// Farba na papierze. Trzyma się tej samej faktury, którą widać na kartce: nie wchodzi w zagłębienia, a na brzegu kończy
+/// się ziarno po ziarnie. Na kredowym prawie tego nie ma, na drzewnym jest tego najwięcej.
+struct Ink {
+    rough: f32,
+    /// Ile papieru prześwituje nawet w zupełnej czerni.
+    faded: f32,
+    /// Pół szerokości brzegu, na którym farba zanika, w punktach kartki.
+    soft: f32,
+    /// O ile farba rozlewa się wewnątrz zdjęcia, w punktach kartki.
+    spread: f32,
+    /// Brzeg nie jest idealnie prosty.
+    edge: Wave,
+    /// Wałek nie nakłada farby wszędzie tak samo.
+    press: Wave,
+}
+impl Ink {
+    fn new(kind: BackKind, short: f32, seed: u32) -> Self {
+        let (rough, faded) = match kind {
+            BackKind::White => (0.25, 0.02),
+            BackKind::Plain => (0.75, 0.05),
+            BackKind::Cream => (0.9, 0.06),
+            _ => (1.3, 0.085),
+        };
+        let wave = |freq: f32, n: u32, gain: f32| Wave::new(freq / short, 0.3 + n as f32 * 0.7, seed.wrapping_add(n), gain);
+        Self {
+            rough,
+            faded,
+            soft: (short * (0.0005 + 0.0005 * rough)).max(0.7),
+            spread: (short * 0.00035 * rough).min(1.6),
+            edge: wave(16.0, 0, 0.3),
+            press: wave(7.0, 1, 1.0),
+        }
+    }
+    /// Ile farby jest w odległości `d` od brzegu zdjęcia, licząc na zewnątrz.
+    fn cover(&self, d: f32, [hair, grain, _]: [f32; 3], x: f32, y: f32) -> f32 {
+        if d.abs() > self.soft * 2.5 {
+            return if d < 0.0 { 1.0 } else { 0.0 };
+        }
+        1.0 - step(-1.0, 1.0, d / self.soft + self.edge.at(x, y) + 0.28 * grain - 0.15 * hair)
+    }
+    /// Kolor zdjęcia po wydrukowaniu, jeszcze bez koloru papieru.
+    fn print(&self, c: [f32; 3], [hair, grain, bit]: [f32; 3], x: f32, y: f32) -> [f32; 3] {
+        // drobne prześwity tam, gdzie papier jest najniżej, i ledwie widoczne włókna
+        let miss = step(0.2, 0.95, grain - 0.25 * hair);
+        let bare = self.faded + self.rough * (0.07 * miss + 0.014 * hair + 0.12 * bit.abs());
+        let (grey, tone) = (bright(c), 1.0 + self.rough * (0.025 * grain + 0.018 * self.press.at(x, y)));
+        // na szorstkim papierze kolory są trochę mniej nasycone
+        c.map(|v| {
+            let v = (mix(v, grey, 0.07 * self.rough) * tone).clamp(0.0, 1.0);
+            v + (1.0 - v) * bare.min(0.6)
+        })
+    }
+}
+
 /// Kładzie odbitkę na kartce albo ją na niej drukuje. `sheet` to jej część zaczynająca się w `from`, a `area` to potrzebny wycinek kartki.
 /// `own` to obrazek użytkownika.
 #[allow(clippy::too_many_arguments)]
@@ -151,11 +205,10 @@ pub(super) fn lay(b: &Back, seed: u32, t: Table, sheet: &RgbaImage, from: [u32; 
     let card = Card::new(b, t.size, mixed(seed, b.old.map_or(0, |p| p.layout), 12), own);
     let short = t.size.0.min(t.size.1) as f32;
     let (print, note) = match way {
-        Way::Lay => (false, None),
+        Way::Lay(note) => (false, note),
         Way::Print(note) => (true, note),
     };
-    // farba nigdy nie jest tak czarna jak na ekranie, a w szorstki papier wsiąka bardziej niż w kredowy
-    let faded = if b.kind == BackKind::White { 0.015 } else { 0.045 };
+    let ink = print.then(|| Ink::new(b.kind, short, mixed(seed, 0, 15)));
     let note = note.map(|n| {
         if let Some(l) = b.leaf(n, t.sheet) {
             return Printed::leaf(&l, t.size.0 as f32, area, mixed(seed, 0, 13));
@@ -177,7 +230,10 @@ pub(super) fn lay(b: &Back, seed: u32, t: Table, sheet: &RgbaImage, from: [u32; 
     let raw = sheet.as_raw();
     // kolor razem z tym, ile odbitki jest w tym miejscu
     let sample = |u: f32, v: f32| -> [f32; 4] {
+        // rozlana farba wychodzi trochę poza zdjęcie i ma kolor jego brzegu
+        let (u, v) = if print { (u.clamp(0.5, t.sheet.0 - 0.5), v.clamp(0.5, t.sheet.1 - 0.5)) } else { (u, v) };
         let (u, v) = (u - 0.5 - from[0] as f32, v - 0.5 - from[1] as f32);
+        let (u, v) = if print { (u.clamp(0.0, (w - 1) as f32), v.clamp(0.0, (h - 1) as f32)) } else { (u, v) };
         let (i, j) = (u.floor(), v.floor());
         let (fx, fy) = (u - i, v - j);
         let (i, j) = (i as i64, j as i64);
@@ -196,8 +252,11 @@ pub(super) fn lay(b: &Back, seed: u32, t: Table, sheet: &RgbaImage, from: [u32; 
         out
     };
     // zmniejszona odbitka nie może migotać, więc punkt kartki to średnia z kilku miejsc
-    let n = ((1.0 / t.k).ceil() as u32).clamp(1, 3);
-    let steps: Vec<(f32, f32)> = (0..n * n).map(|i| (((i % n) as f32 + 0.5) / n as f32, ((i / n) as f32 + 0.5) / n as f32)).collect();
+    let spread = ink.as_ref().map_or(0.0, |i| i.spread);
+    let n = ((1.0 / t.k + 2.0 * spread).ceil() as u32).clamp(1, 3);
+    let place = |i: u32| 0.5 + ((i as f32 + 0.5) / n as f32 - 0.5) * (1.0 + 2.0 * spread);
+    let steps: Vec<(f32, f32)> = (0..n * n).map(|i| (place(i % n), place(i / n))).collect();
+    let reach = ink.as_ref().map_or(2.0, |i| 2.5 * i.soft + 1.0);
     let mut out = vec![0u8; area[2] as usize * area[3] as usize * 3];
     out.par_chunks_exact_mut((area[2] as usize * 3).max(1)).enumerate().for_each(|(row, line)| {
         let y = (row as u32 + area[1]) as f32;
@@ -208,7 +267,8 @@ pub(super) fn lay(b: &Back, seed: u32, t: Table, sheet: &RgbaImage, from: [u32; 
             let (u, v) = t.to_sheet(x + 0.5, y + 0.5);
             let off = |u: f32, v: f32| rounded((u - t.sheet.0 / 2.0) * t.k, (v - t.sheet.1 / 2.0) * t.k, hw, hh, 0.0);
             let mut top = [0.0; 4];
-            if off(u, v) < 2.0 {
+            let far = off(u, v);
+            if far < reach {
                 for (dx, dy) in &steps {
                     let (u, v) = t.to_sheet(x + dx, y + dy);
                     let c = sample(u, v);
@@ -217,15 +277,26 @@ pub(super) fn lay(b: &Back, seed: u32, t: Table, sheet: &RgbaImage, from: [u32; 
                 top = top.map(|v| v / steps.len() as f32);
             }
             let mut c = [top[0], top[1], top[2]];
-            if print {
+            if let Some(ink) = &ink {
                 // farba jest przezroczysta, więc faktura, plamy i zagięcia papieru przechodzą przez zdjęcie
                 let mut under = card.at(&paper, x + 0.5, y + 0.5);
                 if let Some(n) = &note {
                     n.put(&mut under, x + 0.5, y + 0.5);
                 }
-                c = std::array::from_fn(|i| under[i] * (1.0 - top[3] + top[3] * faded + c[i] * (1.0 - faded)));
+                let nap = if top[3] > 0.0 { card.relief(&paper, x + 0.5, y + 0.5) } else { [0.0; 3] };
+                let k = if top[3] > 0.0 { top[3] * ink.cover(far, nap, x, y) } else { 0.0 };
+                if k > 0.0 {
+                    let done = ink.print(c.map(|v| v / top[3]), nap, x, y);
+                    // drzazgę przykrywa farba, więc na zdjęciu widać ją słabiej niż na samej kartce
+                    let chip = 1.0 + 0.6 * k * nap[2] / (1.0 - nap[2]).max(0.2);
+                    under = std::array::from_fn(|i| under[i] * chip * (1.0 - k + k * done[i]));
+                }
+                c = under;
             } else if top[3] < 0.999 {
                 let mut under = card.at(&paper, x + 0.5, y + 0.5);
+                if let Some(n) = &note {
+                    n.put(&mut under, x + 0.5, y + 0.5);
+                }
                 let up = lift.as_ref().map_or(0.0, |f| step(-0.45, 0.8, f.at(x, y)));
                 for (i, ([ox, oy], blur, power)) in shades.iter().enumerate() {
                     let power = if i == 2 { power * (0.12 + 0.88 * up) } else { *power };

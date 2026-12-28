@@ -803,6 +803,9 @@ fn below(area: [u32; 4], [left, top, ..]: [u32; 4], size: (u32, u32)) -> [u32; 4
     [x, y, w, h]
 }
 
+/// Cień odbitki z ramką, która leży na papierze.
+const ON_PAGE: f32 = 0.6;
+
 /// Numer układu jednego efektu.
 fn mixed(seed: u32, layout: u32, salt: u32) -> u32 {
     hash(seed as i32, layout as i32, salt)
@@ -1018,10 +1021,15 @@ impl Effects {
     /// To samo z wycinkami: `want` odbitki, `on` strony i `area` całości.
     fn lay_part(&self, sheet: &RgbaImage, [page, back]: [Option<(Back, Table)>; 2], [want, on, area]: [[u32; 4]; 3], card: Option<&RgbImage>) -> RgbImage {
         let note = self.note();
-        let print = page.map(|(b, t)| back::lay(&b, mixed(self.seed, 2, 9), t, sheet, [want[0], want[1]], on, None, back::Way::Print(note.as_ref())));
+        // zdjęcie z ramką to gotowa odbitka, więc leży na papierze, a bez ramki jest na nim wydrukowane
+        let framed = self.frame.is_some() || self.over.is_some_and(|o| o.frame.is_some());
+        let print = page.map(|(b, t)| {
+            let (b, way) = if framed { (Back { shade: ON_PAGE, ..b }, back::Way::Lay(note.as_ref())) } else { (b, back::Way::Print(note.as_ref())) };
+            back::lay(&b, mixed(self.seed, 2, 9), t, sheet, [want[0], want[1]], on, None, way)
+        });
         let Some((b, t)) = back else { return print.unwrap_or_default() };
         let whole = print.as_ref().map(solid);
-        back::lay(&b, self.seed, t, whole.as_ref().unwrap_or(sheet), [on[0], on[1]], area, card, back::Way::Lay)
+        back::lay(&b, self.seed, t, whole.as_ref().unwrap_or(sheet), [on[0], on[1]], area, card, back::Way::Lay(None))
     }
     /// Numer obrazka użytkownika, jeśli jest tłem.
     pub fn card(&self) -> Option<u32> {
@@ -1711,17 +1719,36 @@ mod tests {
         let page = Page { kind: BackKind::Pulp, size: 0.6, ..Page::default() };
         let e = Effects { seed: 5, page: Some(page), ..Effects::default() };
         let [x, y, w, h] = e.place(600, 400, [0, 0, 600, 400]);
-        let inside = |i: u32, j: u32| i + 2 > x && i < x + w + 2 && j + 2 > y && j < y + h + 2;
-        // nic poza zdjęciem się nie zmienia, więc strona nie ma cienia
+        // farba rozlewa się najwyżej o kilka punktów, a dalej nic się nie zmienia, więc strona nie ma cienia
+        let inside = |i: u32, j: u32| i + 4 > x && i < x + w + 4 && j + 4 > y && j < y + h + 4;
         let (black, white) = (done(&e, photo(0)), done(&e, photo(255)));
         assert_eq!(black.dimensions(), (600, 400));
         assert!(black.enumerate_pixels().zip(white.pixels()).all(|((i, j, a), b)| inside(i, j) || a == b));
         // białe miejsca zdjęcia to goły papier, a czarne nie są zupełnie czarne
         let mid = |i: &RgbImage| i.get_pixel(x + w / 2, y + h / 2).0;
-        assert!(mid(&white)[2] < 240 && mid(&black)[0] > 2 && mid(&black)[0] < 30, "{:?} {:?}", mid(&white), mid(&black));
+        assert!(mid(&white)[2] < 240 && mid(&black)[0] > 8 && mid(&black)[0] < 60, "{:?} {:?}", mid(&white), mid(&black));
         assert!(
             white.enumerate_pixels().filter(|(i, j, _)| (x + 5..x + w - 5).contains(i) && (y + 5..y + h - 5).contains(j)).any(|(.., p)| p.0 != mid(&white))
         );
+        // brzeg nadruku jest nierówny i miękki, a papier widać w zdjęciu, na drzewnym mocniej niż na kredowym
+        let print = |kind| done(&Effects { page: Some(Page { kind, ..page }), ..e }, photo(60));
+        let spread = |img: &RgbImage| {
+            let v: Vec<f32> = (0..200).map(|i| f32::from(img.get_pixel(x + w / 4 + i % 100, y + h / 2 + i / 100 * 9).0[1])).collect();
+            let mean = v.iter().sum::<f32>() / v.len() as f32;
+            v.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / v.len() as f32
+        };
+        let (pulp, white) = (print(BackKind::Pulp), print(BackKind::White));
+        assert!(spread(&pulp) > 2.0 * spread(&white) && spread(&white) > 0.0, "{} {}", spread(&pulp), spread(&white));
+        let edge: std::collections::BTreeSet<u8> = (y + 20..y + h - 20).map(|j| pulp.get_pixel(x, j).0[1]).collect();
+        assert!(edge.len() > 12, "{edge:?}");
+        // z ramką to odbitka, która leży na papierze: nic przez nią nie prześwituje, a pod nią jest cień
+        let framed = Effects { frame: Some(Frame::default()), ..e };
+        let (lies, [l, t, fw, fh]) = (done(&framed, photo(255)), framed.place(600, 400, [0, 0, 600, 400]));
+        assert!(lies.get_pixel(l + fw / 2, t + fh / 2).0[2] > 250);
+        // tuż pod dolnym brzegiem ramki papier jest ciemniejszy niż dalej
+        let low = |down: u32| (l + 40..l + fw - 40).map(|i| u32::from(lies.get_pixel(i, down).0[0])).sum::<u32>();
+        let foot = (t + fh..398).max_by_key(|j| low(*j).abs_diff(low(*j + 1))).unwrap();
+        assert!((foot..foot + 4).map(low).min().unwrap() + 20 * (fw - 80) < low(396), "{foot}");
         // cała strona może leżeć na tle i dopiero ona rzuca cień
         let both = Effects { back: Some(Back { kind: BackKind::Cardboard, shape: BackShape::Square, turn: 3.0, size: 0.7, ..Back::default() }), ..e };
         assert!(both.valid() && both.laid() && !both.has_holes());

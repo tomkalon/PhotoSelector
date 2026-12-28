@@ -1756,13 +1756,14 @@ async function notes(page, { calls, text, slide, key }) {
   assert.ok((await text('#colorAbout')).includes('zwykły papier'));
   // skróty jednoliterowe i spacja piszą, a nie sterują programem
   await page.keyboard.type('Santa Croce, wek'); await page.fill('#note-author', 'fot. Jan Kowalski');
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
   assert.deepEqual([(await shown()).caption, await page.evaluate(() => [document.activeElement.id, S.author, JSON.parse(localStorage.getItem('settings')).author])], [{ title: 'Santa Croce, wek', author: 'fot. Jan Kowalski', form: 'book', size: .4, gap: .35 }, ['', 'fot. Jan Kowalski', 'fot. Jan Kowalski']]);
   await last();
   await page.click('[data-note=plate]'); assert.deepEqual(await last(), ['Podpis', 'Książka → Tablica']);
   await slide('note-gap', .7); assert.deepEqual([await last(), (await shown()).caption.gap], [['Podpis: odstęp od zdjęcia', '35% → 70%'], .7]);
   await page.locator('#note-gap').dblclick(); assert.equal((await shown()).caption.gap, .35);
   if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/podpis.png' });
+  await styles(page, { shown, last });
   // drugi klik zdejmuje podpis, a trzeci oddaje te same słowa
   await page.click('[data-note=plate]'); assert.deepEqual([(await shown()).caption, await last()], [undefined, ['Podpis', 'wyłączony']]);
   await page.click('[data-note=plate]'); assert.equal((await shown()).caption.title, 'Santa Croce, wek');
@@ -1788,6 +1789,64 @@ async function notes(page, { calls, text, slide, key }) {
   await page.click('#lightZero'); assert.ok(await page.evaluate(() => untouched() && !L.note.on));
   await page.click('[data-kind=lut]'); await key('Enter'); await page.waitForSelector('#light', { state: 'hidden' });
 }
+/** Nowe linie, pogrubienie i kursywa w polach podpisu. Na końcu wraca zwykły tytuł i autor. */
+async function styles(page, { shown, last }) {
+  const B = '\uE001', I = '\uE002', SMALL = '\uE003', LARGE = '\uE004', type = t => page.keyboard.type(t), press = k => page.keyboard.press(k), note = async () => (await shown()).caption;
+  // nowa treść w miejscu pogrubionej też jest pogrubiona, jak w edytorach, więc test zaczyna od pustego pola
+  const fresh = async t => { await page.evaluate(() => { $('note-title').innerHTML = ''; }); await page.fill('#note-title', t); };
+  const pressed = id => page.evaluate(id => [...document.querySelectorAll(`[data-for=${id}]`)].map(b => b.getAttribute('aria-pressed')).join(), id);
+  await last();
+  // nazwa pogrubiona, a pod nią łacińska kursywą
+  await page.fill('#note-title', ''); await page.click('#note-title');
+  assert.ok(await page.evaluate(() => $('note-title').classList.contains('blank')));
+  await press('Control+b'); await type('Konik pospolity'); await press('Control+b'); await press('Enter');
+  await page.click('[data-for=note-title][data-style=italic]'); assert.equal(await pressed('note-title'), 'false,true,false,false');
+  await type('Chorthippus brunneus');
+  const title = `${B}Konik pospolity\n${I}Chorthippus brunneus`;
+  assert.deepEqual([(await note()).title, await page.evaluate(() => [L.note.title, document.activeElement.id, $('light').hidden])], [title, [title, 'note-title', false]]);
+  await press('Escape'); assert.deepEqual(await last(), ['Podpis: tytuł', 'Konik pospolity / Chorthippus brunneus']);
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/podpis-kroje.png' });
+  // po powrocie do pola wygląda tak samo, a okno liczy na niego więcej miejsca
+  assert.ok(await page.evaluate(t => { const e = $('note-title'), was = readRich(e); e.innerHTML = ''; writeRich(e, t); return was === t && readRich(e) === t && noteEdges(L.note)[1] > noteEdges({ ...L.note, title: 'Konik' })[1] + .03; }, title));
+  // część wyrazu i zaznaczenie, a krój wraca po drugim kliknięciu
+  await fresh('Konik mały'); await press('End'); for (let i = 0; i < 4; i++) await press('Shift+ArrowLeft');
+  await press('Control+b'); await press('Control+i'); assert.equal((await note()).title, `Konik ${B}${I}mały`);
+  await press('Control+i'); assert.equal((await note()).title, `Konik ${B}mały`);
+  await press('Control+z'); assert.equal((await note()).title, `Konik ${B}${I}mały`);
+  await press('Control+u'); assert.equal((await note()).title, `Konik ${B}${I}mały`);
+  // przycisk bez zaznaczenia w polu zmienia całą treść; autor jest pochyły sam z siebie, więc kursywa go prostuje
+  await press('Escape'); await page.click('[data-for=note-author][data-style=italic]');
+  assert.equal((await note()).author, `${I}fot. Jan Kowalski`);
+  await page.click('[data-for=note-author][data-style=italic]'); assert.equal((await note()).author, 'fot. Jan Kowalski');
+  await page.click('[data-for=note-author][data-style=bold]'); assert.equal((await note()).author, `${B}fot. Jan Kowalski`);
+  await page.click('[data-for=note-author][data-style=bold]');
+  // trzy wielkości: mniejsze i większe wykluczają się, a drugi klik wraca do zwykłych
+  const size = (id, k) => page.click(`[data-for=${id}][data-style=${k}]`);
+  await fresh('Konik mały'); await press('End'); for (let i = 0; i < 4; i++) await press('Shift+ArrowLeft');
+  await size('note-title', 'small'); assert.equal((await note()).title, `Konik ${SMALL}mały`); assert.equal(await pressed('note-title'), 'false,false,true,false');
+  await size('note-title', 'large'); await press('Control+b'); assert.equal((await note()).title, `Konik ${B}${LARGE}mały`); assert.equal(await pressed('note-title'), 'true,false,false,true');
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/podpis-wielkosci.png' });
+  await press('Control+b'); await size('note-title', 'large'); assert.equal((await note()).title, 'Konik mały');
+  await press('Escape'); await size('note-author', 'small'); assert.equal((await note()).author, `${SMALL}fot. Jan Kowalski`);
+  await size('note-author', 'small'); assert.equal((await note()).author, 'fot. Jan Kowalski');
+  // zapis wraca do pola taki sam, a w hasłach wielkości nie ma
+  assert.ok(await page.evaluate(t => { const e = $('note-title'), was = e.innerHTML; e.innerHTML = ''; writeRich(e, t); const same = readRich(e) === t; e.innerHTML = was; return same && !/small|large/.test(leafFields()); }, `${LARGE}Konik ${B}po${LARGE}spolity\n${I}${SMALL}mały ${LARGE}duży`));
+  // odstęp między wierszami: zwykłego nie ma w zapisie
+  assert.equal((await note()).lead, undefined); await page.evaluate(() => { const e = $('note-lead'); e.value = .8; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); });
+  assert.deepEqual([(await note()).lead, await last()], [.8, ['Podpis: odstęp między wierszami', '30% → 80%']]);
+  await page.locator('#note-lead').dblclick(); assert.equal((await note()).lead, undefined);
+  // te same brzegi ramki liczy silnik (`the_window_knows_the_same_margin`)
+  const edges = await page.evaluate(([S, G, B]) => ['book', 'plate', 'postcard', 'etching', 'press'].map(form => noteEdges({ form, size: .6, gap: .5, lead: .7, title: `${G}Konik ${B}pospolity\nmały\n${S}Chorthippus`, author: `fot. ${G}Jan\n${S}Kraków` })), [SMALL, LARGE, B]);
+  [[0, .38618], [0, .38618], [0, .28273], [0, .35835], [.09139, .28273]].forEach((want, i) => { want.forEach((v, j) => { assert.ok(Math.abs(edges[i][j] - v) < .0001, JSON.stringify(edges)); }); });
+  // najwyżej sześć wierszy i 160 znaków, a wklejony tekst traci obce kroje
+  const paste = (id, t) => page.evaluate(([id, t]) => { const d = new DataTransfer(); d.setData('text/plain', t); d.setData('text/html', `<h1>${t}</h1>`); $(id).focus(); getSelection().selectAllChildren($(id)); $(id).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, [id, t]);
+  await fresh('a'); for (let i = 0; i < 8; i++) { await press('Enter'); await type('b'); }
+  assert.equal((await note()).title, 'a\nb\nb\nb\nb\nbbbb');
+  await paste('note-title', '1\r\n2\n\n3\n4\n5\n6\n7'); assert.equal((await note()).title, '1\n2\n3\n4\n5\n6 7');
+  await paste('note-title', '<b>ż</b>'.repeat(40)); assert.equal((await note()).title, '<b>ż</b>'.repeat(20));
+  await press('End'); await type('x'); assert.equal((await note()).title.length, 160);
+  await fresh('Santa Croce, wek'); await press('Escape'); await note();
+}
 /** Hasła na próbę. Te same ma test `the_window_knows_the_same_shape` w silniku. */
 const ENTRIES = 'BAZYLIKA (gr. basilike, królewska), w starożytnym Rzymie obszerna hala publiczna, miejsce sądów i handlu, podzielona rzędami kolumn na nawy. U chrześcijan typ kościoła o nawie środkowej wyższej od bocznych i oświetlonej własnymi oknami.\nBAZYLISZEK, w podaniach potwór o ciele węża i głowie koguta, zabijający wzrokiem. Według legendy warszawskiej mieszkał w piwnicach Starego Miasta i zginął, ujrzawszy własne odbicie w lustrze.\n\nBĄK, ptak z rodziny czaplowatych, zamieszkuje trzcinowiska. Głos samca, niski i donośny, słychać wiosną z odległości kilku kilometrów.';
 /** Strona leksykonu: wklejanie, nagłówek, numer, ostrzeżenie o nadmiarze i to, co zostaje przy zdjęciu. */
@@ -1806,6 +1865,8 @@ async function leaves(page, { calls, text, key }) {
     return [grown(r, e), r];
   }), ENTRIES);
   [1.1846, 1.0064, .7723, .7107, .6667].forEach((v, i) => assert.ok(Math.abs(shapes[i][0] - v) < .001, String(shapes)));
+  const more = await page.evaluate(text => grown(1.5, { page: { kind: 'plain', shape: 'photo', size: .75 }, caption: { title: 'Konik\nChorthippus', author: 'fot. Jan\nKraków', form: 'lexicon', size: .4, gap: .35, text, number: 117 } }), ENTRIES);
+  assert.ok(Math.abs(more - .9564) < .001, String(more));
 
   await key('b'); await page.click('[data-kind=note]'); await page.click('[data-note=lexicon]');
   // bez papieru dostaje drzewny, trochę pożółkły, a pisać można od razu
@@ -1814,11 +1875,11 @@ async function leaves(page, { calls, text, key }) {
   await page.fill('#note-title', 'Santa Croce'); await last();
   await page.focus('#note-text');
   await page.evaluate(t => { const d = new DataTransfer(); d.setData('text/plain', t); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, ENTRIES.replace('hala publiczna', 'hala[2] publiczna'));
-  assert.equal(await page.inputValue('#note-text'), ENTRIES.replace('\n\n', '\n'));
+  assert.equal(await page.evaluate(() => readRich($('note-text'))), ENTRIES.replace('\n\n', '\n'));
   assert.deepEqual([(await shown()).caption.text, await page.getAttribute('#note-head', 'placeholder'), await last()], [ENTRIES.replace('\n\n', '\n'), 'BAZYLIKA — BĄK', ['Podpis: hasła', '3 hasła']]);
   // litery, spacja i Enter piszą, a nie sterują programem
   await page.keyboard.press('Control+End'); await page.keyboard.press('Enter'); await page.keyboard.type('BEZ, krzew ab');
-  assert.ok((await page.inputValue('#note-text')).endsWith('\nBEZ, krzew ab'));
+  assert.ok((await page.evaluate(() => readRich($('note-text')))).endsWith('\nBEZ, krzew ab'));
   assert.equal(await page.getAttribute('#note-head', 'placeholder'), 'BAZYLIKA — BEZ');
   await page.keyboard.press('Escape'); assert.ok(await page.evaluate(() => !$('light').hidden && document.activeElement.id !== 'note-text'));
   await page.fill('#note-number', '1a17'); await page.fill('#note-head', 'Kościoły');
@@ -1836,7 +1897,7 @@ async function leaves(page, { calls, text, key }) {
   if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/leksykon.png' });
   // inny układ przechowuje hasła, a powrót je oddaje
   await page.click('[data-note=book]'); assert.equal(await page.locator('#note-text').count(), 0);
-  await page.click('[data-note=lexicon]'); assert.equal(await page.inputValue('#note-text'), ENTRIES);
+  await page.click('[data-note=lexicon]'); assert.equal(await page.evaluate(() => readRich($('note-text'))), ENTRIES);
   // na papierze kształt nazywa się jak strona, a bez papieru program mówi, czego brakuje
   await page.click('[data-kind=page]'); assert.equal(await text('[data-backshape=photo]'), 'Jak książka');
   await page.click('[data-page=pulp]'); await page.click('[data-kind=note]'); assert.ok((await text('#colorAbout')).includes('potrzebuje papieru'));

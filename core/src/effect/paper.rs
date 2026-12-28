@@ -12,8 +12,8 @@ struct Bit {
     at: [f32; 2],
     /// Od środka do końca.
     half: [f32; 2],
-    /// Wygięcie w bok, na końcach.
-    bend: f32,
+    /// Wygięcie w bok: w łuk i w literę S.
+    bend: [f32; 2],
     wide: f32,
     tone: [f32; 3],
     power: f32,
@@ -33,6 +33,8 @@ struct Sort {
     tones: &'static [[f32; 3]],
     /// Skupiska zamiast równego rozkładu, od 0 do 1.
     heaps: f32,
+    /// Jak bardzo się wygina. Włókno jest wiotkie, a drzazga prawie prosta.
+    limp: f32,
 }
 
 const WOOD: &[[f32; 3]] = &[[0.50, 0.38, 0.25], [0.40, 0.30, 0.21], [0.60, 0.46, 0.28], [0.30, 0.25, 0.20]];
@@ -41,6 +43,12 @@ const BOARD: &[[f32; 3]] = &[[1.22, 1.24, 1.26], [0.70, 0.64, 0.56], [0.58, 0.50
 const LINT: &[[f32; 3]] = &[[2.3, 2.3, 2.25], [1.7, 1.68, 1.6], [2.9, 2.85, 2.7]];
 const SOOT: &[[f32; 3]] = &[[0.34, 0.30, 0.27], [0.46, 0.40, 0.33], [0.26, 0.24, 0.23]];
 
+impl Bit {
+    /// Najdalej, jak wygięcie może ją odsunąć od prostej.
+    fn sway(&self) -> f32 {
+        self.bend[0].abs() + self.bend[1].abs()
+    }
+}
 impl Bits {
     fn new(sorts: &[Sort], w: f32, h: f32, seed: u32) -> Option<Self> {
         let short = w.min(h);
@@ -66,13 +74,13 @@ impl Bits {
                 let bit = Bit {
                     at,
                     half: [turn.cos() * long / 2.0, turn.sin() * long / 2.0],
-                    bend: (r(9) - 0.5) * 0.5 * long,
+                    bend: [(r(9) - 0.5) * s.limp * long, (r(12) - 0.5) * s.limp * long],
                     // cieńsza od punktu jest bledsza, a nie węższa, więc podgląd wygląda jak plik
                     wide: wide.max(1.0),
                     tone: s.tones[(r(10) * s.tones.len() as f32) as usize % s.tones.len()],
                     power: mix(s.power[0], s.power[1], r(11)) * wide.min(1.0) * long.max(wide).min(1.0),
                 };
-                let tall = bit.half[1].abs() + bit.bend.abs() + bit.wide + 1.0;
+                let tall = bit.half[1].abs() + bit.sway() + bit.wide + 1.0;
                 let (from, to) = (((at[1] - tall) / band).max(0.0) as usize, ((at[1] + tall) / band).max(0.0) as usize);
                 if at[1] + tall < 0.0 || from >= bands.len() {
                     continue;
@@ -93,10 +101,10 @@ impl Bits {
             let [hx, hy] = b.half;
             let reach = b.wide / 2.0 + 1.0;
             let dy = y - b.at[1];
-            if dy.abs() > hy.abs() + b.bend.abs() + reach {
+            if dy.abs() > hy.abs() + b.sway() + reach {
                 continue;
             }
-            let far = hx.abs() + b.bend.abs() + reach;
+            let far = hx.abs() + b.sway() + reach;
             let (from, to) = ((b.at[0] - far).max(0.0) as usize, (b.at[0] + far).max(0.0) as usize);
             let long2 = (hx * hx + hy * hy).max(1e-6);
             let long = long2.sqrt();
@@ -104,7 +112,7 @@ impl Bits {
                 let dx = x as f32 + 0.5 - b.at[0];
                 let t = ((dx * hx + dy * hy) / long2).clamp(-1.0, 1.0);
                 // środek wygina się w bok, a końce cienieją
-                let bow = b.bend * (t * t - 0.4);
+                let bow = b.bend[0] * (t * t - 0.4) + b.bend[1] * 1.6 * t * (t * t - 0.8);
                 let (cx, cy) = (hx * t - hy / long * bow, hy * t + hx / long * bow);
                 let d = (dx - cx).hypot(dy - cy);
                 let k = (b.wide * (1.0 - 0.45 * t * t) / 2.0 + 0.5 - d).clamp(0.0, 1.0) * b.power;
@@ -122,6 +130,8 @@ struct Stock {
     board: [f32; 3],
     fibre: f32,
     grit: f32,
+    /// Jak mocno światło z boku pokazuje drobną fakturę.
+    nap: f32,
     /// Nierówna gęstość, którą widać pod światło.
     cloud: f32,
     /// Światło, które łagodnie słabnie w stronę jednego rogu.
@@ -129,52 +139,75 @@ struct Stock {
     sorts: Vec<Sort>,
 }
 fn stock(kind: BackKind) -> Stock {
-    let threads = |many: f32, power: f32| Sort { many, long: [6.0, 26.0], wide: [0.5, 1.1], power: [power * 0.4, power], tones: PALE, heaps: 0.0 };
-    let wood = |many: f32| Sort { many, long: [0.8, 4.2], wide: [0.5, 1.3], power: [0.16, 0.62], tones: WOOD, heaps: 0.12 };
+    let threads = |many: f32, power: f32| Sort { many, long: [6.0, 26.0], wide: [0.5, 1.1], power: [power * 0.4, power], tones: PALE, heaps: 0.0, limp: 0.55 };
+    let wood = |many: f32| Sort { many, long: [0.8, 4.2], wide: [0.5, 1.3], power: [0.16, 0.62], tones: WOOD, heaps: 0.12, limp: 0.16 };
     match kind {
         // powlekany: gładki, z delikatnym połyskiem i ledwie widoczną skórką
-        BackKind::White | BackKind::Own => Stock { board: [0.976, 0.974, 0.967], fibre: 0.0015, grit: 0.002, cloud: 0.006, light: 0.022, sorts: vec![] },
-        BackKind::Plain => {
-            Stock { board: [0.955, 0.947, 0.924], fibre: 0.011, grit: 0.009, cloud: 0.016, light: 0.01, sorts: vec![threads(900.0, 0.6), wood(130.0)] }
+        BackKind::White | BackKind::Own => {
+            Stock { board: [0.976, 0.974, 0.967], fibre: 0.001, grit: 0.002, nap: 0.006, cloud: 0.006, light: 0.022, sorts: vec![] }
         }
-        BackKind::Cream => {
-            Stock { board: [0.95, 0.915, 0.836], fibre: 0.014, grit: 0.010, cloud: 0.020, light: 0.012, sorts: vec![threads(1100.0, 0.7), wood(420.0)] }
-        }
+        BackKind::Plain => Stock {
+            board: [0.955, 0.947, 0.924],
+            fibre: 0.005,
+            grit: 0.009,
+            nap: 0.03,
+            cloud: 0.016,
+            light: 0.01,
+            sorts: vec![threads(900.0, 0.6), wood(130.0)],
+        },
+        BackKind::Cream => Stock {
+            board: [0.95, 0.915, 0.836],
+            fibre: 0.006,
+            grit: 0.010,
+            nap: 0.036,
+            cloud: 0.020,
+            light: 0.012,
+            sorts: vec![threads(1100.0, 0.7), wood(420.0)],
+        },
         BackKind::Pulp => Stock {
             board: [0.925, 0.89, 0.808],
-            fibre: 0.022,
+            fibre: 0.008,
             grit: 0.016,
+            nap: 0.052,
             cloud: 0.026,
             light: 0.010,
             sorts: vec![
                 threads(1500.0, 0.9),
                 wood(5200.0),
-                Sort { many: 150.0, long: [4.0, 9.0], wide: [0.6, 1.2], power: [0.22, 0.55], tones: WOOD, heaps: 0.0 },
+                Sort { many: 150.0, long: [4.0, 9.0], wide: [0.6, 1.2], power: [0.22, 0.55], tones: WOOD, heaps: 0.0, limp: 0.2 },
             ],
         },
-        BackKind::Notebook => {
-            Stock { board: [0.972, 0.963, 0.935], fibre: 0.010, grit: 0.007, cloud: 0.014, light: 0.012, sorts: vec![threads(800.0, 0.6), wood(160.0)] }
-        }
+        BackKind::Notebook => Stock {
+            board: [0.972, 0.963, 0.935],
+            fibre: 0.005,
+            grit: 0.007,
+            nap: 0.026,
+            cloud: 0.014,
+            light: 0.012,
+            sorts: vec![threads(800.0, 0.6), wood(160.0)],
+        },
         BackKind::Cardboard => Stock {
             board: [0.755, 0.605, 0.435],
-            fibre: 0.048,
-            grit: 0.038,
+            fibre: 0.026,
+            grit: 0.026,
+            nap: 0.08,
             cloud: 0.040,
             light: 0.03,
             sorts: vec![
-                Sort { many: 2600.0, long: [3.0, 15.0], wide: [0.6, 1.6], power: [0.12, 0.5], tones: BOARD, heaps: 0.0 },
-                Sort { many: 700.0, long: [0.8, 2.6], wide: [0.9, 2.2], power: [0.25, 0.7], tones: BOARD, heaps: 0.2 },
+                Sort { many: 2600.0, long: [3.0, 15.0], wide: [0.6, 1.6], power: [0.12, 0.5], tones: BOARD, heaps: 0.0, limp: 0.25 },
+                Sort { many: 700.0, long: [0.8, 2.6], wide: [0.9, 2.2], power: [0.25, 0.7], tones: BOARD, heaps: 0.2, limp: 0.25 },
             ],
         },
         BackKind::Album => Stock {
             board: [0.150, 0.144, 0.140],
-            fibre: 0.10,
-            grit: 0.12,
+            fibre: 0.055,
+            grit: 0.08,
+            nap: 0.18,
             cloud: 0.10,
             light: 0.08,
             sorts: vec![
-                Sort { many: 1300.0, long: [4.0, 18.0], wide: [0.5, 1.0], power: [0.06, 0.3], tones: LINT, heaps: 0.0 },
-                Sort { many: 260.0, long: [0.6, 1.6], wide: [0.6, 1.3], power: [0.2, 0.8], tones: LINT, heaps: 0.3 },
+                Sort { many: 1300.0, long: [4.0, 18.0], wide: [0.5, 1.0], power: [0.06, 0.3], tones: LINT, heaps: 0.0, limp: 0.45 },
+                Sort { many: 260.0, long: [0.6, 1.6], wide: [0.6, 1.3], power: [0.2, 0.8], tones: LINT, heaps: 0.3, limp: 0.45 },
             ],
         },
     }
@@ -198,11 +231,47 @@ struct Age {
     folds: Option<Sheet>,
 }
 
+/// Drobna faktura papieru: splątane włókna i ziarno między nimi. Z niej bierze się światło na kartce, ubytki farby
+/// i to, jak nadruk kończy się na brzegu, więc wszystko to pasuje do siebie.
+struct Nap {
+    hairs: [Wave; 3],
+    grain: [Wave; 2],
+    /// Ile faktury widać w tym powiększeniu. Na małym podglądzie uśrednia się i znika.
+    seen: f32,
+    /// Odstęp, z którego liczy się nachylenie.
+    step: f32,
+}
+impl Nap {
+    fn new(short: f32, seed: u32) -> Self {
+        let n = |n: u32| seed.wrapping_add(n);
+        let hair = |turn: f32, k: f32, salt: u32| Wave::wide([95.0 * k / short, 430.0 * k / short], turn, n(salt), 1.0);
+        let mut hairs = [hair(0.25, 1.0, 0), hair(1.35, 1.25, 1), hair(2.45, 0.8, 2)];
+        let seen = hairs[0].gain;
+        hairs.iter_mut().for_each(|w| w.gain = 1.0);
+        Self { hairs, grain: [Wave::new(1500.0 / short, 0.5, n(3), 0.6), Wave::new(760.0 / short, 1.2, n(4), 0.55)], seen, step: (short * 0.0004).max(1.0) }
+    }
+    /// Włókna od 0 do około 1 i ziarno około zera.
+    fn at(&self, x: f32, y: f32) -> [f32; 2] {
+        // włókno biegnie tam, gdzie fala przechodzi przez zero, więc jest cienkie i kręte
+        let hair = self.hairs.iter().map(|w| (1.0 - w.at(x, y).abs() * 4.5).max(0.0)).fold(0.0, f32::max);
+        [hair * self.seen, self.grain[0].at(x, y) + self.grain[1].at(x, y)]
+    }
+    fn high(&self, x: f32, y: f32) -> f32 {
+        let [hair, grain] = self.at(x, y);
+        0.55 * hair + 0.6 * grain
+    }
+    /// Światło pada z lewej od góry: zbocza od tej strony są jaśniejsze.
+    fn lit(&self, x: f32, y: f32) -> f32 {
+        self.high(x, y) - self.high(x - self.step, y - self.step)
+    }
+}
+
 pub(crate) struct Card {
     kind: BackKind,
     stock: Stock,
     fibre: Wave,
     grit: Wave,
+    nap: Nap,
     cloud: Field,
     blot: Field,
     short: f32,
@@ -345,13 +414,22 @@ impl Card {
         let mut stock = stock(b.kind);
         if let Some(p) = &old {
             let tones = if b.kind == BackKind::Album { LINT } else { SOOT };
-            stock.sorts.push(Sort { many: 900.0 * p.texture * p.texture, long: [0.5, 2.4], wide: [0.5, 1.7], power: [0.2, 0.75], tones, heaps: 0.45 });
+            stock.sorts.push(Sort {
+                many: 900.0 * p.texture * p.texture,
+                long: [0.5, 2.4],
+                wide: [0.5, 1.7],
+                power: [0.2, 0.75],
+                tones,
+                heaps: 0.45,
+                limp: 0.3,
+            });
         }
         let turn = random(9, 9, seed) * std::f32::consts::TAU;
         Self {
             kind: b.kind,
             fibre: Wave::wide([330.0 / short, 110.0 / short], 0.35, seed.wrapping_add(1), 1.0),
             grit: Wave::new(420.0 / short, 0.9, seed.wrapping_add(2), 1.0),
+            nap: Nap::new(short, seed.wrapping_add(20)),
             cloud: Field::cloud(w, h, 24.0 / short, seed.wrapping_add(3)),
             blot: Field::cloud(w, h, 2.4 / short, seed.wrapping_add(8)),
             short,
@@ -371,6 +449,12 @@ impl Card {
             stains: self.age.as_ref().map(|a| a.stains.iter().map(|s| s.row(y)).collect()).unwrap_or_default(),
         }
     }
+    /// Faktura w tym miejscu: włókna, ziarno i to, o ile drobinka jest ciemniejsza od papieru.
+    pub(super) fn relief(&self, row: &Row, x: f32, y: f32) -> [f32; 3] {
+        let bit = row.bits.get(x as usize).map_or(0.0, |b| 1.0 - super::bright(*b));
+        let [hair, grain] = self.nap.at(x, y);
+        [hair, grain, bit]
+    }
     pub(crate) fn at(&self, row: &Row, x: f32, y: f32) -> [f32; 3] {
         let (w, h) = self.size;
         let s = &self.stock;
@@ -379,8 +463,13 @@ impl Card {
             p.at(x, y)
         } else {
             let sun = (x - w / 2.0) * self.sun[0] + (y - h / 2.0) * self.sun[1];
-            let tone =
-                1.0 + s.fibre * self.fibre.at(x, y) + s.grit * self.grit.at(x, y) + s.cloud * self.cloud.at(x, y) + 0.35 * s.cloud * blot - s.light * sun;
+            let tone = 1.0
+                + s.fibre * self.fibre.at(x, y)
+                + s.grit * self.grit.at(x, y)
+                + s.cloud * self.cloud.at(x, y)
+                + 0.35 * s.cloud * blot
+                + s.nap * self.nap.lit(x, y)
+                - s.light * sun;
             // gęstsze miejsca są odrobinę cieplejsze, więc papier nie jest jednym kolorem
             let warm = s.cloud * 0.35 * blot;
             [s.board[0] * (tone + warm * 0.3), s.board[1] * tone, s.board[2] * (tone - warm)]

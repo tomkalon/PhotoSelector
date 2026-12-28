@@ -222,17 +222,17 @@ async function pickPreset(id, again = false) {
 }
 /** Wygląd zaraz po wybraniu presetu: po nim poznajemy, że coś w nim zmieniono. Pamięta też, czy papier i tło są jego częścią. */
 function lookNow() {
-  const { color, effects } = looked(), { form, size, gap, on } = L.note;
+  const { color, effects } = looked(), { on } = L.note;
   // same słowa nie są częścią presetu
-  return canon({ light: FLAT, color, effects: { .../** @type {any} */ (effects), caption: on ? { form, size, gap } : undefined } });
+  return canon({ light: FLAT, color, effects: { .../** @type {any} */ (effects), caption: on ? noteLook(L.note) : undefined } });
 }
 const cleanNow = effects => ({ look: lookNow(), card: structuredClone(L.card), page: structuredClone(L.page), has: { back: !!effects.back, page: !!effects.page } });
 const presetChanged = () => !!L.preset && !!L.clean && lookNow() !== L.clean.look;
 /** To, co widać, do zapisania w presecie. Papier i tło spoza niego, które zdjęcie już miało, do niego nie wchodzą. */
 function presetLook() {
-  const { color, effects = { seed: 0 } } = looked(), { page, back, caption: _, ...rest } = /** @type {any} */ (effects), was = L.clean, { on, form, size, gap } = L.note;
+  const { color, effects = { seed: 0 } } = looked(), { page, back, caption: _, ...rest } = /** @type {any} */ (effects), was = L.clean, { on } = L.note;
   const own = k => !was || was.has[k] || JSON.stringify(was[LAYERS[k].at]) !== JSON.stringify(L[LAYERS[k].at]);
-  return { color, effects: { ...rest, ...(page && own('page') && { page }), ...(back && own('back') && { back }), ...(on && { caption: { form, size, gap } }) } };
+  return { color, effects: { ...rest, ...(page && own('page') && { page }), ...(back && own('back') && { back }), ...(on && { caption: noteLook(L.note) }) } };
 }
 /** Po zapisie widoczny wygląd jest już presetem, bez osobnej siły. */
 function wearSaved(name, effects) {

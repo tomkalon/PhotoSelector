@@ -2,7 +2,7 @@
 //!
 //! Wszystko liczy się w szerokościach strony, więc podgląd i pełny plik mają te same wiersze. Gdy haseł jest więcej,
 //! najpierw wydłuża się strona, potem maleje zdjęcie, a na końcu litery. Reszta się nie drukuje i mówi o tym `Leaf::cut`.
-use super::caption::{BOLD, Caption, ITALIC, PLAIN, width};
+use super::caption::{BOLD, Caption, FACE, ITALIC, PLAIN, bare, clipped, faces, runs, stack, width};
 use hypher::{Lang, hyphenate};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeSet;
@@ -15,10 +15,11 @@ pub const LONG: usize = 6000;
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Article(&'static str);
 impl Article {
+    pub const EMPTY: Self = Self("");
     pub fn new(text: &str) -> Self {
         static ALL: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
-        let text: String = text.replace("\r\n", "\n").chars().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).take(LONG).collect();
-        let text = text.trim();
+        let text = clipped(text, LONG);
+        let text = text.as_str();
         if text.is_empty() {
             return Self::default();
         }
@@ -59,6 +60,8 @@ pub(super) struct Run {
     pub face: usize,
     pub text: String,
     pub x: f32,
+    /// Ile razy litery są większe od zwykłych w tym wierszu.
+    pub k: f32,
 }
 /// Wiersz na stronie: lewy brzeg, linia, na której stoją litery, i ich wielkość.
 #[derive(Clone, Debug, PartialEq)]
@@ -149,10 +152,15 @@ enum After {
 }
 
 fn pieces(entry: &str, room: f32) -> Vec<Piece> {
+    let (entry, marks) = faces(entry);
+    let entry = entry.as_str();
     let bold = heading(entry);
     let mut out = Vec::new();
     for (at, word) in words(entry) {
-        let face = if at < bold { BOLD } else { PLAIN };
+        // krój słowa to krój jego pierwszej litery, więc przecinek za kursywą też jest pochyły
+        let letter = at + word.find(char::is_alphanumeric).unwrap_or(0);
+        let own = marks.iter().rev().find(|m| m.0 <= letter).map_or(PLAIN, |m| m.1 & FACE);
+        let face = if at < bold { own | BOLD } else { own };
         let mut parts: Vec<(String, After)> = Vec::new();
         for joined in word.split_inclusive(['-', '–', '/']) {
             let from = joined.find(char::is_alphabetic).unwrap_or(0);
@@ -283,7 +291,7 @@ fn set(text: &str, room: f32) -> Vec<Set> {
             for p in &all[from..to] {
                 match runs.last_mut() {
                     Some(r) if !p.first => r.text.push_str(&p.text),
-                    _ => runs.push(Run { face: p.face, text: p.text.clone(), x: 0.0 }),
+                    _ => runs.push(Run { face: p.face, text: p.text.clone(), x: 0.0, k: 1.0 }),
                 }
             }
             let (first, last) = (from == 0, to == all.len());
@@ -332,7 +340,8 @@ impl Leaf {
         made
     }
     fn made(c: &Caption, photo: f32, tall: Option<f32>, wide: f32) -> Self {
-        let text = c.text.as_str();
+        let (text, plain) = (c.text.as_str(), bare(c.text.as_str()));
+        let plain = plain.as_str();
         let edge = (1.0 - wide) / 2.0;
         let title = 0.0115 + 0.038 * c.size;
         let (small, body) = (0.76 * title, 0.6 * title);
@@ -340,11 +349,11 @@ impl Leaf {
         let line = |face: usize, text: &str, em: f32, x: f32, base: f32, room: f32, right: bool| {
             let long = width(face, text);
             let em = em * (room / (long * em).max(room));
-            Row { runs: vec![Run { face, text: text.into(), x: 0.0 }], x: if right { x + room - long * em } else { x }, base, em }
+            Row { runs: vec![Run { face, text: text.into(), x: 0.0, k: 1.0 }], x: if right { x + room - long * em } else { x }, base, em }
         };
 
         let own = c.head.as_str();
-        let name = if own.is_empty() { head(text) } else { own.to_string() };
+        let name = if own.is_empty() { head(plain) } else { bare(own) };
         let number = if c.number > 0 { c.number.to_string() } else { String::new() };
         let mut top = edge;
         if !name.is_empty() || !number.is_empty() {
@@ -359,13 +368,23 @@ impl Leaf {
 
         // tytuł i autor pod zdjęciem, licząc od jego dolnego brzegu
         let space = title * (0.9 + 2.1 * c.gap);
+        let (step, loose) = c.step();
+        let lead = LEAD * loose;
         let mut under = Vec::new();
         let mut below = 0.0;
-        for (words, face, em, step) in [(c.title.as_str(), PLAIN, title, 0.0), (c.author.as_str(), ITALIC, 0.62 * title, 0.95 * title)] {
-            if !words.is_empty() {
-                below = if under.is_empty() { space } else { below + step };
-                under.push(line(face, words, em, edge, below, wide, false));
+        for (words, face, em) in [(c.title, PLAIN, title), (c.author, ITALIC, 0.62 * title)] {
+            let words = words.lines();
+            if words.is_empty() {
+                continue;
             }
+            let first = if under.is_empty() { space } else { below + 0.95 * title * loose };
+            let (at, more) = stack(&words, step);
+            let lines: Vec<_> = words.into_iter().map(|l| runs(l, face)).collect();
+            let long = lines.iter().map(|l| l.1).fold(0.0, f32::max);
+            for ((runs, _), at) in lines.into_iter().zip(at) {
+                under.push(Row { runs, x: edge, base: first + at * em, em: em * (wide / (long * em).max(wide)) });
+            }
+            below = first + more * em;
         }
         below = match (under.is_empty(), text.is_empty()) {
             (true, true) => 0.0,
@@ -374,10 +393,10 @@ impl Leaf {
             (false, false) => below + 1.35 * title,
         };
 
-        let cols = columns(text);
+        let cols = columns(plain);
         let column = |b: f32| (wide - (cols - 1) as f32 * GUTTER * b) / cols as f32;
         let bottom = 1.25 * edge;
-        let need = (guess(text, column(body) / body) / cols as f32).ceil() * LEAD * body;
+        let need = (guess(plain, column(body) / body) / cols as f32).ceil() * lead * body;
         let high = tall.unwrap_or_else(|| (top + wide * photo + below + need + bottom).min(BOOK));
 
         // miejsce na zdjęcie i hasła razem; dolny margines może oddać dwa wiersze, żeby zdjęcie nie zwężało się o włos
@@ -390,7 +409,7 @@ impl Leaf {
             }
             b = body * k;
             lines = set(text, column(b) / b);
-            let need = lines.len().div_ceil(cols) as f32 * LEAD * b;
+            let need = lines.len().div_ceil(cols) as f32 * lead * b;
             shown = if full + need <= both + 0.4 * bottom { full } else { (both - need).min(full) };
             if shown >= LEAST * full {
                 break;
@@ -399,7 +418,7 @@ impl Leaf {
                 shown = LEAST * full;
             }
         }
-        let fits = (((both + 0.4 * bottom - shown) / (LEAD * b) + 0.01).floor() as usize) * cols;
+        let fits = (((both + 0.4 * bottom - shown) / (lead * b) + 0.01).floor() as usize) * cols;
         let cut = lines.get(fits).map(|_| {
             let words: Vec<&str> = lines[fits..].iter().flat_map(|l| l.runs.iter().map(|r| r.text.as_str())).take(5).collect();
             words.join(" ")
@@ -415,7 +434,7 @@ impl Leaf {
         if cols == 2 && cut.is_none() && lonely(half) && !lonely(half + 1) {
             half += 1;
         }
-        let base = |n: usize| start + (0.8 + LEAD * n as f32) * b;
+        let base = |n: usize| start + (0.8 + lead * n as f32) * b;
         if cols == 2 && lines.len() > 1 {
             rules.push([0.5 - 0.00065, start + 0.12 * b, 0.5 + 0.00065, base(half - 1) + 0.3 * b]);
         }
@@ -431,7 +450,7 @@ impl Leaf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::effect::caption::{Form, Words};
+    use crate::effect::caption::{Form, TO_BOLD, TO_ITALIC, Words};
     use crate::effect::{Back, BackKind, BackShape, Effects, Frame, Page};
     use image::{Rgb, RgbImage};
 
@@ -512,6 +531,22 @@ mod tests {
     }
 
     #[test]
+    fn own_faces_work_in_the_title_and_in_the_entries() {
+        let (b, i) = (TO_BOLD, TO_ITALIC);
+        let marked = format!("KONIK, owad ({i}Chorthippus brunneus{i}), {b}pospolity{b} na łąkach.");
+        let faces: Vec<_> = set(&marked, 60.0).into_iter().flat_map(|l| l.runs).map(|r| (r.face, r.text)).collect();
+        let want =
+            [(BOLD, "KONIK,"), (PLAIN, "owad"), (ITALIC, "(Chorthippus"), (ITALIC, "brunneus),"), (BOLD, "pospolity"), (PLAIN, "na"), (PLAIN, "łąkach.")];
+        assert_eq!(faces, want.map(|(f, t)| (f, t.to_string())));
+        // znaczniki nie zmieniają kształtu strony ani nagłówka, a wiersz tytułu go wydłuża
+        let made = |c: &Caption| Leaf::made(c, 0.667, None, 0.847);
+        let (plain, own) = (made(&note(&bare(&marked))), made(&note(&marked)));
+        assert!(plain.high == own.high && all_text(&own).starts_with("KONIK 117"));
+        let two = made(&Caption { title: Words::new(&format!("Konik\n{i}Chorthippus")), ..note(&marked) });
+        assert!(two.high > own.high && two.rows.iter().any(|r| r.runs[0].face == ITALIC && r.runs[0].text == "Chorthippus"));
+    }
+
+    #[test]
     fn a_page_grows_then_the_photo_and_the_letters_shrink() {
         let made = |n: usize, photo: f32, tall| Leaf::made(&note(&vec![TEXT; n].join("\n")), photo, tall, 0.847);
         let (one, two, six) = (made(1, 0.667, None), made(2, 0.667, None), made(6, 0.667, None));
@@ -558,7 +593,12 @@ mod tests {
         for (g, want) in got.iter().zip(SHAPES) {
             assert!((g - want).abs() < 0.001, "{got:?}");
         }
+        // dwa wiersze tytułu i dwa autora
+        let c = Caption { title: Words::new("Konik\nChorthippus"), author: Words::new("fot. Jan\nKraków"), ..note(TEXT) };
+        let got = Effects { page: Some(Page { size: 0.75, ..Page::default() }), caption: Some(c), ..Effects::default() }.shape(1.5);
+        assert!((got - MORE).abs() < 0.001, "{got}");
     }
+    const MORE: f32 = 0.9564;
     const SHAPES: [f32; 5] = [1.1846, 1.0064, 0.7723, 0.7107, 0.6667];
 
     #[test]

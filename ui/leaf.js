@@ -30,7 +30,7 @@ function leafName(entry) {
 }
 /** Nagłówek, który program robi sam: pierwsze i ostatnie hasło. */
 function leafHead(text) {
-  const names = leafEntries(text).map(leafName).filter(Boolean), [a, b] = [names[0], names.at(-1)];
+  const names = leafEntries(bare(text)).map(leafName).filter(Boolean), [a, b] = [names[0], names.at(-1)];
   return !a ? '' : a === b ? a : `${a} — ${b}`;
 }
 
@@ -63,12 +63,12 @@ function joinLines(block) {
 function leafHigh(n, photo, { shape, size }) {
   const fixed = { square: 1, portrait: 1.25 }[shape];
   if (fixed) return fixed;
-  const text = (n.text ?? '').trim(), wide = .72 + .2 * (size - .4) / .55, edge = (1 - wide) / 2, title = .0115 + .038 * n.size, small = .76 * title, body = .6 * title, space = title * (.9 + 2.1 * n.gap);
-  const top = n.head || n.number || leafHead(text) ? .72 * edge + (.9 + .62 + 1.1) * small : edge, words = [n.title, n.author].filter(Boolean).length;
-  const below = !words ? text ? .8 * space : 0 : space + (words > 1 ? .95 * title : 0) + (text ? 1.35 : .25) * title;
+  const text = bare(n.text).trim(), wide = .72 + .2 * (size - .4) / .55, edge = (1 - wide) / 2, title = .0115 + .038 * n.size, small = .76 * title, body = .6 * title, space = title * (.9 + 2.1 * n.gap);
+  const top = n.head || n.number || leafHead(text) ? .72 * edge + (.9 + .62 + 1.1) * small : edge, rows1 = lineCount(n.title), rows2 = lineCount(n.author), step = .9 + (n.lead ?? NOTE.lead), loose = step / LEAD;
+  const below = !rows1 && !rows2 ? text ? .8 * space : 0 : space + (rows1 && rows2 ? .95 * title * loose : 0) + title * ((rows1 && stack(n.title, step)[1]) + (rows2 && .62 * stack(n.author, step)[1])) + (text ? 1.35 : .25) * title;
   const cols = [...text].length < 160 ? 1 : 2, room = (wide - (cols - 1) * 2.1 * body) / cols / body;
   const rows = Math.ceil(leafEntries(text).reduce((sum, p) => sum + Math.ceil(([...p].length + 3) * .47 / room), 0) / cols);
-  return Math.min(1.5, top + wide * photo + below + rows * 1.25 * body + 1.25 * edge);
+  return Math.min(1.5, top + wide * photo + below + rows * 1.25 * loose * body + 1.25 * edge);
 }
 
 /** Przykładowe hasła na kafelek, zanim zdjęcie dostanie własne. */
@@ -78,12 +78,12 @@ KLISZA, płyta szklana albo błona pokryta emulsją, na której powstaje obraz o
 OBIEKTYW, zespół soczewek rzucających obraz na kliszę. Przysłona reguluje ilość światła i głębię ostrości.` };
 
 /** Pola strony w panelu podpisu. */
-const leafFields = () => `<label class="noteText"><span>Hasła</span><textarea id="note-text" rows="9" maxlength="${LONG}" spellcheck="false" placeholder="BAZYLIKA, w starożytnym Rzymie hala publiczna, miejsce sądów i handlu.&#10;BAZYLISZEK, w podaniach potwór o ciele węża i głowie koguta."></textarea></label>
+const leafFields = () => `${richField('note-text', 'Hasła', { most: LONG, sizes: false, cls: 'long', tip: 'BAZYLIKA, w starożytnym Rzymie hala publiczna, miejsce sądów i handlu.\nBAZYLISZEK, w podaniach potwór o ciele węża i głowie koguta.' })}
   <p id="note-cut" class="fits" role="status"></p>
   <p class="dim">Każdy akapit to jedno hasło. Słowa WIELKIMI LITERAMI na jego początku będą pogrubione.</p>
   <div class="leafTop"><label class="noteText"><span>Nagłówek</span><input id="note-head" type="text" maxlength="80" spellcheck="false" autocomplete="off"></label><label class="noteText"><span>Strona</span><input id="note-number" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="117"></label></div>`;
 function drawLeaf(n) {
-  $('note-text').value !== n.text && ($('note-text').value = n.text);
+  writeRich($('note-text'), n.text);
   $('note-head').value !== n.head && ($('note-head').value = n.head);
   $('note-number').value !== String(n.number || '') && ($('note-number').value = n.number || '');
   $('note-head').placeholder = leafHead(n.text) || 'Z pierwszego i ostatniego hasła';
@@ -105,13 +105,3 @@ function sayCut() {
   p.hidden = !L.cut;
   p.textContent = L.cut ? `Nie mieści się od słów: „${L.cut}…”. Skróć tekst albo zmniejsz litery.` : '';
 }
-$('light').addEventListener('paste', e => {
-  if (e.target.id !== 'note-text') return;
-  const raw = e.clipboardData?.getData('text/plain');
-  if (!raw) return;
-  e.preventDefault();
-  const box = /** @type {HTMLTextAreaElement} */ (e.target), text = tidyText(raw), room = LONG - box.value.length + box.selectionEnd - box.selectionStart;
-  // tak wstawiony tekst można cofnąć przez Ctrl+Z
-  document.execCommand('insertText', false, text.slice(0, room));
-  if (text.length > room) { L.said = `Strona mieści najwyżej ${LONG} znaków, więc ostatnie ${text.length - room} się nie wkleiło.`; drawLight(); }
-});

@@ -458,7 +458,7 @@ $('light').addEventListener('input', e => {
   L.quick = true;
   if (part === 'color') { L.hues++; tint(k === 'power' ? lutPower(+e.target.value) : { [k]: +e.target.value }); }
   else if (part in LAYERS) slideCard(k, +e.target.value);
-  else if (part === 'note') changeNote({ [k]: k in NOTE_SLIDES ? +e.target.value : k === 'number' ? Math.min(9999, parseInt(e.target.value.replace(/\D/g, ''), 10) || 0) : e.target.value });
+  else if (part === 'note') changeNote({ [k]: k in NOTE_SLIDES ? +e.target.value : k === 'number' ? Math.min(9999, parseInt(e.target.value.replace(/\D/g, ''), 10) || 0) : isRich(e.target) ? readRich(e.target) : e.target.value });
   else if (part === 'fx') changeFx({ [k]: +e.target.value });
   else if (part === 'preset') { L.strength = +e.target.value; drawLight(); previewLight(); }
   else if (e.target.id === 'fxOn') tickFx(L.pick, e.target.checked);
@@ -520,7 +520,7 @@ $('lightHold').addEventListener('pointerdown', e => { e.currentTarget.setPointer
 for (const t of ['pointerup', 'pointercancel']) $('lightHold').addEventListener(t, () => holdLight(false));
 document.addEventListener('keydown', e => {
   // w oknie folderu Ctrl+Z dotyczy wpisywanej nazwy
-  if (!L || $('folderBox').open || $('overBox').open || $('backBox').open || $('copyBox').open || ['text', 'textarea'].includes(e.target.type)) return;
+  if (!L || $('folderBox').open || $('overBox').open || $('backBox').open || $('copyBox').open || e.target.type === 'text' || isRich(e.target)) return;
   const letter = e.key.toLowerCase();
   if (e.ctrlKey && !e.altKey && (letter === 'z' || letter === 'y')) {
     e.preventDefault();

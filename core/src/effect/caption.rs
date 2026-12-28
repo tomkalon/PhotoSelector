@@ -7,45 +7,115 @@ use super::{Wave, blend};
 use crate::light::step;
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont, point};
 use rayon::prelude::*;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::sync::LazyLock;
 
-/// Tyle znaków ma najdłuższy tytuł. Tak samo liczy okno.
-pub const LETTERS: usize = 80;
-const BYTES: usize = 200;
+/// Tyle znaków i wierszy ma najdłuższy tytuł. Tak samo liczy okno.
+pub const LETTERS: usize = 160;
+pub const LINES: usize = 6;
+
+/// Znaczniki w tekście: od każdego krój zmienia się na drugi, najdalej do końca wiersza. Nie ma ich na klawiaturze
+/// ani w kroju pisma, więc nie mylą się z treścią, a starsza wersja programu po prostu je pominie.
+pub const TO_BOLD: char = '\u{E001}';
+pub const TO_ITALIC: char = '\u{E002}';
+/// Te dwa zmieniają wielkość liter: na mniejsze, na większe i z powrotem.
+pub const TO_SMALL: char = '\u{E003}';
+pub const TO_LARGE: char = '\u{E004}';
+fn is_mark(c: char) -> bool {
+    matches!(c, TO_BOLD | TO_ITALIC | TO_SMALL | TO_LARGE)
+}
+/// Sama treść, bez znaczników.
+pub(super) fn bare(text: &str) -> String {
+    text.chars().filter(|c| !is_mark(*c)).collect()
+}
+/// Tekst ucięty do `most` znaków, nie licząc znaczników, i bez innych znaków sterujących niż koniec wiersza.
+pub(super) fn clipped(text: &str, most: usize) -> String {
+    let mut n = 0;
+    let all = text.replace("\r\n", "\n");
+    let all = all.chars().take_while(|c| {
+        n += usize::from(!is_mark(*c));
+        n <= most
+    });
+    let all: String = all.map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).collect();
+    if bare(&all).trim().is_empty() { String::new() } else { all.trim().to_string() }
+}
+/// Treść jednego wiersza i miejsca, od których zmienia się w nim krój albo wielkość liter.
+pub(super) fn faces(line: &str) -> (String, Vec<(usize, usize)>) {
+    let (mut text, mut all, mut face) = (String::new(), vec![(0, PLAIN)], PLAIN);
+    for c in line.chars() {
+        match c {
+            TO_BOLD => face ^= BOLD,
+            TO_ITALIC => face ^= ITALIC,
+            TO_SMALL => face = (face ^ LITTLE) & !LARGE,
+            TO_LARGE => face = (face ^ LARGE) & !LITTLE,
+            _ => {
+                if all.last().is_some_and(|l| l.1 != face) {
+                    all.push((text.len(), face));
+                }
+                text.push(c);
+            }
+        }
+    }
+    (text, all)
+}
+/// Wiersz podzielony na kawałki z jednym krojem i jego szerokość. `base` to krój bez znaczników.
+pub(super) fn runs(line: &str, base: usize) -> (Vec<Run>, f32) {
+    let (text, all) = faces(line);
+    let (mut out, mut x) = (Vec::new(), 0.0);
+    for (n, (from, face)) in all.iter().enumerate() {
+        let part = &text[*from..all.get(n + 1).map_or(text.len(), |l| l.0)];
+        if !part.is_empty() {
+            let (k, face) = (sized(*face), (face & FACE) ^ base);
+            out.push(Run { face, text: part.into(), x, k });
+            x += width(face, part) * k;
+        }
+    }
+    (out, x)
+}
+
+/// Ile razy litery są większe od zwykłych.
+fn sized(face: usize) -> f32 {
+    match face & !FACE {
+        LITTLE => 0.7,
+        LARGE => 1.4,
+        _ => 1.0,
+    }
+}
+/// Największe litery w wierszu. Od nich zależy, ile zajmuje miejsca.
+fn tallest(line: &str) -> f32 {
+    let k = runs(line, PLAIN).0.iter().filter(|r| !r.text.trim().is_empty()).map(|r| r.k).fold(0.0, f32::max);
+    if k > 0.0 { k } else { 1.0 }
+}
+/// Linie kolejnych wierszy i to, o ile niżej kończy się ostatni niż jeden zwykły wiersz, w wielkościach liter.
+/// Zero to miejsce, w którym stoi pierwszy wiersz zwykłych liter. Tak samo liczy okno (`stack`).
+pub(super) fn stack(lines: &[&str], step: f32) -> (Vec<f32>, f32) {
+    let tall: Vec<f32> = lines.iter().map(|l| tallest(l)).collect();
+    let mut at = 0.72 * (tall.first().unwrap_or(&1.0) - 1.0);
+    let mut all = vec![at];
+    for t in tall.windows(2) {
+        // większe litery odsuwają się od wiersza nad sobą, a trochę też od tego pod sobą
+        at += step * (0.3 * t[0] + 0.7 * t[1]);
+        all.push(at);
+    }
+    (all, at + 0.23 * (tall.last().unwrap_or(&1.0) - 1.0))
+}
 
 /// Krótki napis, który kopiuje się razem z resztą ustawień.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Words {
-    len: u8,
-    text: [u8; BYTES],
-}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Words(Article);
 impl Words {
-    pub const EMPTY: Self = Self { len: 0, text: [0; BYTES] };
+    pub const EMPTY: Self = Self(Article::EMPTY);
     /// Za długi napis jest ucięty, a nie odrzucony, żeby jeden podpis nie zablokował wczytania poprawek.
     pub fn new(text: &str) -> Self {
-        let mut out = Self::EMPTY;
-        for c in text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(LETTERS) {
-            let at = usize::from(out.len);
-            if at + c.len_utf8() > BYTES {
-                break;
-            }
-            out.len += c.encode_utf8(&mut out.text[at..]).len() as u8;
-        }
-        out
+        Self(Article::new(&clipped(text, LETTERS).splitn(LINES, '\n').map(|l| l.replace('\n', " ")).collect::<Vec<_>>().join("\n")))
     }
-    pub fn as_str(&self) -> &str {
-        std::str::from_utf8(&self.text[..usize::from(self.len)]).unwrap_or_default().trim()
+    pub fn as_str(&self) -> &'static str {
+        self.0.as_str()
     }
-}
-impl std::fmt::Debug for Words {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.as_str().fmt(f)
-    }
-}
-impl Serialize for Words {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(self.as_str())
+    /// Kolejne wiersze. Pusty napis nie ma żadnego.
+    pub(super) fn lines(&self) -> Vec<&'static str> {
+        if self.0.is_empty() { Vec::new() } else { self.as_str().split('\n').map(str::trim).collect() }
     }
 }
 impl<'de> Deserialize<'de> for Words {
@@ -81,6 +151,9 @@ pub struct Caption {
     pub size: f32,
     /// Odstęp od zdjęcia.
     pub gap: f32,
+    /// Odstęp między wierszami.
+    #[serde(skip_serializing_if = "usual")]
+    pub lead: f32,
     /// Hasła na stronie leksykonu, każde w osobnym akapicie.
     #[serde(skip_serializing_if = "Article::is_empty")]
     pub text: Article,
@@ -95,6 +168,12 @@ pub struct Caption {
 fn none(n: &u16) -> bool {
     *n == 0
 }
+/// Zwykły odstęp między wierszami.
+const USUAL: f32 = 0.3;
+#[allow(clippy::trivially_copy_pass_by_ref, clippy::float_cmp)]
+fn usual(v: &f32) -> bool {
+    *v == USUAL
+}
 impl Default for Caption {
     fn default() -> Self {
         Self {
@@ -103,6 +182,7 @@ impl Default for Caption {
             form: Form::Book,
             size: 0.4,
             gap: 0.35,
+            lead: USUAL,
             text: Article::default(),
             head: Article::default(),
             number: 0,
@@ -113,6 +193,8 @@ impl Default for Caption {
 /// Jeden wiersz w układzie. Wymiary jako część wielkości liter tytułu.
 struct Spot {
     author: bool,
+    /// Który to wiersz tytułu albo autora.
+    line: usize,
     em: f32,
     /// Linia, na której stoją litery, licząc od góry napisu.
     base: f32,
@@ -122,6 +204,8 @@ struct Spot {
 /// Autor jest mniejszy od tytułu, a wzdłuż boku jeszcze mniejszy.
 const SMALL: f32 = 0.66;
 const TINY: f32 = 0.56;
+/// Zwykły odstęp między wierszami tytułu albo autora, w wielkościach ich liter.
+const STEP: f32 = 1.2;
 
 impl Caption {
     pub fn is_blank(&self) -> bool {
@@ -129,41 +213,56 @@ impl Caption {
         self.title.as_str().is_empty() && self.author.as_str().is_empty() && !page
     }
     pub fn valid(&self) -> bool {
-        [self.size, self.gap].iter().all(|v| (0.0..=1.0).contains(v))
+        [self.size, self.gap, self.lead].iter().all(|v| (0.0..=1.0).contains(v))
     }
     /// Wielkość liter tytułu przy krótszym boku `short`.
     fn em(&self, short: f32) -> f32 {
         short * (0.02 + 0.042 * self.size)
     }
+    /// Odstęp między wierszami w wielkościach liter i to, ile razy jest większy od zwykłego.
+    pub(super) fn step(&self) -> (f32, f32) {
+        let step = 0.9 + self.lead;
+        (step, step / STEP)
+    }
     /// Wiersze pod zdjęciem i ich wspólna wysokość.
     fn plan(&self) -> (Vec<Spot>, f32) {
-        let (title, author) = (!self.title.as_str().is_empty(), !self.author.as_str().is_empty());
-        let one = |author, em, base, side| Spot { author, em, base, side };
-        let side = if self.form == Form::Plate { 0.5 } else { 0.0 };
+        let (step, loose) = self.step();
+        let (title, author) = (self.title.lines(), self.author.lines());
+        let (names, signs) = (stack(&title, step), stack(&author, step));
         let mut all = Vec::new();
-        let mut tall = 0.0;
-        if self.form == Form::Etching && author {
-            all.push(one(true, TINY, 0.42, 0.0));
-            tall = 0.56;
+        // zwraca, o ile niżej kończy się ostatni wiersz niż pierwszy zwykły
+        let mut put = |author, (at, more): &(Vec<f32>, f32), em: f32, base: f32, side| {
+            all.extend(at.iter().enumerate().map(|(line, at)| Spot { author, line, em, base: base + at * em, side }));
+            more * em
+        };
+        let (mut tall, mut under) = (0.0, 0.72);
+        if self.form == Form::Etching && !author.is_empty() {
+            let more = put(true, &signs, TINY, 0.42, 0.0);
+            (tall, under) = (0.56 + more, 0.42 + more + 1.2 * loose);
         }
-        if title {
+        // tytuł i autor w jednym wierszu stoją na tej samej linii, nawet gdy mają różne litery
+        let lift = names.0[0].max(signs.0[0] * SMALL);
+        let row = self.form == Form::Postcard && !title.is_empty() && !author.is_empty();
+        let side = if self.form == Form::Plate { 0.5 } else { 0.0 };
+        if !title.is_empty() {
             let side = match self.form {
                 Form::Postcard => 1.0,
                 Form::Etching => 0.5,
                 _ => side,
             };
-            let base = if tall > 0.0 { 1.62 } else { 0.72 };
-            all.push(one(false, 1.0, base, side));
-            tall = base + 0.23;
+            let base = if row { under + lift - names.0[0] } else { under };
+            let more = put(false, &names, 1.0, base, side);
+            tall = base + more + 0.23;
+            under = base + more + 0.94 * loose;
         }
-        if author && !matches!(self.form, Form::Etching | Form::Press) {
-            let base = match self.form {
-                Form::Postcard if title => 0.72,
-                _ if title => 1.66,
-                _ => 0.5,
+        if !author.is_empty() && !matches!(self.form, Form::Etching | Form::Press) {
+            let base = match (title.is_empty(), row) {
+                (true, _) => 0.5,
+                (_, true) => 0.72 + lift - signs.0[0] * SMALL,
+                _ => under,
             };
-            all.push(one(true, SMALL, base, side));
-            tall = tall.max(base + 0.16);
+            let more = put(true, &signs, SMALL, base, side);
+            tall = tall.max(base + more + 0.16);
         }
         (all, tall)
     }
@@ -180,7 +279,8 @@ impl Caption {
     /// Miejsce potrzebne na kartce obok zdjęcia i pod nim, razem z odstępem.
     pub(super) fn room(&self, short: f32) -> [f32; 2] {
         let (em, tall) = (self.em(short), self.plan().1);
-        [if self.upright() { em * TINY * 1.4 } else { 0.0 }, if tall > 0.0 { em * (tall + self.gap()) } else { 0.0 }]
+        let side = 1.4 + stack(&self.author.lines(), self.step().0).1;
+        [if self.upright() { em * TINY * side } else { 0.0 }, if tall > 0.0 { em * (tall + self.gap()) } else { 0.0 }]
     }
     /// Najwęższy brzeg ramki z boku i u dołu, w którym mieści się napis, jako część krótszego boku.
     pub(super) fn margin(&self) -> [f32; 2] {
@@ -190,10 +290,14 @@ impl Caption {
     }
 }
 
-/// Kroje: zwykły, pochyły i gruby.
+/// Kroje: zwykły, pochyły i gruby. Suma dwóch ostatnich to krój gruby i pochyły naraz.
 pub(super) const PLAIN: usize = 0;
 pub(super) const ITALIC: usize = 1;
 pub(super) const BOLD: usize = 2;
+/// Krój bez wielkości. Mniejsze i większe litery to dwa następne bity.
+pub(super) const FACE: usize = 3;
+const LITTLE: usize = 4;
+const LARGE: usize = 8;
 static BOOK: LazyLock<Option<[FontRef<'static>; 3]>> = LazyLock::new(|| {
     let read = |data| FontRef::try_from_slice(data).ok();
     Some([
@@ -202,6 +306,9 @@ static BOOK: LazyLock<Option<[FontRef<'static>; 3]>> = LazyLock::new(|| {
         read(include_bytes!("../../fonts/OldStandard-Bold.ttf"))?,
     ])
 });
+
+/// O tyle grubsze są kreski pochyłych liter w kroju grubym i pochyłym naraz. Osobnego takiego kroju nie ma.
+const HEAVY: f32 = 0.034;
 
 /// Kolor farby na jasnym papierze i na ciemnym.
 const INK: [f32; 3] = [0.135, 0.115, 0.108];
@@ -232,25 +339,30 @@ impl Printed {
         let free = |m: f32| (m - tall * em).max(0.0);
         let y = low + margin.map_or(gap, |m| (free(m) * (c.gap / 0.7).min(0.7) * c.near()).max(gap));
         let fonts = BOOK.as_ref().filter(|_| em > 0.5 && right - left > 4.0);
-        let text = |author: bool| if author { c.author.as_str() } else { c.title.as_str() };
-        let salt = |author: bool| seed.wrapping_add(u32::from(author) * 50);
+        let set = |words: Words, base: usize| -> Vec<(Vec<Run>, f32)> { words.lines().into_iter().map(|l| runs(l, base)).collect() };
+        let (title, author) = (set(c.title, PLAIN), set(c.author, ITALIC));
+        let text = |s: &Spot| if s.author { &author[s.line] } else { &title[s.line] };
+        let salt = |author: bool, line: usize| seed.wrapping_add(u32::from(author) * 50 + line as u32 * 13);
         // za długi napis robi się mniejszy, ale nie wychodzi poza zdjęcie; dwa w jednym wierszu maleją razem
         let room = right - left;
-        let wide = |s: &Spot| fonts.map_or(0.0, |f| em * s.em * spread(&f[usize::from(s.author)], text(s.author)).1);
+        let widest = |all: &[(Vec<Run>, f32)]| all.iter().map(|l| l.1).fold(0.0, f32::max);
+        let wide = |author: bool| spots.iter().filter(|s| s.author == author).map(|s| em * s.em * text(s).1).fold(0.0, f32::max);
         let fit = |all: f32| (room / all.max(1.0)).min(1.0);
-        let row = (c.form == Form::Postcard).then(|| fit(spots.iter().map(wide).sum::<f32>() + if spots.len() > 1 { em * 1.4 } else { 0.0 }));
+        let both = !title.is_empty() && !author.is_empty();
+        let row = (c.form == Form::Postcard).then(|| fit(wide(false) + wide(true) + if both { em * 1.4 } else { 0.0 }));
         let line = |s: &Spot| {
-            let size = em * s.em * row.unwrap_or_else(|| fit(wide(s)));
-            Line::new(&fonts?[usize::from(s.author)], text(s.author), size, [left, y + em * s.base], room, s.side, salt(s.author))
+            let (size, (runs, long)) = (em * s.em * row.unwrap_or_else(|| fit(wide(s.author))), text(s));
+            Line::set(fonts?, runs, size, [left + (room - long * size) * s.side, y + em * s.base], 72.0, salt(s.author, s.line))
         };
         let mut lines: Vec<Line> = spots.iter().filter_map(line).collect();
         if c.upright() {
             let small = em * TINY;
-            let along = fonts.and_then(|f| {
-                let size = small * ((low - top) / (small * spread(&f[1], text(true)).1).max(1.0)).min(1.0);
-                Line::new(&f[1], text(true), size, [0.0; 2], low - top, 0.0, salt(true))
-            });
-            lines.extend(along.map(|l| l.upright([right + small * 1.05, low])));
+            let size = small * ((low - top) / (small * widest(&author)).max(1.0)).min(1.0);
+            let at = stack(&c.author.lines(), c.step().0).0;
+            lines.extend(author.iter().enumerate().filter_map(|(n, (runs, _))| {
+                let along = Line::set(fonts?, runs, size, [0.0; 2], 72.0, salt(true, n))?;
+                Some(along.upright([right + small * (1.05 + at[n]), low]))
+            }));
         }
         Self { lines, dark }
     }
@@ -326,23 +438,33 @@ fn soften(px: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
     pass(&pass(px, 1, w, |x, _| x), w, h, |_, y| y)
 }
 
-/// Litery jednego kroju z ich początkami.
-type Part = (&'static FontRef<'static>, Vec<(GlyphId, f32)>);
+/// Litery jednego kroju z ich początkami i ich wielkość.
+type Part = (&'static FontRef<'static>, Vec<(GlyphId, f32)>, f32);
 
+/// Krój z zestawu. Gruby i pochyły naraz to pochyły z pogrubionymi kreskami.
+fn font_of(fonts: &'static [FontRef<'static>; 3], face: usize) -> &'static FontRef<'static> {
+    &fonts[if face == BOLD | ITALIC { ITALIC } else { face }]
+}
 /// Litery z ich początkami i szerokość całego napisu przy wielkości 1. Znaki spoza kroju są pominięte.
-fn spread(font: &FontRef<'static>, text: &str) -> (Vec<(GlyphId, f32)>, f32) {
+fn spread(fonts: &'static [FontRef<'static>; 3], face: usize, text: &str) -> (Vec<(GlyphId, f32)>, f32) {
+    let font = font_of(fonts, face);
     let one = font.as_scaled(unit(font));
+    let heavy = face == BOLD | ITALIC;
     let (mut all, mut wide): (Vec<(GlyphId, f32)>, f32) = (Vec::new(), 0.0);
     for g in text.chars().map(|c| font.glyph_id(c)).filter(|g| g.0 != 0) {
         wide += all.last().map_or(0.0, |l| one.kern(l.0, g));
         all.push((g, wide));
+        if heavy {
+            all.extend([(g, wide + HEAVY / 2.0), (g, wide + HEAVY)]);
+            wide += HEAVY;
+        }
         wide += one.h_advance(g);
     }
     (all, wide)
 }
 /// Szerokość napisu wybranym krojem, w wielkościach liter.
 pub(super) fn width(face: usize, text: &str) -> f32 {
-    BOOK.as_ref().map_or(0.0, |f| spread(&f[face], text).1)
+    BOOK.as_ref().map_or(0.0, |f| spread(f, face, text).1)
 }
 /// Skala, w której firet ma wielkość 1.
 fn unit(font: &FontRef<'static>) -> PxScale {
@@ -350,24 +472,19 @@ fn unit(font: &FontRef<'static>) -> PxScale {
 }
 
 impl Line {
-    /// `base` to początek miejsca na napis i linia, na której stoją litery, a `room` szerokość tego miejsca.
-    fn new(font: &'static FontRef<'static>, text: &str, em: f32, base: [f32; 2], room: f32, side: f32, seed: u32) -> Option<Self> {
-        let (glyphs, wide) = spread(font, text);
-        if wide <= 0.0 || em <= 0.0 {
-            return None;
-        }
-        let left = base[0] + (room - wide * em) * side;
-        Self::drawn(&[(font, glyphs)], wide, em, [left, base[1]], 72.0, seed)
-    }
     /// Wiersz złożony z kilku kawałków, każdy swoim krojem. Zaczyna się w `at`.
     fn set(fonts: &'static [FontRef<'static>; 3], runs: &[Run], em: f32, at: [f32; 2], least: f32, seed: u32) -> Option<Self> {
+        // miarą są największe litery w wierszu, bo do nich pasuje rysunek farby
+        let top = runs.iter().map(|r| r.k).fold(0.0, f32::max);
+        let em = em * top;
         let mut wide = 0.0f32;
         let parts: Vec<Part> = runs
             .iter()
             .map(|r| {
-                let (glyphs, long) = spread(&fonts[r.face], &r.text);
-                wide = wide.max(r.x + long);
-                (&fonts[r.face], glyphs.into_iter().map(|(g, x)| (g, x + r.x)).collect())
+                let (glyphs, long) = spread(fonts, r.face, &r.text);
+                let (x, k) = (r.x / top, r.k / top);
+                wide = wide.max(x + long * k);
+                (font_of(fonts, r.face), glyphs.into_iter().map(|(g, at)| (g, x + at * k)).collect(), k)
             })
             .collect();
         (wide > 0.0 && em > 0.0).then(|| Self::drawn(&parts, wide, em, at, least, seed)).flatten()
@@ -395,9 +512,9 @@ impl Line {
         let (w, h) = ((wide * em + 2.0 * edge).ceil() as usize + 1, (1.5 * em).ceil() as usize + 3);
         let (bw, bh) = (w * more as usize, h * more as usize);
         let mut mask = vec![0.0f32; bw * bh];
-        for (font, g, x) in parts.iter().flat_map(|(font, all)| all.iter().map(move |(g, x)| (*font, *g, *x))) {
+        for (font, g, x, k) in parts.iter().flat_map(|(font, all, k)| all.iter().map(move |(g, x)| (*font, *g, *x, *k))) {
             let origin = point((left + x * em - from[0]) * more, (base[1] - from[1]) * more);
-            let Some(shape) = font.outline_glyph(g.with_scale_and_position(PxScale::from(unit(font).y * big), origin)) else { continue };
+            let Some(shape) = font.outline_glyph(g.with_scale_and_position(PxScale::from(unit(font).y * big * k), origin)) else { continue };
             let min = shape.px_bounds().min;
             shape.draw(|x, y, k| {
                 let (x, y) = (min.x as i32 + x as i32, min.y as i32 + y as i32);
@@ -475,8 +592,12 @@ mod tests {
     fn words_are_cut_and_never_refused() {
         let long = "ż".repeat(500);
         assert_eq!(Words::new(&long).as_str().chars().count(), LETTERS);
-        assert!(Words::new(&"🙂".repeat(500)).as_str().len() <= BYTES);
-        assert_eq!(Words::new(" a\nb ").as_str(), "a b");
+        // nowe wiersze zostają, ale nie więcej niż się mieści, a same znaczniki to pusty napis
+        assert_eq!(Words::new(" a\r\nb\tc ").as_str(), "a\nb c");
+        assert_eq!(Words::new("1\n2\n3\n4\n5\n6\n7\n8").lines(), ["1", "2", "3", "4", "5", "6 7 8"]);
+        assert!(Words::new(&format!("{TO_BOLD} {TO_ITALIC}")) == Words::EMPTY && Words::EMPTY.lines().is_empty());
+        // znaczniki nie zabierają miejsca literom
+        assert_eq!(bare(Words::new(&format!("{TO_BOLD}ż{TO_BOLD}").repeat(500)).as_str()).chars().count(), LETTERS);
         let c: Caption = serde_json::from_str(&format!(r#"{{"title":"{long}","form":"etching"}}"#)).unwrap();
         assert_eq!((c.title.as_str().chars().count(), c.form, c.size, c.gap), (LETTERS, Form::Etching, 0.4, 0.35));
         assert_eq!(serde_json::from_str::<Caption>(&serde_json::to_string(&c).unwrap()).unwrap(), c);
@@ -546,6 +667,108 @@ mod tests {
         let (near, mid, far) = (put(0.0, 0.4), put(0.35, 0.4), put(1.0, 0.4));
         assert!(near[1] + 6 < mid[1] && mid[1] + 6 < far[1], "{near:?} {mid:?} {far:?}");
         assert!(put(0.35, 1.0)[2] > mid[2] + 20);
+    }
+
+    #[test]
+    fn marks_change_the_face_until_the_end_of_the_line() {
+        let of = |text: &str, base| runs(text, base).0.into_iter().map(|r| (r.face, r.text)).collect::<Vec<_>>();
+        let (b, i) = (TO_BOLD, TO_ITALIC);
+        assert_eq!(of("Pasikonik", PLAIN), [(PLAIN, "Pasikonik".into())]);
+        assert_eq!(
+            of(&format!("{b}Pasikonik {b}{i}mały{b} żółty"), PLAIN),
+            [(BOLD, "Pasikonik ".into()), (ITALIC, "mały".into()), (BOLD | ITALIC, " żółty".into())]
+        );
+        // autor jest pochyły sam z siebie, więc kursywa go prostuje
+        assert_eq!(of(&format!("fot. {i}Jan"), ITALIC), [(ITALIC, "fot. ".into()), (PLAIN, "Jan".into())]);
+        let (all, wide) = runs(&format!("{b}Pasikonik{b} mały"), PLAIN);
+        assert!((all[1].x - width(BOLD, "Pasikonik")).abs() < 1e-5 && (wide - all[1].x - width(PLAIN, " mały")).abs() < 1e-5);
+        assert!(width(BOLD | ITALIC, "Pasikonik") > width(ITALIC, "Pasikonik"));
+    }
+
+    #[test]
+    fn letters_have_three_sizes_and_lines_their_own_spacing() {
+        let (s, l, i) = (TO_SMALL, TO_LARGE, TO_ITALIC);
+        let of = |text: &str| runs(text, PLAIN).0.into_iter().map(|r| (r.k, r.face, r.text)).collect::<Vec<_>>();
+        assert_eq!(
+            of(&format!("{l}Konik {s}{i}mały{s} zwykły")),
+            [(1.4, PLAIN, "Konik ".into()), (0.7, ITALIC, "mały".into()), (1.0, ITALIC, " zwykły".into())]
+        );
+        let long = |t: &str| runs(t, PLAIN).1;
+        assert!((long(&format!("{s}Konik")) - 0.7 * long("Konik")).abs() < 1e-5 && (long(&format!("{l}Konik")) - 1.4 * long("Konik")).abs() < 1e-5);
+        // zwykłe litery i zwykły odstęp są tam, gdzie były
+        assert!(stack(&["a", "b", "c"], STEP).0.iter().zip([0.0, 1.2, 2.4]).all(|(a, b)| (a - b).abs() < 1e-5));
+        let one = Caption { title: Words::new("Konik\nChorthippus"), ..words(Form::Book) };
+        let with = |title: String| Caption { title: Words::new(&title), ..one };
+        let (small, large) = (with(format!("{s}Konik\n{s}Chorthippus")), with(format!("{l}Konik\nChorthippus")));
+        assert!(small.margin()[1] < one.margin()[1] && one.margin()[1] < large.margin()[1]);
+        let (tight, loose) = (Caption { lead: 0.0, ..one }, Caption { lead: 1.0, ..one });
+        assert!(tight.margin()[1] < one.margin()[1] && one.margin()[1] < loose.margin()[1]);
+        assert!(!Caption { lead: 1.1, ..one }.valid() && !serde_json::to_string(&one).unwrap().contains("lead"));
+        assert_eq!(serde_json::from_str::<Caption>(&serde_json::to_string(&loose).unwrap()).unwrap(), loose);
+        // większy wiersz odsuwa następny, więc litery na siebie nie wchodzą, i wszystko mieści się na ramce
+        let frame = Some(Frame { width: 0.0, ..Frame::default() });
+        for form in ALL {
+            for lead in [0.0, 0.3, 1.0] {
+                let c = Caption {
+                    title: Words::new(&format!("{l}Konik pospolity\n{s}{i}Chorthippus brunneus")),
+                    author: Words::new(&format!("{l}fot. Jan\n{s}Kraków")),
+                    lead,
+                    ..words(form)
+                };
+                let e = Effects { seed: 3, frame, caption: Some(c), ..Effects::default() };
+                let none = Caption { title: Words::new(&format!("{l}漢\n{s}漢")), author: Words::new(&format!("{l}漢\n{s}漢")), ..c };
+                let [x0, y0, x1, y1] = changed(&done(&e, 900, 600), &done(&Effects { caption: Some(none), ..e }, 900, 600)).unwrap();
+                let ([x, y, pw, ph], size) = (e.place(900, 600, [0, 0, 900, 600]), e.size(900, 600));
+                assert!(x0 + 2 >= x && x1 < size.0 - 1 && y1 < size.1 - 1, "{form:?} {lead}: {x0} {y0} {x1} {y1} {size:?}");
+                assert!(if form == Form::Press { x1 > x + pw } else { y0 >= y + ph - 1 && x1 <= x + pw + 1 }, "{form:?} {lead}: {x0} {y0} {x1} {y1}");
+            }
+        }
+    }
+    /// Okno liczy brzeg ramki samo, żeby podgląd nie skakał. Te same liczby ma `styles` w `tests/ui.cjs`.
+    #[test]
+    fn the_window_knows_the_same_margin() {
+        let (s, l, b) = (TO_SMALL, TO_LARGE, TO_BOLD);
+        let got = ALL.map(|form| {
+            Caption {
+                title: Words::new(&format!("{l}Konik {b}pospolity\nmały\n{s}Chorthippus")),
+                author: Words::new(&format!("fot. {l}Jan\n{s}Kraków")),
+                size: 0.6,
+                gap: 0.5,
+                lead: 0.7,
+                ..words(form)
+            }
+            .margin()
+        });
+        for (g, want) in got.iter().flatten().zip(MARGINS.iter().flatten()) {
+            assert!((g - want).abs() < 0.0001, "{got:?}");
+        }
+    }
+    const MARGINS: [[f32; 2]; 5] = [[0.0, 0.38618], [0.0, 0.38618], [0.0, 0.28273], [0.0, 0.35835], [0.09139, 0.28273]];
+
+    #[test]
+    fn more_lines_take_more_room_and_stay_on_the_paper() {
+        let (b, i) = (TO_BOLD, TO_ITALIC);
+        let page = Some(Page { kind: BackKind::White, size: 0.95, ..Page::default() });
+        let frame = Some(Frame { width: 0.0, ..Frame::default() });
+        let base = Effects { seed: 3, ..Effects::default() };
+        for form in ALL {
+            let one = words(form);
+            let more = Caption {
+                title: Words::new(&format!("{b}Konik pospolity\n{i}Chorthippus brunneus\n{b}{i}trzeci")),
+                author: Words::new("fot. Jan\nKraków"),
+                ..one
+            };
+            assert!(more.room(1.0).iter().zip(one.room(1.0)).all(|(a, b)| *a >= b) && more.margin()[1] > one.margin()[1], "{form:?}");
+            for clean in [Effects { page, ..base }, Effects { frame, ..base }] {
+                let with = Effects { caption: Some(more), ..clean };
+                let out = done(&with, 900, 600);
+                let none = Caption { title: Words::new("漢\n漢\n漢"), author: Words::new("漢\n漢"), ..more };
+                let [l, t, r, d] = changed(&out, &done(&Effects { caption: Some(none), ..clean }, 900, 600)).unwrap();
+                let ([x, y, pw, ph], size) = (with.place(900, 600, [0, 0, 900, 600]), with.size(900, 600));
+                assert!(l + 2 >= x && r < size.0 - 1 && d < size.1 - 1, "{form:?}: {l} {t} {r} {d} {size:?}");
+                assert!(if form == Form::Press { r > x + pw } else { t >= y + ph - 1 && r <= x + pw + 1 }, "{form:?}");
+            }
+        }
     }
 
     #[test]

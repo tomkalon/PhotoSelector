@@ -332,6 +332,7 @@ mod tests {
             form: Form::Lexicon,
             size: 0.7,
             gap: 0.6,
+            lead: 0.5,
             text: Article::new("BAZYLIKA, kościół"),
             head: Article::new("B"),
             number: 7,
@@ -342,7 +343,7 @@ mod tests {
         assert!(!text.contains("Croce") && !text.contains("Jan"), "{text}");
         assert_eq!(
             Look::read(Kind::Preset, &data).unwrap().0.effects.caption,
-            Some(Caption { form: Form::Lexicon, size: 0.7, gap: 0.6, ..Caption::default() })
+            Some(Caption { form: Form::Lexicon, size: 0.7, gap: 0.6, lead: 0.5, ..Caption::default() })
         );
         // efekt to dokładnie jedno ustawienie i nie zmienia koloru
         assert!(l.to_bytes(Kind::Effect).is_err());

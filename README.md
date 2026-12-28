@@ -370,7 +370,10 @@ jako Twoje. **Kopiuj…** robi kopię pod nową nazwą, w wybranym folderze na p
 ### Papier
 
 **Papier** to strona, na której zdjęcie jest wydrukowane, jak w książce: kredowa, zwykła, kremowa albo drzewna
-(z drobinkami drewna, jak w starej encyklopedii). Nie ma cienia, a faktura, plamy i zagięcia papieru przechodzą przez zdjęcie.
+(z drobinkami drewna, jak w starej encyklopedii). Farba wsiąka w papier, więc brzeg zdjęcia jest miękki i trochę nierówny,
+a włókna, drobinki, plamy i zagięcia widać na samym zdjęciu. Na kredowym najmniej, na drzewnym najmocniej.
+
+Z **Ramką** to nie nadruk, tylko gotowa odbitka, która leży na papierze: rzuca krótki cień, a papier przez nią nie prześwituje.
 
 Strona ma kształt zdjęcia, kwadratu albo 4:5, a suwak ustawia wielkość zdjęcia. **Starość**, **Brud** i **Zagięcia**
 postarzają papier, a na zerze jest nowy. **Pożółkłe brzegi** przyciemniają go tylko dookoła, a środek zostaje jasny,
@@ -389,8 +392,14 @@ ramki innej niż klisza. Bez nich program sam drukuje zdjęcie na zwykłym papie
 | Rycina | Autor drobno po lewej, tuż pod obrazem, a tytuł niżej na środku |
 | Magazyn | Tytuł od lewej, a autor pionowo wzdłuż prawego boku |
 
-Suwaki ustawiają **wielkość liter** i **odstęp od zdjęcia**. Za długi napis sam się zmniejsza. Autora program pamięta
-na następne zdjęcia, a tytuł każde ma własny. W presecie zapisuje się sam układ, bez słów.
+**Enter** zaczyna nowy wiersz, a **B** i **I** obok pola (Ctrl+B i Ctrl+I) robią pogrubienie i kursywę, także na samym
+zaznaczeniu. Obok są dwa przyciski z literą **A**: mniejsze i większe litery, więc razem z domyślnymi są trzy wielkości.
+Można na przykład dać polską nazwę grubo, pod nią łacińską kursywą, a autora z boku w układzie **Magazyn**.
+Tytuł i autor mają najwyżej po sześć wierszy i 160 znaków. W hasłach **Leksykonu** też działają **B** i **I**, ale litery
+mają tam jedną wielkość.
+
+Suwaki ustawiają **wielkość liter**, **odstęp od zdjęcia** i **odstęp między wierszami**. Za długi napis sam się
+zmniejsza. Autora program pamięta na następne zdjęcia, a tytuł każde ma własny. W presecie zapisuje się sam układ, bez słów.
 
 **Leksykon** to cała strona ze starej encyklopedii: zdjęcie, tytuł i autor, a pod nimi hasła w dwóch wyjustowanych
 kolumnach, z dzieleniem wyrazów po polsku. Potrzebuje **Papieru**, a bez niego dostaje drzewny.
