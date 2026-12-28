@@ -14,7 +14,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// Style wbudowane, w kolejności na pasku. Pusty napis to zdjęcie bez stylu.
-pub const STYLES: [&str; 11] = ["warm", "retro", "film", "negative", "portrait", "bold", "cool", "faded", "mono", "plain", "silver"];
+pub const STYLES: [&str; 16] =
+    ["warm", "retro", "film", "negative", "portrait", "bold", "forest", "meadow", "golden", "rust", "noon", "cool", "faded", "mono", "plain", "silver"];
 /// Początek nazwy stylu z pliku wczytanego przez użytkownika.
 pub const OWN: &str = "lut:";
 /// Tyle kroków w każdą stronę mają przesunięcia czerwieni i błękitu.
@@ -281,7 +282,7 @@ fn style(id: &str, c: [f32; 3]) -> [f32; 3] {
             s[1] += 0.175 * (0.36 - hue).max(0.0) * (s[0] - s[1]);
             print(std::array::from_fn(|i| rest[i] + (s[i] - rest[i]) * skin), [0.022, 0.021, 0.027], [1.0, 0.988, 0.968])
         }
-        _ => c,
+        _ => crate::looks::at(id, c).unwrap_or(c),
     }
 }
 fn luma3(c: [f32; 3]) -> f32 {

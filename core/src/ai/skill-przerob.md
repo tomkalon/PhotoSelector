@@ -17,6 +17,11 @@ Dobierz ustawienia do zdjęć z ostatniego zadania. Nie zmieniasz żadnych zdję
    - `negative`: szmaragdowa zieleń, twardy kontrast
    - `portrait`: jaśniejsza, równa skóra, spokojne tło
    - `bold`: mocny kontrast i pełne kolory
+   - `forest`: głęboka zieleń i ciemne tło, na liście i kwiaty
+   - `meadow`: jasna, soczysta zieleń i miękkie cienie
+   - `golden`: gęsty bursztyn, na zachód słońca i jesień
+   - `rust`: stalowe cienie i mocny pomarańcz, na ulicę
+   - `noon`: twarde słońce i kremowe światła, na ulicę
    - `cool`: chłodne światło, na zimę i miasto
    - `faded`: jasne cienie, delikatne kolory
    - `mono`: czarno-biały z jasną skórą

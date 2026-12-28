@@ -10,16 +10,16 @@ const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && 
 /** Zapamiętywane między uruchomieniami. Pojedyncza wartość spoza listy nie psuje pozostałych. */
 /** Foldery na start, w kolejności kafelków. Użytkownik może je zmienić albo usunąć. */
 const FOLDERS = {
-  lut: { list: [{ name: 'Ciepłe', ids: ['warm', 'retro'] }, { name: 'Naturalne', ids: ['film', 'negative', 'portrait', 'bold'] }, { name: 'Stonowane', ids: ['cool', 'faded', 'mono', 'plain', 'silver'] }], rest: false },
+  lut: { list: [{ name: 'Ciepłe', ids: ['warm', 'retro'] }, { name: 'Na co dzień', ids: ['film', 'negative', 'portrait', 'bold'] }, { name: 'Natura', ids: ['forest', 'meadow', 'golden'] }, { name: 'Street', ids: ['rust', 'noon'] }, { name: 'Stonowane', ids: ['cool', 'faded', 'mono', 'plain', 'silver'] }], rest: false },
   fx: { list: [{ name: 'Klisza', ids: ['fx:grain', 'fx:leak', 'fx:glow', 'fx:dust'] }, { name: 'Papier i brzegi', ids: ['fx:paper', 'fx:stain', 'fx:chips', 'fx:frame'] }], rest: false },
   page: { list: [], rest: false },
   back: { list: [], rest: false },
   note: { list: [], rest: false },
-  preset: { list: [{ name: 'Kolorowe', ids: ['preset:album', 'preset:instant', 'preset:slide', 'preset:portrait'] }, { name: 'Czarno-białe', ids: ['preset:drawer', 'preset:attic', 'preset:report'] }], rest: false },
+  preset: { list: [{ name: 'Retro', ids: ['preset:album', 'preset:instant', 'preset:slide', 'preset:portrait', 'preset:lexicon', 'preset:drawer', 'preset:attic', 'preset:report'] }, { name: 'Natura', ids: ['preset:rain', 'preset:summer', 'preset:sunset'] }, { name: 'Street', ids: ['preset:depot', 'preset:market'] }], rest: false },
 };
 /** Kolejność zdjęć w oknie listy. Jest tutaj, bo ustawienia wczytują się przed resztą okna. */
 const RACK = { kin: 'wersje razem', best: 'najlepsza ocena', orig: 'najpierw oryginały', made: 'najpierw korekty', time: 'czas wykonania', name: 'nazwa' };
-const DEFAULTS = { folders: FOLDERS, side: 0, share: 2048, holes: 'jpg', met: 3, grouped: true, low: false, shelf: 'lut', author: '', order: { lut: [], fx: [], page: [], note: [], back: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, rack: { open: false, x: null, y: null, w: 460, h: 600, cols: null, sort: 'kin' }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+const DEFAULTS = { folders: FOLDERS, side: 0, share: 2048, holes: 'jpg', met: 4, grouped: true, low: false, shelf: 'lut', author: '', order: { lut: [], fx: [], page: [], note: [], back: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, rack: { open: false, x: null, y: null, w: 460, h: 600, cols: null, sort: 'kin' }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
 /** @type {SelectionState} */
 const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', kind: '', menu: false, ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
@@ -856,6 +856,21 @@ function toggle(tool, id = S.cur) {
 function remember() {
   try { localStorage.setItem('settings', JSON.stringify(Object.fromEntries(Object.keys(DEFAULTS).map(k => [k, S[k]])))); } catch { /* bez zapisu działa do zamknięcia */ }
 }
+/** Od 0.14 są foldery „Natura” i „Street”, a presety w dawnym stylu mają jeden folder „Retro”. Własne kafelki i nazwy zostają. */
+function meetNature() {
+  const { lut, preset } = S.folders, [colour, gray] = ['Kolorowe', 'Czarno-białe'].map(n => preset.list.find(f => f.name === n));
+  // „Naturalne” obok „Natury” by się myliło
+  for (const f of lut.list) if (f.name === 'Naturalne') f.name = 'Na co dzień';
+  if (colour && gray) {
+    const used = new Set(preset.list.flatMap(f => f.ids)), more = ['preset:lexicon'].filter(id => !used.has(id));
+    Object.assign(colour, { name: 'Retro', ids: [...colour.ids, ...more, ...gray.ids], shut: colour.shut && gray.shut });
+    preset.list.splice(preset.list.indexOf(gray), 1);
+  }
+  for (const k of /** @type {['lut', 'preset']} */ (['lut', 'preset'])) for (const { name, ids } of FOLDERS[k].list.filter(f => ['Natura', 'Street'].includes(f.name))) {
+    const { list } = S.folders[k], fresh = ids.filter(id => !list.some(f => f.ids.includes(id))), same = list.find(f => f.name === name);
+    if (same) same.ids.push(...fresh); else if (fresh.length) list.push({ name, ids: fresh });
+  }
+}
 function recall() {
   let old;
   try { old = JSON.parse(localStorage.getItem('settings')); } catch { /* zostają domyślne */ }
@@ -874,6 +889,7 @@ function recall() {
     const list = S.folders[shelf].list, home = list.find(f => f.ids.includes(near));
     if (!(old.met >= n) && home && !list.some(f => f.ids.includes(id))) home.ids.splice(home.ids.indexOf(near) + 1, 0, id);
   }
+  if (!(old.met >= 4)) meetNature();
   // okna: zepsute liczby wracają do domyślnych
   const size = (v, min) => Number.isFinite(v) && v >= min && v < 1e4;
   for (const k of ['win', 'rack']) {

@@ -15,6 +15,7 @@ pub mod faces;
 pub mod kept;
 pub mod library;
 pub mod light;
+mod looks;
 pub mod meta;
 pub mod moves;
 pub mod pattern;

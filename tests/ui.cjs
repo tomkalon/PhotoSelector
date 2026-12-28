@@ -53,13 +53,21 @@ async function onTheWeb(page, { key, text, calls, slide }) {
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('settings')).side), 1600);
   assert.equal((await calls('approve')).length + (await calls('set_edits')).length, other);
   await page.click('[data-kind=lut]'); await key('Escape');
-  // plamy i nowy styl dochodzą raz do folderów ułożonych przed 0.11.0
+  // plamy i nowe style dochodzą raz do folderów ułożonych w starszej wersji
+  const fresh = ['forest,meadow,golden', 'rust,noon'];
   assert.deepEqual(await page.evaluate(() => {
     const had = localStorage.getItem('settings'), now = S.folders, see = change => { const o = JSON.parse(had); change(o); localStorage.setItem('settings', JSON.stringify(o)); S.folders = structuredClone(FOLDERS); recall(); return [...S.folders.fx.list, ...S.folders.lut.list].map(f => f.ids.join()); };
     const old = [{ name: 'Moje', ids: ['fx:grain', 'fx:paper', 'fx:frame'] }], luts = [{ name: 'Moje', ids: ['film', 'mono'] }];
-    const r = [undefined, 1, 2, 3].map(met => see(o => { o.met = met; o.folders.fx.list = old; o.folders.lut.list = luts; }));
+    const r = [undefined, 1, 2, 3, 4].map(met => see(o => { o.met = met; o.folders.fx.list = old; o.folders.lut.list = luts; }));
     localStorage.setItem('settings', had); S.folders = now; return r;
-  }), [['fx:grain,fx:paper,fx:stain,fx:frame', 'film,negative,mono,plain,silver'], ['fx:grain,fx:paper,fx:frame', 'film,negative,mono,plain,silver'], ['fx:grain,fx:paper,fx:frame', 'film,mono,plain,silver'], ['fx:grain,fx:paper,fx:frame', 'film,mono']]);
+  }), [['fx:grain,fx:paper,fx:stain,fx:frame', 'film,negative,mono,plain,silver', ...fresh], ['fx:grain,fx:paper,fx:frame', 'film,negative,mono,plain,silver', ...fresh], ['fx:grain,fx:paper,fx:frame', 'film,mono,plain,silver', ...fresh], ['fx:grain,fx:paper,fx:frame', 'film,mono', ...fresh], ['fx:grain,fx:paper,fx:frame', 'film,mono']]);
+  // dawne foldery presetów łączą się raz w „Retro”, a własny folder i własny kafelek zostają
+  assert.deepEqual(await page.evaluate(() => {
+    const had = localStorage.getItem('settings'), now = S.folders, was = [['Kolorowe', 'album,instant,own'], ['Moje', 'slide,rain'], ['Czarno-białe', 'drawer,report']].map(([name, ids]) => ({ name, ids: ids.split(',').map(i => 'preset:' + i) }));
+    const see = (met, list) => { const o = JSON.parse(had); o.met = met; o.folders.preset.list = structuredClone(list); o.folders.lut.list = [{ name: 'Naturalne', ids: ['film'] }]; localStorage.setItem('settings', JSON.stringify(o)); S.folders = structuredClone(FOLDERS); recall(); return [...S.folders.preset.list, S.folders.lut.list[0]].map(f => f.name + ' ' + f.ids.join().replaceAll('preset:', '')); };
+    const r = [see(3, was), see(3, was.slice(1, 2)), see(4, was.slice(0, 1))];
+    localStorage.setItem('settings', had); S.folders = now; return r;
+  }), [['Retro album,instant,own,lexicon,drawer,report', 'Moje slide,rain', 'Natura summer,sunset', 'Street depot,market', 'Na co dzień film'], ['Moje slide,rain', 'Natura summer,sunset', 'Street depot,market', 'Na co dzień film'], ['Kolorowe album,instant,own', 'Naturalne film']]);
 }
 
 async function folders(page, row, drag, usual) {
@@ -67,27 +75,27 @@ async function folders(page, row, drag, usual) {
   const before = await tall();
   // zwinięty folder pokazuje zawartość na jednym kafelku i nie rusza wysokości paska
   await page.click('.fold[data-n="1"] .tab [data-fold]');
-  assert.deepEqual([await row(), await page.locator('.pile').count(), await page.locator('.pile [data-at]').count(), await tall()], [['', 'warm', 'retro', 'cool', 'faded', 'mono', 'plain', 'silver'], 1, 4, before]);
+  assert.deepEqual([await row(), await page.locator('.pile').count(), await page.locator('.pile [data-at]').count(), await tall()], [['', 'warm', 'retro', 'forest', 'meadow', 'golden', 'rust', 'noon', 'cool', 'faded', 'mono', 'plain', 'silver'], 1, 4, before]);
   assert.equal((await saved()).list[1].shut, true);
   // kafelek upuszczony na zwinięty folder trafia do środka, a w otwartym staje tam, gdzie kreska
   await drag('[data-look=warm]', '.pile');
-  assert.deepEqual((await saved()).list.map(f => f.ids.length), [1, 5, 5]);
+  assert.deepEqual((await saved()).list.map(f => f.ids.length), [1, 5, 3, 2, 5]);
   await page.click('.pile');
-  assert.deepEqual(await row(), ['', 'retro', 'film', 'negative', 'portrait', 'bold', 'warm', 'cool', 'faded', 'mono', 'plain', 'silver']);
+  assert.deepEqual(await row(), ['', 'retro', 'film', 'negative', 'portrait', 'bold', 'warm', 'forest', 'meadow', 'golden', 'rust', 'noon', 'cool', 'faded', 'mono', 'plain', 'silver']);
   await drag('[data-look=warm]', '[data-look=retro]', -20);
   assert.deepEqual([await row(), await page.evaluate(() => L.c.style)], [usual, '']);
   await drag('.fold[data-n="2"] .tab [data-fold]', '.fold[data-n="0"]', -60);
-  assert.deepEqual(await names(), ['Stonowane', 'Ciepłe', 'Naturalne']);
+  assert.deepEqual(await names(), ['Natura', 'Ciepłe', 'Na co dzień', 'Street', 'Stonowane']);
   // nowy folder: nazwa, zaznaczenie i kafelek zabrany z innego folderu
   await page.click('[data-strip=new]');
   await page.fill('#folderName', 'Moje <b>'); await page.click('[data-pick=film]'); await page.click('[data-pick=mono]');
   assert.equal(await page.locator('#folderCount').textContent(), 'Zaznaczone: 2');
   if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/folder.png' });
   await page.press('#folderName', 'Enter');
-  assert.deepEqual([await names(), (await saved()).list.at(-1).ids, (await saved()).list[0].ids], [['Stonowane', 'Ciepłe', 'Naturalne', 'Moje <b>'], ['film', 'mono'], ['cool', 'faded', 'plain', 'silver']]);
+  assert.deepEqual([await names(), (await saved()).list.at(-1).ids, (await saved()).list[0].ids], [['Natura', 'Ciepłe', 'Na co dzień', 'Street', 'Stonowane', 'Moje <b>'], ['film', 'mono'], ['forest', 'meadow', 'golden']]);
   // usunięty folder oddaje kafelki, a „Cofnij” przywraca wszystko
-  await page.hover('.fold[data-n="3"]'); await page.click('[data-foldedit="3"]'); await page.click('#folderDrop');
-  assert.deepEqual([await names(), (await row()).slice(-2)], [['Stonowane', 'Ciepłe', 'Naturalne', 'Bez folderu'], ['film', 'mono']]);
+  await page.hover('.fold[data-n="5"]'); await page.click('[data-foldedit="5"]'); await page.click('#folderDrop');
+  assert.deepEqual([await names(), (await row()).slice(-2)], [['Natura', 'Ciepłe', 'Na co dzień', 'Street', 'Stonowane', 'Bez folderu'], ['film', 'mono']]);
   await page.click('#lutUndo');
   assert.equal((await names()).at(-1), 'Moje <b>');
   // sześć półek w dwóch rzędach, a obok cztery małe ikony; menu wczytywania mieści się w oknie
@@ -112,7 +120,7 @@ async function folders(page, row, drag, usual) {
   assert.ok(await tall() < before - 30 && await page.evaluate(() => JSON.parse(localStorage.getItem('settings')).low));
   await page.click('[data-strip=low]');
   // zepsute ustawienia nie psują paska, a przywrócenie domyślnych nie kasuje folderów
-  assert.deepEqual(await page.evaluate(() => { const old = localStorage.getItem('settings'); localStorage.setItem('settings', JSON.stringify({ folders: { lut: { list: [{ name: 'A', ids: ['warm', 'warm', 5] }, { ids: [] }, { name: 'B', ids: ['warm', 'x'] }] }, fx: 7 }, shelf: 'zle' })); recall(); const out = [S.folders.lut.list.map(f => f.ids), S.folders.fx.list.length, S.shelf]; localStorage.setItem('settings', old); recall(); return out; }), [[['warm'], ['x']], 2, 'lut']);
+  assert.deepEqual(await page.evaluate(() => { const old = localStorage.getItem('settings'); localStorage.setItem('settings', JSON.stringify({ met: 4, folders: { lut: { list: [{ name: 'A', ids: ['warm', 'warm', 5] }, { ids: [] }, { name: 'B', ids: ['warm', 'x'] }] }, fx: 7 }, shelf: 'zle' })); recall(); const out = [S.folders.lut.list.map(f => f.ids), S.folders.fx.list.length, S.shelf]; localStorage.setItem('settings', old); recall(); return out; }), [[['warm'], ['x']], 2, 'lut']);
   await page.evaluate(() => { S.folders = structuredClone(FOLDERS); remember(); drawLight(); });
 }
 
@@ -743,7 +751,7 @@ async function extras(browser) {
       }
       if (method === 'frame') return { crop: { angle: -2, x: 0, y: 0, w: .9, h: .9 }, faces: 3, kept: args.ratio === 1 ? 2 : 3 };
       if (method === 'light_plan') { if (window.slow) await new Promise(r => setTimeout(r, 150)); const e = args.exposure ?? .5, v = t => t.own ?? { plain: 0, keep: -.4, auto: .3 }[t]; return { exposure: e, faces: 2, light: { exposure: e, highlights: v(args.tones.highlights), shadows: v(args.tones.shadows) } }; }
-      if (method === 'color_styles') return ['', 'warm', 'retro', 'film', 'negative', 'portrait', 'bold', 'cool', 'faded', 'mono', 'plain', 'silver', ...(window.luts ?? [])];
+      if (method === 'color_styles') return ['', 'warm', 'retro', 'film', 'negative', 'portrait', 'bold', 'forest', 'meadow', 'golden', 'rust', 'noon', 'cool', 'faded', 'mono', 'plain', 'silver', ...(window.luts ?? [])];
       if (method === 'preset_list') return { effects: window.ownFx ?? [], presets: window.ownPresets ?? [] };
       if (method === 'card_list') return window.cards ?? [];
       if (method === 'card_add') { window.cards = [{ id: 77, name: args.name }]; window.cardSize = args.data.length; return 77; }
@@ -1052,7 +1060,7 @@ async function extras(browser) {
   assert.ok(await page.locator('#looks').isHidden() && await page.locator('#color-warm').isHidden());
   await page.click('#lightTabs [data-tab=color]');
   assert.ok(await page.locator('#looks').isVisible() && await page.locator('#light-exposure').isHidden() && await page.locator('#color-power').isDisabled());
-  await page.waitForFunction(() => L.tiles.size === 12 && [...document.querySelectorAll('#looks [data-at]')].every(s => s.style.background.includes('blob:')));
+  await page.waitForFunction(() => L.tiles.size === 17 && [...document.querySelectorAll('#looks [data-at]')].every(s => s.style.background.includes('blob:')));
   assert.deepEqual((await calls('color_sheet')).at(-1).light, { exposure: .8, highlights: -.4, shadows: -.2 });
   await page.click('[data-look=warm]');
   assert.deepEqual([await text('#colorPick'), await page.locator('#lookTiles [aria-pressed=true]').count(), await page.locator('#color-power').isEnabled()], ['Ciepły', 1, true]);
@@ -1078,14 +1086,14 @@ async function extras(browser) {
   assert.equal(await page.evaluate(() => L.c.clarity), 0);
   // własny LUT od razu działa, błędny plik mówi dlaczego, a usunięty wraca do zdjęcia bez stylu
   await page.click('#addOpen'); await page.click('#lookLoad'); assert.ok(await page.locator('#addMenu').isHidden());
-  await page.waitForFunction(() => L.c.style === 'lut:Kodak <2383>' && !L.wait && L.tiles.size === 13);
+  await page.waitForFunction(() => L.c.style === 'lut:Kodak <2383>' && !L.wait && L.tiles.size === 18);
   assert.ok((await text('#colorAbout')).includes('zly.cube') && await text('#colorPick') === 'Kodak <2383>');
   await page.hover('[data-look^="lut:"]');
   await page.click('[data-forget]');
-  await page.waitForFunction(() => L.c.style === '' && document.querySelectorAll('#looks [data-look]').length === 12);
+  await page.waitForFunction(() => L.c.style === '' && document.querySelectorAll('#looks [data-look]').length === 17);
   assert.equal((await calls('lut_remove')).at(-1).style, 'lut:Kodak <2383>');
   // usunięcie można przez chwilę cofnąć, przyciskiem albo Ctrl+Z, i wraca też wybór stylu
-  const back = () => page.waitForFunction(() => L.c.style === 'lut:Kodak <2383>' && document.querySelectorAll('#looks [data-look]').length === 13);
+  const back = () => page.waitForFunction(() => L.c.style === 'lut:Kodak <2383>' && document.querySelectorAll('#looks [data-look]').length === 18);
   assert.equal(await text('#lutGone span'), 'Styl „Kodak <2383>” jest w Koszu');
   if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/undo.png' });
   // nieudane cofnięcie można powtórzyć
@@ -1172,15 +1180,15 @@ async function extras(browser) {
     if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/przeciaganie.png' });
     await page.mouse.up();
   };
-  const usual = ['', 'warm', 'retro', 'film', 'negative', 'portrait', 'bold', 'cool', 'faded', 'mono', 'plain', 'silver'];
+  const usual = ['', 'warm', 'retro', 'film', 'negative', 'portrait', 'bold', 'forest', 'meadow', 'golden', 'rust', 'noon', 'cool', 'faded', 'mono', 'plain', 'silver'];
   await page.waitForFunction(() => L.looks);
-  assert.deepEqual([await row(), await page.locator('.fold .tab span').allTextContents()], [usual, ['Ciepłe', 'Naturalne', 'Stonowane']]);
+  assert.deepEqual([await row(), await page.locator('.fold .tab span').allTextContents()], [usual, ['Ciepłe', 'Na co dzień', 'Natura', 'Street', 'Stonowane']]);
   await folders(page, row, drag, usual);
   await page.click('[data-strip=grouped]');
   assert.equal(await page.locator('.fold').count(), 0);
   assert.deepEqual(await row(), usual);
   await drag('[data-look=mono]', '[data-look=retro]', -20);
-  assert.deepEqual([await row(), await page.evaluate(() => L.c.style)], [['', 'warm', 'mono', 'retro', 'film', 'negative', 'portrait', 'bold', 'cool', 'faded', 'plain', 'silver'], '']);
+  assert.deepEqual([await row(), await page.evaluate(() => L.c.style)], [['', 'warm', 'mono', 'retro', 'film', 'negative', 'portrait', 'bold', 'forest', 'meadow', 'golden', 'rust', 'noon', 'cool', 'faded', 'plain', 'silver'], '']);
   // „Bez stylu” zostaje pierwszy, także gdy kafelek wyjedzie poza pasek
   await drag('[data-look=film]', '[data-look=""]', -60);
   assert.deepEqual((await row()).slice(0, 3), ['', 'film', 'warm']);
@@ -1190,7 +1198,7 @@ async function extras(browser) {
   await page.click('[data-look=film]');
   assert.equal(await page.evaluate(() => L.c.style), 'film');
   await page.click('[data-kind=preset]');
-  assert.equal((await row()).at(-1), 'preset:report');
+  assert.equal((await row()).at(-1), 'preset:market');
   await drag('[data-preset="preset:report"]', '[data-preset="preset:album"]', -20);
   assert.deepEqual([(await row())[0], await page.evaluate(() => L.preset)], ['preset:report', null]);
   await page.evaluate(() => { S.order = structuredClone(DEFAULTS.order); remember(); });
@@ -1238,7 +1246,7 @@ async function extras(browser) {
   await mineFx.click(); assert.deepEqual(await isOn(mineFx), ['true', true]);
   // preset ustawia wszystko naraz, jego siła osłabia całość oprócz ramki, a zmiana jednego efektu zostawia resztę
   await page.click('[data-kind=preset]');
-  assert.equal(await page.locator('[data-preset]').count(), 8);
+  assert.equal(await page.locator('[data-preset]').count(), 13);
   await page.click('[data-preset="preset:album"]');
   assert.deepEqual([await text('#colorPick'), await page.evaluate(() => L.c.style), await page.locator('.partsOf button').count()], ['Album 1974', 'retro', 5]);
   // drugi klik zdejmuje preset i wraca to, co było przed nim, także po przejściu przez inny preset i po cofnięciu
@@ -1593,7 +1601,7 @@ async function manyLuts(page, { calls, text, slide, key }) {
   assert.deepEqual([await text('#colorAbout'), await rows()], ['Wybierz na pasku LUT do nałożenia na „Klisza”.', ['Klisza', 'Wybierz na pasku*']]);
   await page.waitForFunction(() => L.tiles.get('retro')?.now.includes('"second":"retro"'));
   const { tiles } = (await calls('look_sheet')).at(-1);
-  assert.ok((await calls('look_sheet')).length > sheets && tiles.length === 13);
+  assert.ok((await calls('look_sheet')).length > sheets && tiles.length === 18);
   assert.deepEqual(tiles.slice(0, 3).map(t => [t.color.style, t.color.second, t.color.share]), [['film', '', 1], ['film', 'warm', 1], ['film', 'retro', 1]]);
   await last(); assert.equal(await page.evaluate(() => L.steps.length), steps);
   await pick('retro');

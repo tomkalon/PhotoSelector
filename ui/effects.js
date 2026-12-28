@@ -14,7 +14,7 @@ const FX = {
   glow: { name: 'Poświata', about: 'Jasne miejsca lekko się rozlewają. Filmowa ma czerwoną obwódkę, miękka działa jak filtr mgiełkowy.', kinds: { film: 'Filmowa', soft: 'Miękka' }, sliders: [['amount', 'Siła'], ['size', 'Zasięg']], start: { kind: 'film', amount: .55, size: .4 } },
   dust: { name: 'Kurz i rysy', about: 'Pyłki, włoski i rysy ze skanowanego negatywu.', kinds: { dust: 'Kurz', scratch: 'Rysy', both: 'Oba' }, sliders: [['amount', 'Ilość'], ['size', 'Wielkość']], random: true, start: { kind: 'both', amount: .45, size: .5 }, zoom: 1.8 },
 };
-/** Gotowe presety: skrót, nazwa, opis, kolor i efekty, od ciepłych do czarno-białych. Światła zdjęcia żaden z nich nie zmienia. */
+/** Gotowe presety: skrót, nazwa, opis, kolor i efekty, najpierw w dawnym stylu, potem przyroda i ulica. Światła zdjęcia żaden z nich nie zmienia. */
 const PRESETS = Object.fromEntries(/** @type {[string, string, string, object, object][]} */ ([
   ['album', 'Album 1974', 'Rodzinna odbitka: bursztyn, delikatne ziarno i kremowa ramka.', { style: 'retro', power: .95 }, { grain: { amount: .42, size: .35 }, leak: { amount: .4 }, paper: { yellow: .3, texture: .3, wear: 0 }, frame: { color: 'cream', width: .4 } }],
   ['instant', 'Natychmiastówka', 'Miękko i pastelowo, z szerokim dołem na podpis.', { style: 'faded', power: .75, warm: .18 }, { glow: { kind: 'soft', amount: .4, size: .5 }, leak: { kind: 'gold', amount: .3, size: .6 }, grain: { kind: 'fine', amount: .3 }, frame: { kind: 'instant', width: .5 } }],
@@ -24,6 +24,11 @@ const PRESETS = Object.fromEntries(/** @type {[string, string, string, object, o
   ['drawer', 'Z szuflady prababci', 'Pożółkła odbitka z ząbkowanym brzegiem, zagięciem i kurzem.', { style: 'mono', contrast: -.2, vignette: .3 }, { grain: { amount: .35, size: .5 }, dust: { amount: .35 }, paper: { yellow: .8, texture: .7, wear: .65 }, frame: { kind: 'deckle', width: .45 } }],
   ['attic', 'Znalezione na strychu', 'Ciemna, mocna odbitka z popękaną emulsją i wykruszonymi brzegami.', { style: 'mono', contrast: .25, clarity: .35, vignette: .2 }, { grain: { kind: 'emulsion', amount: .5, size: .4 }, dust: { kind: 'dust', amount: .22 }, paper: { yellow: .28, texture: .25, wear: 0 }, chips: { amount: .65, size: .4, dark: .6 } }],
   ['report', 'Fotoreportaż', 'Czerń i biel z grubym ziarnem, jak z forsowanego filmu.', { style: 'mono', contrast: .3, vignette: .35 }, { grain: { kind: 'coarse', amount: .55, size: .3 } }],
+  ['rain', 'Po deszczu', 'Soczyste liście na ciemnym tle, wyraźne krople i żyłki.', { style: 'forest', clarity: .3, vignette: .25 }, {}],
+  ['summer', 'Letnia łąka', 'Jasna zieleń w miękkim, ciepłym świetle, z lekką mgiełką.', { style: 'meadow', clarity: -.12, vignette: .1 }, { glow: { kind: 'soft', amount: .28, size: .55 } }],
+  ['sunset', 'Ostatnie słońce', 'Bursztynowe światło, które lekko się rozlewa, i ciemne, ciepłe cienie.', { style: 'golden', vignette: .3 }, { glow: { kind: 'soft', amount: .3, size: .6 } }],
+  ['depot', 'Dworzec', 'Miasto po deszczu: stalowe cienie, rdza i cegła.', { style: 'rust', contrast: .1, clarity: .35, vignette: .35 }, { grain: { kind: 'fine', amount: .2, size: .3 } }],
+  ['market', 'Targ w słońcu', 'Mocne słońce, głębokie cienie i czyste kolory ulicy.', { style: 'noon', clarity: .2, vignette: .15 }, { grain: { kind: 'fine', amount: .15, size: .3 } }],
 ]).map(([id, name, about, color, fx]) => [id, { name, about, color: { ...DULL, ...color }, effects: fx }]));
 Object.assign(ICONS, { fx: 'M11 4l1.800 5.200L18 11l-5.200 1.800L11 18l-1.800-5.200L4 11l5.200-1.800zM18.500 16v4M16.500 18h4', layers: 'M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4' });
 const SHELVES = { lut: ['LUT-y', 'color', 'Style kolorów'], preset: ['Presety', 'layers', 'Gotowe połączenia stylu i efektów'], fx: ['Efekty', 'fx', 'Ziarno, ramki, stara kartka i inne'], page: ['Papier', 'page', 'Strona, na której zdjęcie jest wydrukowane'], note: ['Podpis', 'caption', 'Tytuł i autor pod zdjęciem albo cała strona leksykonu'], back: ['Tło', 'lies', 'Na czym leży zdjęcie albo cała strona'] };

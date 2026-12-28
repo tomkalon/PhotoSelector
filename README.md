@@ -304,7 +304,7 @@ i przycisk **Nowy folder** otwierają okno, w którym zaznacza się zawartość.
 Przyciski z prawej włączają i wyłączają widok folderów oraz zmieniają wysokość paska. Program pamięta cały ten układ
 i ostatnio otwartą półkę, a **Przywróć domyślne** nie rusza folderów.
 
-Gotowe style to Ciepły, Retro, Klisza, Negatyw 90 (szmaragdowa zieleń i twardy kontrast), Portret, Wyrazisty, Chłodny, Wyblakły i trzy czarno-białe: Czarno-biały (jasna skóra), Monochrom (czysta szarość) i Srebrny (głęboka czerń i miękkie światła). **Wczytaj z plików** pod plusem dodaje własne style z plików `.cube`, takich jak w DaVinci Resolve, Photoshopie
+Gotowe style to Ciepły, Retro, Klisza, Negatyw 90 (szmaragdowa zieleń i twardy kontrast), Portret, Wyrazisty, trzy do przyrody: Las (głęboka zieleń), Łąka (jasna, soczysta zieleń) i Złota godzina (bursztyn), dwa na ulicę: Rdza i stal oraz Południe, Chłodny, Wyblakły i trzy czarno-białe: Czarno-biały (jasna skóra), Monochrom (czysta szarość) i Srebrny (głęboka czerń i miękkie światła). **Wczytaj z plików** pod plusem dodaje własne style z plików `.cube`, takich jak w DaVinci Resolve, Photoshopie
 czy LightCraft. Program kopiuje je do swoich danych, więc plik źródłowy nie musi zostać na miejscu, a kopia danych
 z ustawień też je obejmuje. Krzyżyk na kafelku usuwa wczytany styl do Kosza, a **Cofnij**
 u góry zdjęcia (Ctrl+Z) przez kilka sekund pozwala go przywrócić. Wybieraj LUT-y do zwykłych zdjęć
@@ -424,8 +424,9 @@ ani tła, oprócz presetu **Leksykon**, który drukuje zdjęcie na papierze drze
 
 ### Gotowe presety
 
-**Preset** łączy styl z efektami. Gotowych jest siedem: Album 1974, Natychmiastówka, Slajd z wakacji, Jasny portret,
-Z szuflady prababci, Znalezione na strychu i Fotoreportaż. **Siła presetu** osłabia wszystko naraz oprócz ramki, a każdy składnik
+**Preset** łączy styl z efektami. Gotowe są w trzech folderach: **Retro** (Album 1974, Natychmiastówka, Slajd z wakacji,
+Jasny portret, Leksykon, Z szuflady prababci, Znalezione na strychu i Fotoreportaż), **Natura** (Po deszczu, Letnia łąka i Ostatnie słońce)
+oraz **Street** (Dworzec i Targ w słońcu). **Siła presetu** osłabia wszystko naraz oprócz ramki, a każdy składnik
 można potem zmienić osobno.
 
 **Zapisz efekt** tworzy plik `.psfx`, a **Zapisz preset** plik `.pspreset`, w którym są też użyte LUT-y. Takie pliki można
