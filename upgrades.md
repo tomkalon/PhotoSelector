@@ -2,6 +2,37 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.13.4
+
+### Papier z bliska
+
+Włókna i drzazgi wyglądają jak prawdziwe. Brzeg wydrukowanego zdjęcia jest miękki, a papier widać też na nim samym.
+
+| Przed | Teraz |
+| --- | --- |
+| ![Przed](upgrades/0.13.4/brzeg-przed.webp) | ![Teraz](upgrades/0.13.4/brzeg-po.webp) |
+
+### Nadruk albo odbitka
+
+Bez ramki zdjęcie jest wydrukowane na papierze. Z ramką leży na nim i rzuca cień.
+
+| Bez ramki | Z ramką |
+| --- | --- |
+| ![Bez ramki](upgrades/0.13.4/nadruk.webp) | ![Z ramką](upgrades/0.13.4/odbitka.webp) |
+
+### Własny krój podpisu
+
+Enter zaczyna nowy wiersz, a przyciski przy polu dają pogrubienie, kursywę i trzy wielkości liter, także w zaznaczeniu. Nowy suwak zmienia odstęp między wierszami.
+
+| Przed | Teraz |
+| --- | --- |
+| ![Przed](upgrades/0.13.4/podpis-przed.webp) | ![Teraz](upgrades/0.13.4/podpis-po.webp) |
+
+### Szybsza biblioteka
+
+Nowe JPG z aparatu Fuji widać prawie od razu, bo program zaczyna od podglądu zapisanego przez aparat. Dokładne miniatury robi w tle.
+
+
 ## 0.13.3
 
 ### Strona jak z leksykonu

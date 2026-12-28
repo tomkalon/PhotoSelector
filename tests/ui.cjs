@@ -1793,7 +1793,7 @@ async function notes(page, { calls, text, slide, key }) {
 async function styles(page, { shown, last }) {
   const B = '\uE001', I = '\uE002', SMALL = '\uE003', LARGE = '\uE004', type = t => page.keyboard.type(t), press = k => page.keyboard.press(k), note = async () => (await shown()).caption;
   // nowa treść w miejscu pogrubionej też jest pogrubiona, jak w edytorach, więc test zaczyna od pustego pola
-  const fresh = async t => { await page.evaluate(() => { $('note-title').innerHTML = ''; }); await page.fill('#note-title', t); };
+  const fresh = async t => { await page.evaluate(() => { const e = $('note-title'); e.innerHTML = ''; e.dispatchEvent(new Event('input', { bubbles: true })); }); await page.fill('#note-title', t); };
   const pressed = id => page.evaluate(id => [...document.querySelectorAll(`[data-for=${id}]`)].map(b => b.getAttribute('aria-pressed')).join(), id);
   await last();
   // nazwa pogrubiona, a pod nią łacińska kursywą
@@ -2040,7 +2040,7 @@ async function recipes(browser) {
 {
   const ui = path.join(__dirname, '../ui'), NEWS = new Function(/const NEWS = [\s\S]*?\n};/.exec(fs.readFileSync(path.join(ui, 'news.js'), 'utf8'))[0] + 'return NEWS;')(), v = NEWS.version;
   const file = path.join(__dirname, '../upgrades.md'), dir = path.join(__dirname, '../upgrades', v), pic = ([f, t], x) => `![${t || x.title}](upgrades/${v}/${f}.webp)`;
-  const row = c => `| ${c.join(' | ')} |`, md = `## ${v}\n` + NEWS.items.map(x => `\n### ${x.title}\n\n${x.text}\n\n${x.pics.length > 1 ? [row(x.pics.map(p => p[1])), row(x.pics.map(() => '---')), row(x.pics.map(p => pic(p, x)))].join('\n') : pic(x.pics[0], x)}\n`).join('');
+  const row = c => `| ${c.join(' | ')} |`, md = `## ${v}\n` + NEWS.items.map(x => `\n### ${x.title}\n\n${x.text}\n${x.pics.length ? '\n' + (x.pics.length > 1 ? [row(x.pics.map(p => p[1])), row(x.pics.map(() => '---')), row(x.pics.map(p => pic(p, x)))].join('\n') : pic(x.pics[0], x)) : ''}\n`).join('');
   const names = NEWS.items.flatMap(x => x.pics.map(p => p[0] + '.webp')).sort();
   const parts = () => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').split(/\n(?=## )/);
   if (process.env.NEWS_WRITE) {
