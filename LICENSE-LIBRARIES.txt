@@ -99,6 +99,7 @@ html5ever 0.40.1: MIT OR Apache-2.0 https://github.com/servo/html5ever
 http 1.6.0: MIT OR Apache-2.0 https://github.com/hyperium/http
 httparse 1.10.1: MIT OR Apache-2.0 https://github.com/seanmonstar/httparse
 hybrid-array 0.4.16: MIT OR Apache-2.0 https://github.com/RustCrypto/hybrid-array
+hypher 0.1.8: MIT OR Apache-2.0 https://github.com/typst/hypher
 ico 0.6.0: MIT https://github.com/mdsteele/rust-ico
 icu_collections 2.4.0: Unicode-3.0 https://github.com/unicode-org/icu4x
 icu_locale_core 2.4.0: Unicode-3.0 https://github.com/unicode-org/icu4x
@@ -3921,7 +3922,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
    of your accepting any such warranty or additional liability.
 
 ================================================================================
-anyhow 1.0.105, dtoa 1.0.11, dyn-clone 1.0.20, dyn-hash 1.0.0, erased-serde 0.4.12, inventory 0.3.27, itoa 1.0.19, libc 0.2.192, litrs 1.1.0, paste 1.0.15, pastey 0.1.1, pastey 0.2.3, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.5, rustversion 1.0.23, semver 1.0.28, serde 1.0.230, serde-untagged 0.1.9, serde_core 1.0.230, serde_derive 1.0.230, serde_derive_internals 0.29.1, serde_json 1.0.157, serde_repr 0.1.21, syn 2.0.119, syn 3.0.10, thiserror 2.0.24, thiserror-impl 2.0.24, typeid 1.0.3, unicode-ident 1.0.27, utf8-zero 0.8.1
+anyhow 1.0.105, dtoa 1.0.11, dyn-clone 1.0.20, dyn-hash 1.0.0, erased-serde 0.4.12, hypher 0.1.8, inventory 0.3.27, itoa 1.0.19, libc 0.2.192, litrs 1.1.0, paste 1.0.15, pastey 0.1.1, pastey 0.2.3, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.5, rustversion 1.0.23, semver 1.0.28, serde 1.0.230, serde-untagged 0.1.9, serde_core 1.0.230, serde_derive 1.0.230, serde_derive_internals 0.29.1, serde_json 1.0.157, serde_repr 0.1.21, syn 2.0.119, syn 3.0.10, thiserror 2.0.24, thiserror-impl 2.0.24, typeid 1.0.3, unicode-ident 1.0.27, utf8-zero 0.8.1
 
 Apache License
                         Version 2.0, January 2004
@@ -11285,7 +11286,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-half 2.7.1, ident_case 1.0.1
+half 2.7.1, hypher 0.1.8, ident_case 1.0.1
 
 MIT License
 

@@ -12,6 +12,7 @@ use std::sync::LazyLock;
 pub mod back;
 pub mod caption;
 mod fold;
+pub mod leaf;
 pub(crate) mod paper;
 mod stain;
 use back::Table;
@@ -60,7 +61,7 @@ macro_rules! effects {
 }
 effects! {
     Grain { kind: GrainKind = GrainKind::Classic, amount: f32 = 0.5, size: f32 = 0.4 }
-    Paper { kind: FoldKind = FoldKind::Middle, yellow: f32 = 0.6, texture: f32 = 0.5, wear: f32 = 0.45, layout: u32 = 0 }
+    Paper { kind: FoldKind = FoldKind::Middle, yellow: f32 = 0.6, texture: f32 = 0.5, wear: f32 = 0.45, rim: f32 = 0.0, layout: u32 = 0 }
     Chips { amount: f32 = 0.55, size: f32 = 0.4, dark: f32 = 0.5, layout: u32 = 0 }
     Frame { kind: FrameKind = FrameKind::Print, color: FrameColor = FrameColor::White, width: f32 = 0.45 }
     Leak { kind: LeakKind = LeakKind::Orange, amount: f32 = 0.6, size: f32 = 0.5, layout: u32 = 0 }
@@ -927,6 +928,11 @@ impl Effects {
         let on = [area[0] + left, area[1] + top, area[2], area[3]];
         self.tables(self.sheet_size((w, h))).into_iter().flatten().fold(on, |on, (_, t)| t.inside(on))
     }
+    /// Od czego zaczynają się hasła, które nie zmieściły się na stronie ze zdjęciem o proporcjach `ratio`.
+    pub fn cut(&self, ratio: f32) -> Option<String> {
+        let all = self.sheet_size(((ratio * 10_000.0) as u32, 10_000));
+        self.page.zip(self.note()).and_then(|(p, n)| p.sheet().leaf(&n, (all.0 as f32, all.1 as f32))?.cut.clone())
+    }
     /// Czy odbitka jest wydrukowana na papierze albo leży na tle.
     pub fn laid(&self) -> bool {
         self.page.is_some() || self.back.is_some()
@@ -1120,6 +1126,7 @@ impl Effects {
             let py = y - top as f32;
             let specks = dirt.as_ref().map(|d| d.row(py)).unwrap_or_default();
             let stains = sheet.stains.as_ref().map(|s| s.row(y)).unwrap_or_default();
+            let note = note.as_ref().map(|n| n.row(y));
             // pod zaokrąglonym rogiem ramki zdjęcie też musi być
             let inside = (top..top + h).contains(&row);
             for (col, px) in line.as_chunks_mut::<N>().0.iter_mut().enumerate() {
@@ -1477,7 +1484,7 @@ mod tests {
         let all = Effects {
             seed: u32::MAX,
             grain: Some(Grain { size: 0.0, ..Grain::default() }),
-            paper: Some(Paper { kind: FoldKind::Both, yellow: 1.0, texture: 1.0, wear: 1.0, layout: u32::MAX }),
+            paper: Some(Paper { kind: FoldKind::Both, yellow: 1.0, texture: 1.0, wear: 1.0, rim: 1.0, layout: u32::MAX }),
             chips: Some(Chips { amount: 1.0, size: 1.0, dark: 1.0, layout: 3 }),
             frame: Some(Frame { kind: FrameKind::Deckle, width: 0.0, ..Frame::default() }),
             leak: Some(Leak::default()),
@@ -1501,7 +1508,14 @@ mod tests {
             for kind in [FrameKind::Deckle, FrameKind::Film, FrameKind::Instant] {
                 done(&Effects { frame: Some(Frame { kind, width: 0.0, ..Frame::default() }), ..all }, photo(w, h));
             }
-            let note = Caption { title: caption::Words::new("Tytuł"), author: caption::Words::new("Autor"), form: caption::Form::Press, size: 1.0, gap: 1.0 };
+            let note = Caption {
+                title: caption::Words::new("Tytuł"),
+                author: caption::Words::new("Autor"),
+                form: caption::Form::Press,
+                size: 1.0,
+                gap: 1.0,
+                ..Caption::default()
+            };
             for e in [
                 Effects { caption: Some(note), ..all },
                 Effects { back: None, caption: Some(note), ..all },
@@ -1618,6 +1632,20 @@ mod tests {
         assert!(cut(&a) == cut(&b) && a.get_pixel(2, 2) != b.get_pixel(2, 2));
         let grain = done(&Effects { grain: Some(Grain::default()), ..clean }, src());
         assert!(grain.get_pixel(2, 2) == a.get_pixel(2, 2) && cut(&grain) != cut(&a));
+        // pożółkłe brzegi: środek strony bez zmian, brzeg ciemniejszy i cieplejszy, a jeden bok, od grzbietu, jaśniejszy
+        let page = |rim: f32| {
+            let old = Some(Paper { yellow: 0.0, texture: 0.0, wear: 0.0, rim, layout: 0, ..Paper::default() });
+            let e = Effects { seed: 3, page: Some(Page { kind: BackKind::White, old, ..Page::default() }), ..Effects::default() };
+            assert!(e.valid() == (rim <= 1.0));
+            done(&e, RgbImage::from_pixel(600, 900, image::Rgb([255; 3])))
+        };
+        let (new, aged) = (page(0.0), page(0.8));
+        page(1.2);
+        let mean = |i: &RgbImage, x: u32| (0..3).map(|c| (400..500).map(|y| f32::from(i.get_pixel(x, y)[c])).sum::<f32>() / 100.0).collect::<Vec<_>>();
+        assert!((0..3).all(|c| (mean(&new, 300)[c] - mean(&aged, 300)[c]).abs() < 4.0));
+        let lost = [4, 595].map(|x| (0..3).map(|c| mean(&new, x)[c] - mean(&aged, x)[c]).collect::<Vec<_>>());
+        assert!(lost.iter().all(|l| l[0] > 5.0 && l[0] < l[1] && l[1] < l[2]), "{lost:?}");
+        assert!((lost[0][2] / lost[1][2]).ln().abs() > 0.3, "{lost:?}");
         // cień jest pod odbitką, a z zerem znika
         let flat = done(&on(Back { shade: 0.0, ..Back::default() }), src());
         assert!(a.pixels().map(|p| u64::from(p[0])).sum::<u64>() < flat.pixels().map(|p| u64::from(p[0])).sum::<u64>());
@@ -1640,7 +1668,7 @@ mod tests {
     fn folds_can_run_along_the_edges() {
         let img = || RgbImage::from_pixel(900, 600, image::Rgb([70, 110, 140]));
         let see = |seed, kind, layout| {
-            let p = Paper { kind, yellow: 0.0, texture: 0.0, wear: 1.0, layout };
+            let p = Paper { kind, yellow: 0.0, texture: 0.0, wear: 1.0, rim: 0.0, layout };
             done(&Effects { seed, paper: Some(p), ..Effects::default() }, img())
         };
         let calm = |i: &RgbImage| image::imageops::crop_imm(i, 90, 90, 720, 420).to_image().pixels().all(|p| p.0 == [70, 110, 140]);
@@ -1658,7 +1686,7 @@ mod tests {
     fn a_print_can_be_folded_in_half_and_in_four() {
         for (w, h) in [(900, 600), (600, 900)] {
             let see = |kind| {
-                let p = Paper { kind, yellow: 0.0, texture: 0.0, wear: 0.4, layout: 0 };
+                let p = Paper { kind, yellow: 0.0, texture: 0.0, wear: 0.4, rim: 0.0, layout: 0 };
                 done(&Effects { seed: 4, paper: Some(p), ..Effects::default() }, RgbImage::from_pixel(w, h, image::Rgb([70, 110, 140])))
             };
             let hit = |i: &RgbImage, x: u32, y: u32| image::imageops::crop_imm(i, x - 9, y - 9, 18, 18).to_image().pixels().any(|p| p.0[0].abs_diff(70) > 6);

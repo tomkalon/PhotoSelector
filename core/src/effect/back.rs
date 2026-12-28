@@ -1,12 +1,14 @@
 //! Papier, na którym odbitka jest wydrukowana, i tło, na którym leży. Mają własne wady i nie zależą od efektów zdjęcia.
 //!
 //! Dłuższy bok pliku zostaje taki jak bez tła, więc duże zdjęcie nie robi się od tego jeszcze większe.
-use super::caption::{Caption, Printed};
+use super::caption::{Caption, Form, Printed};
+use super::leaf::Leaf;
 use super::paper::Card;
 use super::{Back, BackKind, BackShape, Field, Page, bright, mixed, rounded};
 use crate::light::step;
 use image::{RgbImage, RgbaImage};
 use rayon::prelude::*;
+use std::sync::Arc;
 
 /// Największy obrót w stopniach. Tyle samo ma suwak.
 pub const TURN: f32 = 15.0;
@@ -55,11 +57,28 @@ impl Back {
             && self.turn.abs() <= TURN
             && part(self.shade)
             && (self.own > 0) == (self.kind == BackKind::Own)
-            && self.old.is_none_or(|p| [p.yellow, p.texture, p.wear].into_iter().all(part))
+            && self.old.is_none_or(|p| [p.yellow, p.texture, p.wear, p.rim].into_iter().all(part))
+    }
+    /// Układ strony leksykonu z odbitką rozmiaru `sheet`, jeśli to o nią chodzi w podpisie.
+    pub(super) fn leaf(&self, note: &Caption, (w, h): (f32, f32)) -> Option<Arc<Leaf>> {
+        let tall = match self.shape {
+            BackShape::Photo => None,
+            BackShape::Square => Some(1.0),
+            BackShape::Portrait => Some(1.25),
+        };
+        let wide = 0.72 + 0.2 * (self.size - SIZE[0]) / (SIZE[1] - SIZE[0]);
+        (note.form == Form::Lexicon).then(|| Leaf::new(note, h / w, tall, wide))
     }
     /// `note` to podpis pod odbitką. Odbitka robi mu miejsce, a kartka zostaje taka sama.
     pub(super) fn table(&self, (w, h): (u32, u32), note: Option<&Caption>) -> Table {
         let (sw, sh) = (w.max(1) as f32, h.max(1) as f32);
+        if let Some(l) = note.and_then(|n| self.leaf(n, (sw, sh))) {
+            let long = sw.max(sh);
+            let (cw, ch) = if l.high <= 1.0 { (long, long * l.high) } else { (long / l.high, long) };
+            let ([x, y, pw, ph], wide) = (l.photo, cw.round().max(1.0));
+            let mid = ((x + pw / 2.0) * wide, (y + ph / 2.0) * wide);
+            return Table { size: (wide as u32, (ch.round() as u32).max(1)), sheet: (sw, sh), mid, k: pw * wide / sw, sin: 0.0, cos: 1.0 };
+        }
         let (sin, cos) = self.turn.to_radians().sin_cos();
         // obrócona odbitka potrzebuje więcej miejsca
         let (bw, bh) = (sw * cos + sh * sin.abs(), sw * sin.abs() + sh * cos);
@@ -138,6 +157,9 @@ pub(super) fn lay(b: &Back, seed: u32, t: Table, sheet: &RgbaImage, from: [u32; 
     // farba nigdy nie jest tak czarna jak na ekranie, a w szorstki papier wsiąka bardziej niż w kredowy
     let faded = if b.kind == BackKind::White { 0.015 } else { 0.045 };
     let note = note.map(|n| {
+        if let Some(l) = b.leaf(n, t.sheet) {
+            return Printed::leaf(&l, t.size.0 as f32, area, mixed(seed, 0, 13));
+        }
         let place @ [left, _, right, low] = t.around();
         // na ciemnym kartonie i na ciemnym obrazku użytkownika farba musi być jasna
         let y = (low + 0.05 * short).min(t.size.1 as f32 - 1.0);
@@ -180,6 +202,7 @@ pub(super) fn lay(b: &Back, seed: u32, t: Table, sheet: &RgbaImage, from: [u32; 
     out.par_chunks_exact_mut((area[2] as usize * 3).max(1)).enumerate().for_each(|(row, line)| {
         let y = (row as u32 + area[1]) as f32;
         let paper = card.row(y + 0.5);
+        let note = note.as_ref().map(|n| n.row(y + 0.5));
         for (col, px) in line.as_chunks_mut::<3>().0.iter_mut().enumerate() {
             let x = (col as u32 + area[0]) as f32;
             let (u, v) = t.to_sheet(x + 0.5, y + 0.5);

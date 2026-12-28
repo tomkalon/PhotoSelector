@@ -74,6 +74,8 @@ function versionName(kin, x) {
   const same = kin.filter(y => kind(y) === k), n = same.indexOf(x);
   return KINDS[k] + (n ? ' ' + (n + 1) : '');
 }
+/** Ikona wersji: oryginał, kadr, korekta albo znak wodny. */
+const kindIcon = x => ({ kadr: 'crop', korekta: 'fix', znak: 'sign' })[!x.raw && COPY.exec(x.name)?.[2].toLowerCase()] ?? 'photo';
 const versionsWord = n => pl(n, 'wersja', 'wersje', 'wersji');
 /** Różnica punktów względem oryginału. */
 const gain = (a, b) => a == null || b == null || a === b ? '' : `<em class="${a > b ? 'up' : ''}" title="Różnica względem oryginału">${a > b ? '+' : '−'}${Math.abs(a - b)}</em>`;

@@ -366,6 +366,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::effect::caption::{Caption, Form};
+    use crate::effect::leaf::Article;
     use crate::effect::{Back, BackKind, Frame, FrameKind, Grain};
 
     #[test]
@@ -440,6 +441,18 @@ mod tests {
             Edit { effects: Effects { caption: note(Form::Press), ..effects(Some(FrameKind::Print)) }, ..Edit::default() },
             Edit { effects: Effects { ..two(None, None) }, ..Edit::default() },
             Edit { effects: Effects { caption: note(Form::Etching), page, back: table(4.0), ..effects(None) }, ..Edit::default() },
+            Edit {
+                effects: Effects {
+                    caption: note(Form::Lexicon).map(|c| Caption {
+                        text: Article::new("BĄK, ptak z rodziny czaplowatych.\nBAZYLIKA, kościół o nawie wyższej od bocznych."),
+                        number: 7,
+                        ..c
+                    }),
+                    page,
+                    ..effects(None)
+                },
+                ..Edit::default()
+            },
             Edit { effects: Effects { caption: note(Form::Press), page, ..two(Some(FrameKind::Print), None) }, ..Edit::default() },
             Edit { light, effects: Effects { back: table(-7.0), ..two(Some(FrameKind::Instant), Some(FrameKind::Print)) }, ..Edit::default() },
         ] {

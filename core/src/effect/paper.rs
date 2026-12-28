@@ -1,7 +1,7 @@
 //! Sama kartka: rodzaj papieru i jego niedoskonałości.
 //!
 //! Każdy papier ma własną strukturę: zadruk kredowy jest gładki, zwykły ma włókna, drzewny drobinki, a karton i album
-//! grubą fakturę. Starość, brud i zagięcia nakładają się na to z trzech suwaków.
+//! grubą fakturę. Starość, pożółkłe brzegi, brud i zagięcia nakładają się na to z osobnych suwaków.
 use super::stain::{self, Stains};
 use super::{Back, BackKind, Effects, Field, Paper, Sheet, Stain, StainKind, Wave, blend, mix, random, rounded};
 use crate::light::step;
@@ -180,10 +180,14 @@ fn stock(kind: BackKind) -> Stock {
     }
 }
 
-/// Ślady używania z trzech suwaków.
+/// Ślady używania, każdy z własnego suwaka.
 struct Age {
     old: f32,
     dirt: f32,
+    rim: f32,
+    /// Jak mocno pożółkł każdy bok: lewy, prawy, górny i dolny. Strona w książce od grzbietu jest jaśniejsza.
+    sides: [f32; 4],
+    size: (f32, f32),
     edge: Field,
     haze: Field,
     /// Smugi od przesuwania i miejsca, w których są.
@@ -247,7 +251,7 @@ impl Picture {
 }
 
 impl Age {
-    /// `p` to suwaki kartki: `yellow` jest starością, `texture` brudem, a `wear` zagięciami.
+    /// `p` to suwaki kartki: `yellow` jest starością, `rim` pożółkłymi brzegami, `texture` brudem, a `wear` zagięciami.
     fn new(p: &Paper, kind: BackKind, w: f32, h: f32, seed: u32) -> Self {
         let short = w.min(h);
         let n = |n: u32| seed.wrapping_add(n);
@@ -264,9 +268,15 @@ impl Age {
         }
         add(StainKind::Water, (dirt - 0.15).max(0.0) * 0.75, 0.4, 0.2 + 0.45 * dirt, 240);
         let folds = Effects { seed, paper: Some(Paper { kind: super::FoldKind::Both, yellow: 0.0, texture: 0.0, ..*p }), ..Effects::default() };
+        // jeden z pionowych boków był przy grzbiecie, a pozostałe różnią się trochę od siebie
+        let spine = usize::from(random(5, 1, seed) < 0.5);
+        let sides = std::array::from_fn(|i| if i == spine { 0.45 } else { 0.82 + 0.18 * random(5, 2 + i as i32, seed) });
         Self {
             old,
             dirt,
+            rim: p.rim,
+            sides,
+            size: (w, h),
             edge: Field::cloud(w, h, 4.0 / short, n(60)),
             haze: Field::cloud(w, h, 2.6 / short, n(64)),
             rub: Wave::wide([9.0 / short, 210.0 / short], 0.5 + random(3, 5, seed), n(68), 1.0),
@@ -297,6 +307,18 @@ impl Age {
                 *c = std::array::from_fn(|i| c[i] * (1.0 - burn * [0.17, 0.29, 0.44][i]));
             }
         }
+        if self.rim > 0.0 {
+            // powietrze wchodzi między strony od brzegów: przy samej krawędzi papier jest brązowy, dalej tylko cieplejszy
+            let (w, h) = self.size;
+            let short = w.min(h);
+            let rim = self.rim;
+            let clean = [x, w - x, y, h - y].iter().zip(self.sides).fold(1.0, |k, (d, side)| {
+                let d = (d / short + 0.016 * uneven + 0.008 * blot).max(0.0);
+                k * (1.0 - side * rim * (0.42 * (-d / 0.022).exp() + 0.5 * (-(d / (0.09 + 0.09 * rim)).powf(1.25)).exp()))
+            });
+            let k = 1.0 - clean;
+            *c = if black { [c[0] + 0.10 * k, c[1] + 0.075 * k, c[2] + 0.05 * k] } else { std::array::from_fn(|i| c[i] * mix(1.0, [0.79, 0.655, 0.46][i], k)) };
+        }
         if dirt > 0.0 {
             // szary nalot, mocniejszy tam, gdzie kartkę trzymały palce
             let held = (-edge / 0.05).exp() * step(-0.25, 0.6, uneven);
@@ -319,7 +341,7 @@ impl Card {
         let (w, h) = (size.0 as f32, size.1 as f32);
         let short = w.min(h);
         let own = own.filter(|i| b.kind == BackKind::Own && i.width() > 0 && i.height() > 0).and_then(|i| Picture::new(i, (w, h)));
-        let old = b.old.filter(|p| p.yellow + p.texture + p.wear > 0.0);
+        let old = b.old.filter(|p| p.yellow + p.texture + p.wear + p.rim > 0.0);
         let mut stock = stock(b.kind);
         if let Some(p) = &old {
             let tones = if b.kind == BackKind::Album { LINT } else { SOOT };

@@ -2,6 +2,38 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.13.3
+
+### Strona jak z leksykonu
+
+Nowy układ na półce „Podpis”: nagłówek, numer strony i hasła w dwóch kolumnach. Wklej tekst, a program sam go złoży. Jest też gotowy preset „Leksykon”.
+
+| Cała strona | Z bliska |
+| --- | --- |
+| ![Cała strona](upgrades/0.13.3/leksykon-strona.webp) | ![Z bliska](upgrades/0.13.3/leksykon-hasla.webp) |
+
+### Pożółkłe brzegi
+
+Nowy suwak w „Papierze” i „Tle”: brzegi ciemnieją, a środek zostaje jasny. Na zerze niczego nie zmienia.
+
+| Bez | Pożółkłe brzegi |
+| --- | --- |
+| ![Bez](upgrades/0.13.3/brzegi-przed.webp) | ![Pożółkłe brzegi](upgrades/0.13.3/brzegi-po.webp) |
+
+### Zdjęcia do porównania w oknie
+
+Przycisk w rogu listy otwiera ją w oknie, które można przesuwać i powiększać. Ma suwak wielkości zdjęć i sortowanie.
+
+| Pod zdjęciami | W oknie |
+| --- | --- |
+| ![Pod zdjęciami](upgrades/0.13.3/lista-przed.webp) | ![W oknie](upgrades/0.13.3/lista-po.webp) |
+
+### Oryginał czy korekta
+
+W porównaniu mały znaczek mówi, które zdjęcie jest które: aparat to oryginał, a różdżka to korekta.
+
+![Oryginał czy korekta](upgrades/0.13.3/znaczek.webp)
+
 ## 0.13.2
 
 ### Podpis pod zdjęciem

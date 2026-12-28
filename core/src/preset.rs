@@ -96,7 +96,7 @@ fn plain(e: &Effects) -> Result<Map<String, Value>, String> {
     bare(&mut all);
     // słowa należą do zdjęcia i do autora, więc w pliku dla innych zostaje sam układ podpisu
     if let Some(c) = all.get_mut("caption").and_then(Value::as_object_mut) {
-        c.retain(|k, _| k != "title" && k != "author");
+        c.retain(|k, _| !["title", "author", "text", "head", "number"].contains(&k.as_str()));
     }
     Ok(all)
 }
@@ -297,6 +297,7 @@ impl Presets {
 mod tests {
     use super::*;
     use crate::effect::caption::{Caption, Form};
+    use crate::effect::leaf::Article;
     use crate::effect::{Frame, Grain, GrainKind, Paper};
 
     fn look() -> Look {
@@ -325,12 +326,24 @@ mod tests {
         assert!(!text.contains("seed") && !text.contains("layout") && !text.contains("lut"), "{text}");
         // z podpisu zostaje układ, bo słowa należą do jednego zdjęcia i do autora
         let word = crate::effect::caption::Words::new;
-        let note = Caption { title: word("Santa Croce"), author: word("fot. Jan"), form: Form::Plate, size: 0.7, gap: 0.6 };
+        let note = Caption {
+            title: word("Santa Croce"),
+            author: word("fot. Jan"),
+            form: Form::Lexicon,
+            size: 0.7,
+            gap: 0.6,
+            text: Article::new("BAZYLIKA, kościół"),
+            head: Article::new("B"),
+            number: 7,
+        };
         let signed = Look { effects: Effects { caption: Some(note), ..l.effects }, ..l.clone() };
         let data = signed.to_bytes(Kind::Preset).unwrap();
         let text = String::from_utf8(data.clone()).unwrap();
         assert!(!text.contains("Croce") && !text.contains("Jan"), "{text}");
-        assert_eq!(Look::read(Kind::Preset, &data).unwrap().0.effects.caption, Some(Caption { title: word(""), author: word(""), ..note }));
+        assert_eq!(
+            Look::read(Kind::Preset, &data).unwrap().0.effects.caption,
+            Some(Caption { form: Form::Lexicon, size: 0.7, gap: 0.6, ..Caption::default() })
+        );
         // efekt to dokładnie jedno ustawienie i nie zmienia koloru
         assert!(l.to_bytes(Kind::Effect).is_err());
         let one = Look { effects: Effects { frame: Some(Frame::default()), ..Effects::default() }, ..l };

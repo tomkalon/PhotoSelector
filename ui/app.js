@@ -17,7 +17,9 @@ const FOLDERS = {
   note: { list: [], rest: false },
   preset: { list: [{ name: 'Kolorowe', ids: ['preset:album', 'preset:instant', 'preset:slide', 'preset:portrait'] }, { name: 'Czarno-białe', ids: ['preset:drawer', 'preset:attic', 'preset:report'] }], rest: false },
 };
-const DEFAULTS = { folders: FOLDERS, side: 0, share: 2048, holes: 'jpg', met: 3, grouped: true, low: false, shelf: 'lut', author: '', order: { lut: [], fx: [], page: [], note: [], back: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+/** Kolejność zdjęć w oknie listy. Jest tutaj, bo ustawienia wczytują się przed resztą okna. */
+const RACK = { kin: 'wersje razem', best: 'najlepsza ocena', orig: 'najpierw oryginały', made: 'najpierw korekty', time: 'czas wykonania', name: 'nazwa' };
+const DEFAULTS = { folders: FOLDERS, side: 0, share: 2048, holes: 'jpg', met: 3, grouped: true, low: false, shelf: 'lut', author: '', order: { lut: [], fx: [], page: [], note: [], back: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, rack: { open: false, x: null, y: null, w: 460, h: 600, cols: null, sort: 'kin' }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
 /** @type {SelectionState} */
 const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', kind: '', menu: false, ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
@@ -119,6 +121,7 @@ const ICONS = {
   grid: 'M9 4v16M15 4v16M4 9h16M4 15h16', info: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 11.500V16M12 8v.010',
 };
 ICONS.sign = 'M6 20h12M12 4a3 3 0 0 0-3 3c0 2 1 3 1 5H7.500A2.500 2.500 0 0 0 5 14.500V16h14v-1.500a2.500 2.500 0 0 0-2.500-2.500H14c0-2 1-3 1-5a3 3 0 0 0-3-3z';
+ICONS.photo = 'M4 8.500h3.500L9 6h6l1.500 2.500H20V18.500H4zM12 10.500a3 3 0 1 0 0 6 3 3 0 0 0 0-6z';
 ICONS.fix = 'M4 20 15 9M17 7l1.500-1.500M13.500 3v3M20.500 10h-3M18.500 14.500l-1-1M9 5l1 1';
 ICONS.link = 'M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1.200 1.200M14 10a4 4 0 0 0-5.700 0l-3 3A4 4 0 0 0 11 18.700l1.200-1.200';
 ICONS.title = 'M5.500 5h13A1.500 1.500 0 0 1 20 6.500v11a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 17.500v-11A1.500 1.500 0 0 1 5.500 5zM4 16l4.500-4.500 4 4 2.500-2.500 5 5M15.500 9v.010';
@@ -199,7 +202,7 @@ function frameGrow(r, effects) {
   let w = r, h = 1;
   const all = [effects?.frame, effects?.over?.frame], last = all[1] ? 1 : 0;
   all.forEach((f, i) => { if (f) { const [a, b] = frameEdges(w / h, f, i === last && !effects.page ? effects.caption : null), s = Math.min(w, h); w += a * s; h += b * s; } });
-  for (const e of [effects?.page, effects?.back]) if (e) { const q = { square: 1, portrait: .8 }[e.shape] ?? w / h, long = Math.max(w, h); [w, h] = q >= 1 ? [long, long / q] : [long * q, long]; }
+  for (const e of [effects?.page, effects?.back]) if (e) { const leaf = e === effects.page && isLeaf(effects.caption), q = leaf ? 1 / leafHigh({ ...NOTE, ...effects.caption }, h / w, e) : { square: 1, portrait: .8 }[e.shape] ?? w / h, long = Math.max(w, h); [w, h] = q >= 1 ? [long, long / q] : [long * q, long]; }
   return [w / r, h];
 }
 const grown = (r, effects) => { const [x, y] = frameGrow(r, effects); return r * x / y; };
@@ -210,6 +213,8 @@ function unframe(id, q) {
   const effects = editOf(id)?.effects;
   if (!framed(effects)) return q;
   if ([effects.page, effects.back].some(e => ['square', 'portrait'].includes(e?.shape))) return 1.5;
+  // strona leksykonu w proporcjach książki pasuje do wielu zdjęć
+  if (effects.page && isLeaf(effects.caption) && q < .672) return .75;
   let [low, high] = grown(1, effects) <= q ? [1, 20] : [.05, .9999];
   for (let i = 0; i < 40; i++) { const mid = Math.sqrt(low * high); if (grown(mid, effects) < q) low = mid; else high = mid; }
   return low;
@@ -229,12 +234,20 @@ const quickButtons = id => [['drop', 'Odrzuć'], ['keep', 'Zostaw']].map(([k, la
 /** Nazwa kopii, przy której napis wersji to już „Ze znakiem”. */
 const SAYS_SIGN = /_znak\d*$/i;
 const versionTag = (id, u) => `<span class="tag">${versionName(u.map(i => S.shots[i]), S.shots[id])}</span>`;
+/** W porównaniu oryginał i korekty mają znaczek, który zostaje także po wyłączeniu napisów. Bez korekt w serii nie ma czego rozróżniać. */
+const isMixed = list => list.some(id => isCopy(S.shots[id]) || S.edits[id]);
+const kindName = id => versionName((kinOf(id) ?? [id]).map(i => S.shots[i]), S.shots[id]) + (S.edits[id] ? ' z poprawką' : '');
+function kindTag(id) {
+  const fix = S.edits[id], x = S.shots[id], whole = kindName(id);
+  return `<span class="tag kind${fix || isCopy(x) ? ' made' : ''}" title="${whole}${fix ? '. To zapisane ustawienia, plik na dysku jest bez zmian. Ocena dotyczy zdjęcia sprzed poprawki.' : ''}">${icon(fix ? 'fix' : kindIcon(x))}${whole}</span>`;
+}
 /** Małe zdjęcie. `quick`: przyciski do decyzji bez otwierania. `kin`: wersje, jeśli jest ich kilka, `folded`: czy są zwinięte. */
-function card(id, { tied = false, kin = null, folded = false, quick = false, tall = false, link = true } = {}) {
-  const m = markOf(id), name = S.shots[id].name;
-  return { id, cls: `card${m === 'drop' ? ' drop' : ''}${id === S.cur ? ' sel' : ''}${aspect(id) < 1 !== tall ? ' whole' : ''}${kin && link ? folded ? ' pile' : ' kin' : ''}`,
-    html: `<button class="open" data-pick="${id}" title="${esc(key(id))}" aria-label="${esc(name)}, ocena ${metric(id, S.sort)}${m ? ', ' + MARKS[m] : ''}">${thumb(id)}</button>
-    <div class="badges">${tag(m)}${fixTag(id)}${kin && (!folded || quick) ? versionTag(id, kin) : ''}${signTag(id, kin && (!folded || quick) && SAYS_SIGN.test(name), true)}${tied && !m ? '<span class="tag tied">Równorzędne</span>' : ''}</div>
+function card(id, { tied = false, kin = null, folded = false, quick = false, tall = false, link = true, mixed = null, letters = null } = {}) {
+  const m = markOf(id), name = S.shots[id].name, l = 'AB'[letters?.indexOf(id) ?? -1] ?? '', ver = kin && (!folded || quick);
+  return { id, cls: `card${m === 'drop' ? ' drop' : ''}${id === S.cur || l ? ' sel' : ''}${aspect(id) < 1 !== tall ? ' whole' : ''}${kin && link ? folded ? ' pile' : ' kin' : ''}`,
+    html: `<button class="open" data-pick="${id}" title="${esc(key(id))}${mixed ? `
+${kindName(id)}` : ''}" aria-label="${esc(name)}${mixed ? `, ${kindName(id)}` : ''}, ocena ${metric(id, S.sort)}${m ? ', ' + MARKS[m] : ''}">${thumb(id)}</button>
+    <div class="badges">${l && `<span class="tag letter ab" title="Zdjęcie ${l} w porównaniu">${l}</span>`}${tag(m)}${mixed == null ? fixTag(id) + (ver ? versionTag(id, kin) : '') : mixed ? kindTag(id) : ''}${signTag(id, (ver || mixed) && SAYS_SIGN.test(name), true)}${tied && !m ? '<span class="tag tied">Równorzędne</span>' : ''}</div>
     <div class="foot${quick ? '' : ' free'}"><b class="num">${metric(id, S.sort)}</b>${kin ? gained(id, kin) : ''}<span class="flag">${flag(id)}</span></div>
     ${kin && link ? folded ? pileButton(kin.length, `data-fold="${id}"`) + (quick ? '' : switchOf(kin, id)) : quick ? knot(`data-fold="${id}"`) : '' : ''}
     ${quick ? `<div class="quick">${quickButtons(id)}</div>` : ''}` };
@@ -328,7 +341,8 @@ const fixTools = (id, l = '') => S.shots[id].jpg ? [['crop', 'Kadruj JPG'], ['li
 /** Napisy, narzędzia i nakładki na dużych zdjęciach. W porównaniu zdjęcia są czyste, a wszystko leży obok nich. */
 function dress(stage, list) {
   const top = leaders(list), box = [...document.querySelectorAll('#stage .photo')], two = stage.length > 1;
-  const said = (id, kin) => fixTag(id) + againTag(id) + (kin && (two || id !== kin[0]) ? versionTag(id, kin) : '') + signTag(id, kin && (two || id !== kin[0]) && SAYS_SIGN.test(S.shots[id].name))
+  const mixed = two && isMixed(list);
+  const said = (id, kin) => (two ? mixed ? kindTag(id) : '' : fixTag(id)) + againTag(id) + (!two && kin && id !== kin[0] ? versionTag(id, kin) : '') + signTag(id, (two ? mixed : kin && id !== kin[0]) && SAYS_SIGN.test(S.shots[id].name))
     + (list.length > 1 && top.includes(id) ? `<span class="tag">${top.length > 1 ? 'Równorzędne najlepsze' : 'Najlepsze w serii'}</span>` : '')
     + (S.shots[id].warning ? `<span class="tag note" title="${esc(S.shots[id].warning)}">Sprawdź pliki</span>` : '');
   stage.forEach((id, i) => {
@@ -337,7 +351,7 @@ function dress(stage, list) {
       ? `<div class="map" style="grid-template:repeat(${c.map.length / c.cols},1fr)/repeat(${c.cols},1fr)">${c.map.map(v => `<i style="width:${Math.round(Math.max(0, (v - 30) / 70) ** 1.6 * 62)}%"></i>`).join('')}</div>` : '');
     if (two) {
       const l = 'AB'[i], half = el.closest('.half');
-      put(half.querySelector('.sig'), `<i>${l}</i>` + (S.caps ? `<b title="${esc(x.name)}">${esc(x.name)}</b>${said(id, kin)}${flag(id) ? `<span class="note">${flag(id)}</span>` : ''}` : ''));
+      put(half.querySelector('.sig'), `<i>${l}</i>` + (S.caps ? `<b title="${esc(x.name)}">${esc(x.name)}</b>${said(id, kin)}${flag(id) ? `<span class="note">${flag(id)}</span>` : ''}` : mixed ? kindTag(id) : ''));
       put(half.querySelector('.acts'), `<div class="bar" role="group" aria-label="Decyzja o zdjęciu ${l}">${[['drop', 'Odrzuć'], ['edit', 'Do edycji'], ['keep', 'Zostaw']].map(([k, t]) => `<button class="h k-${k}" data-${k}="${id}" aria-pressed="${m === k}" aria-label="${t} ${esc(x.name)}" title="${t} ${l}${i ? '' : ` (${hint(k)})`}">${icon(k)}</button>`).join('')}</div>`
         + (x.jpg ? `<div class="bar" role="group" aria-label="Poprawki zdjęcia ${l}">${fixTools(id, l).map(b => toolButton(b, id)).join('')}</div>` : ''));
       return;
@@ -528,7 +542,7 @@ function renderDock(s) {
 
 function renderWork(s) {
   if (!S.shots.length) {
-    $('side').hidden = true;
+    $('side').hidden = $('rack').hidden = true;
     put($('main'), `<div class="empty"><h2>Brak obsługiwanych zdjęć</h2>
       <p>W tym folderze nie ma zdjęć JPG, RAF, NEF ani ARW.</p>
       <button id="toLibrary" class="main">Wróć do biblioteki</button></div>`);
@@ -536,7 +550,7 @@ function renderWork(s) {
   }
   renderList(s);
   if (!s) {
-    $('side').hidden = true;
+    $('side').hidden = $('rack').hidden = true;
     put($('main'), `<div class="empty"><h2>${S.show === 'raw' && !S.series.length ? 'Nie ma tu zdjęć z RAW' : 'Brak serii'}</h2><p>${progress() < S.shots.length ? 'Analiza zdjęć jeszcze trwa.' : S.series.length ? 'Spróbuj zmienić poziom podobieństwa.' : 'W ustawieniach wybrano, które zdjęcia pokazywać.'}</p>${S.series.length ? '<button id="showAll" class="soft">Pokaż też pojedyncze zdjęcia</button>' : S.show === 'raw' ? '<button id="showJpg" class="soft">Pokaż JPG</button>' : ''}</div>`);
     return;
   }
@@ -545,19 +559,20 @@ function renderWork(s) {
   if (!s.includes(S.other)) S.other = null;
   const other = S.other ?? (isCrop(S.cur, s) ? kinOf(S.cur)[0] : null) ?? rest.find(i => markOf(i) !== 'drop') ?? rest[0];
   const two = S.view === 'two' && other != null, stage = two ? [S.cur, other] : [S.cur], n = list.length;
-  if (!$('stage')) put($('main'), `<div id="board"><div id="stage"></div><div id="strip"></div><section id="score" class="glass" aria-label="Ocena i informacje"><div id="sheet" class="sheet"></div></section></div>
+  if (!$('stage')) put($('main'), `<div id="board"><div id="stage"></div><div id="strip"></div><button id="rackOpen" class="round" data-rack="1" aria-label="Otwórz listę w oknie" title="Otwórz listę zdjęć w oknie, które można przesuwać i powiększać" hidden>${icon('out')}</button><section id="score" class="glass" aria-label="Ocena i informacje"><div id="sheet" class="sheet"></div></section></div>
     <div id="dock">${undoButton()}<div id="acts" class="bar" role="group" aria-label="Decyzja o zdjęciu"></div><div id="view2" class="bar" role="group" aria-label="Podgląd obu zdjęć"></div><div class="ends"><button id="weaker" class="bar round" aria-label="Odrzuć tylko słabsze">${icon('weaker')}</button><button id="all" aria-label="Odrzuć wszystkie zdjęcia z serii">${icon('dropAll')}<span>Odrzuć wszystkie</span></button><button id="best" class="main"></button></div></div>`);
   const tall = aspect(S.cur) < 1;
   // panel wyjęty do okna oddaje swoje miejsce zdjęciom
-  const free = S.win.open;
+  const free = S.win.open, racked = two && n > 2;
   $('board').dataset.lay = two ? 'two' : n === 1 ? free ? 'n0' : 'n1' : free ? (tall ? 'p' : '') + 'freemany' : (tall ? 'p' : n > 5 ? '' : 'l') + (n > 5 ? 'many' : n);
   $('board').classList.toggle('free', free);
   $('board').classList.toggle('few', n < 6);
   document.body.classList.toggle('nocaps', !S.caps);
-  $('board').classList.toggle('pair', n === 2);
+  $('board').classList.toggle('pair', n === 2 || racked && S.rack.open);
   put($('stage'), stage.map(figure).join(''));
   // w długiej serii zdjęcia nie zmieniają miejsc; w krótkiej wybrane jest obok, więc go nie powtarzamy
-  sync($('strip'), cards(s, { quick: true, tall: tall && !two, apart: two }).flat().filter(c => n > 5 && !two || !stage.includes(c.id)));
+  const beside = renderRack(s, stage, { on: racked, tall });
+  sync($('strip'), beside ?? cards(s, { quick: true, tall: tall && !two, apart: two }).flat().filter(c => n > 5 && !two || !stage.includes(c.id)));
   needCharts(stage);
   dress(stage, s);
   fit();
@@ -846,7 +861,7 @@ function recall() {
   try { old = JSON.parse(localStorage.getItem('settings')); } catch { /* zostają domyślne */ }
   if (!old) return;
   const allowed = { show: ['jpg', 'raw', 'all'], pattern: Object.keys(PATTERNS), sort: Object.keys(labels), level: [0, 1, 2], over: ['', 'map', 'grid'], shelf: Object.keys(FOLDERS), side: [0, 2560, 1600], share: [2048, 0], holes: ['jpg', 'webp', 'png'] };
-  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && k !== 'win' && k !== 'order' && k !== 'folders' && k !== 'met' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
+  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && k !== 'win' && k !== 'rack' && k !== 'order' && k !== 'folders' && k !== 'met' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
   for (const k in USES) if (typeof old.use?.[k] === 'boolean') S.use[k] = old.use[k];
   for (const k in DEFAULTS.order) if (Array.isArray(old.order?.[k])) S.order = { ...S.order, [k]: old.order[k].filter(id => typeof id === 'string') };
   for (const k in FOLDERS) if (Array.isArray(old.folders?.[k]?.list)) {
@@ -859,9 +874,12 @@ function recall() {
     const list = S.folders[shelf].list, home = list.find(f => f.ids.includes(near));
     if (!(old.met >= n) && home && !list.some(f => f.ids.includes(id))) home.ids.splice(home.ids.indexOf(near) + 1, 0, id);
   }
-  // okno panelu: zepsute liczby wracają do domyślnych
-  const w = old.win, size = (v, min) => Number.isFinite(v) && v >= min && v < 1e4;
-  if (w) S.win = { open: w.open === true, x: Number.isFinite(w.x) ? w.x : null, y: Number.isFinite(w.y) ? w.y : null, w: size(w.w, 300) ? w.w : DEFAULTS.win.w, h: size(w.h, 260) ? w.h : DEFAULTS.win.h };
+  // okna: zepsute liczby wracają do domyślnych
+  const size = (v, min) => Number.isFinite(v) && v >= min && v < 1e4;
+  for (const k of ['win', 'rack']) {
+    const w = old[k];
+    if (w) S[k] = { open: w.open === true, x: Number.isFinite(w.x) ? w.x : null, y: Number.isFinite(w.y) ? w.y : null, w: size(w.w, 300) ? w.w : DEFAULTS[k].w, h: size(w.h, 260) ? w.h : DEFAULTS[k].h, ...(k === 'rack' && { cols: Number.isInteger(w.cols) && w.cols > 0 && w.cols < 50 ? w.cols : null, sort: Object.hasOwn(RACK, w.sort) ? w.sort : 'kin' }) };
+  }
   for (const k in S.tones) if (['plain', 'keep', 'auto', 'own'].includes(old.tones?.[k])) S.tones[k] = old.tones[k];
   if (!Object.values(S.use).some(Boolean)) S.use = { ...DEFAULTS.use };
   const keys = { ...DEFAULTS.keys }, own = Object.keys(keys).filter(a => old.keys?.[a] && !(a === 'zoom' && old.keys[a] === ' ' && !old.keys.next));
@@ -927,7 +945,7 @@ const route = series => units(series).flatMap(u => {
 });
 /** Krąży po serii (domyślnie ← →), żeby dało się porównywać na przemian. Gdy seria ma jedno zdjęcie, przechodzi do sąsiedniej. */
 function move(d) {
-  const s = current(), l = S.view === 'two' ? ranked(s) : route(s), n = l[(l.indexOf(S.cur) + d + l.length) % l.length];
+  const s = current(), l = S.view === 'two' ? inRack(s) : route(s), n = l[(l.indexOf(S.cur) + d + l.length) % l.length];
   if (l.length < 2) step(d); else show(n);
   render();
 }
@@ -938,7 +956,7 @@ function show(id) {
 }
 /** Następne zdjęcie bez decyzji, także w dalszych seriach. Po ostatnim szuka od początku. */
 function nextFree() {
-  const l = shown().flatMap(s => S.view === 'two' ? ranked(s) : route(s)), i = l.indexOf(S.cur);
+  const l = shown().flatMap(s => S.view === 'two' ? inRack(s) : route(s)), i = l.indexOf(S.cur);
   const n = [...l.slice(i + 1), ...l.slice(0, i)].find(x => !markOf(x));
   if (n != null) show(n);
   else S.note = markOf(S.cur) ? 'Wszystkie zdjęcia mają już decyzję.' + (dropped().length ? ' Odrzucone przeniesiesz do Kosza w zakładce „Odrzucone”.' : '') : 'To ostatnie zdjęcie bez decyzji.';
@@ -1121,7 +1139,8 @@ document.addEventListener('click', e => {
   else if (d.level) { S.level = +d.level; remember(); render(); refresh().catch(showError); }
   else if (d.ask) { S.asked = S.asked === d.ask ? null : d.ask; S.keyNote = ''; renderKeys(); }
   else if (d.tool) toggle(d.tool, d.id ? +d.id : undefined);
-  else if ('win' in d) openWin(!!d.win);
+  else if ('win' in d) openWin('win', !!d.win);
+  else if ('rack' in d) openWin('rack', !!d.rack);
   else if (b.id === 'weaker') weaker();
   else if (b.id === 'all') dropAll();
   else if (b.id === 'best') best();
@@ -1133,7 +1152,7 @@ document.addEventListener('click', e => {
   else if (b.id === 'showJpg') showOnly('jpg');
   else if (d.view) { S.view = d.view; S.zoom = null; render(); }
   else if (d.series) { S.cur = lineup(S.series.find(g => g[0] === +d.series))[0]; render(); }
-  else if (d.pick) { if (S.view === 'two') S.other = +d.pick; else S.cur = +d.pick; if (S.view === 'all') S.view = 'one'; render(); }
+  else if (d.pick) { if (S.view === 'two') { if (+d.pick !== S.cur) S.other = +d.pick; } else S.cur = +d.pick; if (S.view === 'all') S.view = 'one'; render(); }
   else if (d.fold) { fold(keyOf(kinOf(+d.fold))); render(); }
   else if ('foldall' in d) { S.menu = false; foldAll(!!d.foldall); render(); }
   else if (b.id === 'verMenu') { S.menu = !S.menu; render(); }
@@ -1163,7 +1182,7 @@ document.addEventListener('mousemove', e => {
   const b = S.zoom && e.target.closest('.photo'); if (!b) return;
   const r = b.getBoundingClientRect(); S.zoom = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; pan();
 });
-window.addEventListener('resize', () => { fit(); pan(); if (!$('side').hidden) placeWin(); });
+window.addEventListener('resize', () => { fit(); pan(); placeWins(); });
 // proporcje zdjęcia, zanim przyjdzie jego ocena
 document.addEventListener('load', e => {
   const i = e.target, id = i.matches?.('img.full') && i.parentNode?.dataset.zoom;
@@ -1194,6 +1213,7 @@ document.addEventListener('keydown', e => {
   if (S.lib) { if ($('busy').hidden) (KO ? collageKey : AI.page ? aiKey : IM.open ? camKey : libKey)(e); return; }
   if (!$('crop').hidden || !$('light').hidden || !$('many').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open || $('ask').open || $('tell').open) return;
   const k = e.key.toLowerCase();
+  if (e.target.type === 'range' && /^(arrow|home|end|page)/.test(k)) return;
   wake();
   if (k === 'escape' && !$('tools').hidden) return options(false);
   if (k === 'escape' && S.menu) { shutMenu(); return $('verMenu')?.focus(); }

@@ -4,12 +4,12 @@
  * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
-  version: '0.13.2',
+  version: '0.13.3',
   items: [
-    { title: 'Podpis pod zdjęciem', text: 'Tytuł i autor wydrukowane literami jak ze starej książki. W Korekcie, na półce „Podpis”, wybierzesz jeden z pięciu układów, wielkość liter i odstęp.', pics: [['podpis-ksiazka', 'Książka'], ['podpis-pocztowka', 'Pocztówka']] },
-    { title: 'Wydruk na papierze i osobne tło', text: 'Na nowej półce „Papier” zdjęcie jest częścią strony i nie ma cienia. „Tło” to miejsce, na którym ta strona albo odbitka leży. Kartki w linie nie da się już wybrać, a zapisane na niej zdjęcia zostają bez zmian.', pics: [['papier-druk', 'Papier'], ['papier-na-tle', 'Papier na tle']] },
-    { title: 'Papier jak z encyklopedii', text: 'Kredowy, zwykły, kremowy i drzewny. Starość, brud i zagięcia mają osobne suwaki.', pics: [['papier-nowy', 'Nowy'], ['papier-stary', 'Stary i zabrudzony']] },
-    { title: 'Zagięcia wzdłuż brzegów', text: '„Stara kartka” ma nowe, popękane zagięcia. Mogą wychodzić z brzegu i do niego wracać, a zdjęcie można też złożyć na pół albo na cztery.', pics: [['zagiecia-srodek', 'Róg i środek'], ['zagiecia-brzegi', 'Wzdłuż brzegów']] },
+    { title: 'Strona jak z leksykonu', text: 'Nowy układ na półce „Podpis”: nagłówek, numer strony i hasła w dwóch kolumnach. Wklej tekst, a program sam go złoży. Jest też gotowy preset „Leksykon”.', pics: [['leksykon-strona', 'Cała strona'], ['leksykon-hasla', 'Z bliska']] },
+    { title: 'Pożółkłe brzegi', text: 'Nowy suwak w „Papierze” i „Tle”: brzegi ciemnieją, a środek zostaje jasny. Na zerze niczego nie zmienia.', pics: [['brzegi-przed', 'Bez'], ['brzegi-po', 'Pożółkłe brzegi']] },
+    { title: 'Zdjęcia do porównania w oknie', text: 'Przycisk w rogu listy otwiera ją w oknie, które można przesuwać i powiększać. Ma suwak wielkości zdjęć i sortowanie.', pics: [['lista-przed', 'Pod zdjęciami'], ['lista-po', 'W oknie']] },
+    { title: 'Oryginał czy korekta', text: 'W porównaniu mały znaczek mówi, które zdjęcie jest które: aparat to oryginał, a różdżka to korekta.', pics: [['znaczek', '']] },
   ],
 };
 /** Po aktualizacji z wersji `old`. Nowy użytkownik nie potrzebuje listy zmian. */

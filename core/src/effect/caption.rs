@@ -2,6 +2,7 @@
 //!
 //! Farba lekko rozlewa się w papier, więc litery mają nierówny brzeg, nierówne krycie i miejscami prześwitują.
 //! Wszystko liczy się względem wielkości liter, więc podgląd i pełny plik wyglądają tak samo.
+use super::leaf::{Article, Leaf, Run};
 use super::{Wave, blend};
 use crate::light::step;
 use ab_glyph::{Font, FontRef, GlyphId, PxScale, ScaleFont, point};
@@ -68,6 +69,8 @@ pub enum Form {
     Etching,
     /// Magazyn: tytuł od lewej, a autor pionowo wzdłuż prawego boku.
     Press,
+    /// Leksykon: cała strona z nagłówkiem i hasłami w kolumnach. Na ramce wygląda jak książka.
+    Lexicon,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -78,10 +81,32 @@ pub struct Caption {
     pub size: f32,
     /// Odstęp od zdjęcia.
     pub gap: f32,
+    /// Hasła na stronie leksykonu, każde w osobnym akapicie.
+    #[serde(skip_serializing_if = "Article::is_empty")]
+    pub text: Article,
+    /// Własny nagłówek strony. Bez niego są w nim pierwsze i ostatnie hasło.
+    #[serde(skip_serializing_if = "Article::is_empty")]
+    pub head: Article,
+    /// Numer strony, a zero to strona bez numeru.
+    #[serde(skip_serializing_if = "none")]
+    pub number: u16,
+}
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn none(n: &u16) -> bool {
+    *n == 0
 }
 impl Default for Caption {
     fn default() -> Self {
-        Self { title: Words::EMPTY, author: Words::EMPTY, form: Form::Book, size: 0.4, gap: 0.35 }
+        Self {
+            title: Words::EMPTY,
+            author: Words::EMPTY,
+            form: Form::Book,
+            size: 0.4,
+            gap: 0.35,
+            text: Article::default(),
+            head: Article::default(),
+            number: 0,
+        }
     }
 }
 
@@ -100,7 +125,8 @@ const TINY: f32 = 0.56;
 
 impl Caption {
     pub fn is_blank(&self) -> bool {
-        self.title.as_str().is_empty() && self.author.as_str().is_empty()
+        let page = self.form == Form::Lexicon && (!self.text.is_empty() || !self.head.is_empty() || self.number > 0);
+        self.title.as_str().is_empty() && self.author.as_str().is_empty() && !page
     }
     pub fn valid(&self) -> bool {
         [self.size, self.gap].iter().all(|v| (0.0..=1.0).contains(v))
@@ -164,9 +190,17 @@ impl Caption {
     }
 }
 
-static BOOK: LazyLock<Option<[FontRef<'static>; 2]>> = LazyLock::new(|| {
+/// Kroje: zwykły, pochyły i gruby.
+pub(super) const PLAIN: usize = 0;
+pub(super) const ITALIC: usize = 1;
+pub(super) const BOLD: usize = 2;
+static BOOK: LazyLock<Option<[FontRef<'static>; 3]>> = LazyLock::new(|| {
     let read = |data| FontRef::try_from_slice(data).ok();
-    Some([read(include_bytes!("../../fonts/OldStandard-Regular.ttf"))?, read(include_bytes!("../../fonts/OldStandard-Italic.ttf"))?])
+    Some([
+        read(include_bytes!("../../fonts/OldStandard-Regular.ttf"))?,
+        read(include_bytes!("../../fonts/OldStandard-Italic.ttf"))?,
+        read(include_bytes!("../../fonts/OldStandard-Bold.ttf"))?,
+    ])
 });
 
 /// Kolor farby na jasnym papierze i na ciemnym.
@@ -202,7 +236,7 @@ impl Printed {
         let salt = |author: bool| seed.wrapping_add(u32::from(author) * 50);
         // za długi napis robi się mniejszy, ale nie wychodzi poza zdjęcie; dwa w jednym wierszu maleją razem
         let room = right - left;
-        let wide = |s: &Spot| fonts.map_or(0.0, |f| em * s.em * width(&f[usize::from(s.author)], text(s.author)));
+        let wide = |s: &Spot| fonts.map_or(0.0, |f| em * s.em * spread(&f[usize::from(s.author)], text(s.author)).1);
         let fit = |all: f32| (room / all.max(1.0)).min(1.0);
         let row = (c.form == Form::Postcard).then(|| fit(spots.iter().map(wide).sum::<f32>() + if spots.len() > 1 { em * 1.4 } else { 0.0 }));
         let line = |s: &Spot| {
@@ -213,13 +247,42 @@ impl Printed {
         if c.upright() {
             let small = em * TINY;
             let along = fonts.and_then(|f| {
-                let size = small * ((low - top) / (small * width(&f[1], text(true))).max(1.0)).min(1.0);
+                let size = small * ((low - top) / (small * spread(&f[1], text(true)).1).max(1.0)).min(1.0);
                 Line::new(&f[1], text(true), size, [0.0; 2], low - top, 0.0, salt(true))
             });
             lines.extend(along.map(|l| l.upright([right + small * 1.05, low])));
         }
         Self { lines, dark }
     }
+    /// Strona leksykonu szeroka na `wide` punktów. Liczą się tylko wiersze, które widać w wycinku `area`.
+    pub(super) fn leaf(l: &Leaf, wide: f32, area: [u32; 4], seed: u32) -> Self {
+        let Some(fonts) = BOOK.as_ref() else { return Self { lines: Vec::new(), dark: false } };
+        let (from, to) = (area[1] as f32, (area[1] + area[3]) as f32);
+        let seen = |top: f32, low: f32| low >= from && top <= to;
+        let rows = l.rows.par_iter().enumerate().filter_map(|(n, r)| {
+            let (em, base) = (r.em * wide, r.base * wide);
+            if em < 0.5 || !seen(base - 1.1 * em - 2.0, base + 0.5 * em + 2.0) {
+                return None;
+            }
+            // strona ma dużo wierszy, więc drobne liczymy w mniejszym powiększeniu niż sam podpis
+            Line::set(fonts, &r.runs, em, [r.x * wide, base], if l.rows.len() > 12 { 40.0 } else { 72.0 }, seed.wrapping_add(n as u32 * 50))
+        });
+        let mut lines: Vec<Line> = rows.collect();
+        lines.extend(l.rules.iter().map(|r| r.map(|v| v * wide)).filter(|r| seen(r[1] - 2.0, r[3] + 2.0)).map(|r| Line::rule(r, seed)));
+        Self { lines, dark: false }
+    }
+    /// Wiersze, które przechodzą przez wysokość `y`.
+    pub(super) fn row(&self, y: f32) -> PrintedRow<'_> {
+        let at = |l: &&Line| (0..l.h as i32).contains(&(y as i32 - l.from[1]));
+        PrintedRow { lines: self.lines.iter().filter(at).collect(), dark: self.dark }
+    }
+}
+/// Część podpisu na jednej wysokości.
+pub(super) struct PrintedRow<'a> {
+    lines: Vec<&'a Line>,
+    dark: bool,
+}
+impl PrintedRow<'_> {
     #[inline(always)]
     pub(super) fn put(&self, c: &mut [f32; 3], x: f32, y: f32) {
         for l in &self.lines {
@@ -263,6 +326,9 @@ fn soften(px: &[f32], w: usize, h: usize, sigma: f32) -> Vec<f32> {
     pass(&pass(px, 1, w, |x, _| x), w, h, |_, y| y)
 }
 
+/// Litery jednego kroju z ich początkami.
+type Part = (&'static FontRef<'static>, Vec<(GlyphId, f32)>);
+
 /// Litery z ich początkami i szerokość całego napisu przy wielkości 1. Znaki spoza kroju są pominięte.
 fn spread(font: &FontRef<'static>, text: &str) -> (Vec<(GlyphId, f32)>, f32) {
     let one = font.as_scaled(unit(font));
@@ -274,8 +340,9 @@ fn spread(font: &FontRef<'static>, text: &str) -> (Vec<(GlyphId, f32)>, f32) {
     }
     (all, wide)
 }
-fn width(font: &FontRef<'static>, text: &str) -> f32 {
-    spread(font, text).1
+/// Szerokość napisu wybranym krojem, w wielkościach liter.
+pub(super) fn width(face: usize, text: &str) -> f32 {
+    BOOK.as_ref().map_or(0.0, |f| spread(&f[face], text).1)
 }
 /// Skala, w której firet ma wielkość 1.
 fn unit(font: &FontRef<'static>) -> PxScale {
@@ -284,20 +351,51 @@ fn unit(font: &FontRef<'static>) -> PxScale {
 
 impl Line {
     /// `base` to początek miejsca na napis i linia, na której stoją litery, a `room` szerokość tego miejsca.
-    fn new(font: &FontRef<'static>, text: &str, em: f32, base: [f32; 2], room: f32, side: f32, seed: u32) -> Option<Self> {
+    fn new(font: &'static FontRef<'static>, text: &str, em: f32, base: [f32; 2], room: f32, side: f32, seed: u32) -> Option<Self> {
         let (glyphs, wide) = spread(font, text);
         if wide <= 0.0 || em <= 0.0 {
             return None;
         }
         let left = base[0] + (room - wide * em) * side;
+        Self::drawn(&[(font, glyphs)], wide, em, [left, base[1]], 72.0, seed)
+    }
+    /// Wiersz złożony z kilku kawałków, każdy swoim krojem. Zaczyna się w `at`.
+    fn set(fonts: &'static [FontRef<'static>; 3], runs: &[Run], em: f32, at: [f32; 2], least: f32, seed: u32) -> Option<Self> {
+        let mut wide = 0.0f32;
+        let parts: Vec<Part> = runs
+            .iter()
+            .map(|r| {
+                let (glyphs, long) = spread(&fonts[r.face], &r.text);
+                wide = wide.max(r.x + long);
+                (&fonts[r.face], glyphs.into_iter().map(|(g, x)| (g, x + r.x)).collect())
+            })
+            .collect();
+        (wide > 0.0 && em > 0.0).then(|| Self::drawn(&parts, wide, em, at, least, seed)).flatten()
+    }
+    /// Prosta kreska, z farbą tak nierówną jak w literach.
+    fn rule([x0, y0, x1, y1]: [f32; 4], seed: u32) -> Self {
+        let from = [x0.floor(), y0.floor()];
+        let (w, h) = ((x1 - from[0]).ceil() as usize + 1, (y1 - from[1]).ceil() as usize + 1);
+        let over = |a: f32, b: f32, at: f32| (b.min(at + 1.0) - a.max(at)).clamp(0.0, 1.0);
+        let long = (x1 - x0).max(y1 - y0);
+        let (load, bare) = (Wave::new(26.0 / long, 0.4, seed.wrapping_add(7), 0.10), Wave::new(140.0 / long, 1.4, seed.wrapping_add(8), 0.07));
+        let ink = (0..w * h).map(|n| {
+            let (x, y) = ((n % w) as f32, (n / w) as f32);
+            over(x0, x1, x + from[0]) * over(y0, y1, y + from[1]) * (0.8 + load.at(x, y) + bare.at(x, y)).clamp(0.0, 1.0)
+        });
+        Self { from: from.map(|v| v as i32), w, h, ink: ink.collect() }
+    }
+    /// `least` to najmniejsza wielkość liter, przy której rysunek farby jest jeszcze wyraźny.
+    fn drawn(parts: &[Part], wide: f32, em: f32, [left, low]: [f32; 2], least: f32, seed: u32) -> Option<Self> {
+        let base = [left, low];
         // małe litery liczymy w powiększeniu, bo inaczej na podglądzie farba by je zalała
-        let more = (72.0 / em).ceil().clamp(1.0, 16.0);
+        let more = (least / em).ceil().clamp(1.0, 16.0);
         let (big, edge) = (em * more, 0.3 * em + 2.0);
         let from = [(left - edge).floor(), (base[1] - 1.05 * em - 1.0).floor()];
         let (w, h) = ((wide * em + 2.0 * edge).ceil() as usize + 1, (1.5 * em).ceil() as usize + 3);
         let (bw, bh) = (w * more as usize, h * more as usize);
         let mut mask = vec![0.0f32; bw * bh];
-        for (g, x) in glyphs {
+        for (font, g, x) in parts.iter().flat_map(|(font, all)| all.iter().map(move |(g, x)| (*font, *g, *x))) {
             let origin = point((left + x * em - from[0]) * more, (base[1] - from[1]) * more);
             let Some(shape) = font.outline_glyph(g.with_scale_and_position(PxScale::from(unit(font).y * big), origin)) else { continue };
             let min = shape.px_bounds().min;

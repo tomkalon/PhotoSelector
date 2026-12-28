@@ -651,6 +651,12 @@ fn light_view(turn: u64, id: usize, light: Light, color: Color, effects: Option<
     Ok(tauri::ipc::Response::new(analyze::encode_live(&img, l.icc.as_deref())?))
 }
 
+/// Od czego zaczynają się hasła, które nie mieszczą się na stronie leksykonu ze zdjęciem o proporcjach `ratio`.
+#[tauri::command]
+fn page_cut(effects: Effects, ratio: f32) -> Option<String> {
+    (effects.valid() && (0.01..=100.0).contains(&ratio)).then(|| effects.cut(ratio)).flatten()
+}
+
 /// Pełne zdjęcie do powiększenia, dekodowane raz.
 fn big(app: &App, turn: u64, id: usize) -> Result<Arc<Big>, String> {
     let (root, file, edit) = app.work(turn, id)?;
@@ -958,6 +964,7 @@ fn main() {
             light_plan,
             light_view,
             light_part,
+            page_cut,
             light_end,
             edits::steps,
             edits::keep_steps,

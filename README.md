@@ -128,9 +128,16 @@ można przesuwać za górny pasek i powiększać za prawy dolny róg. Zdjęcia z
 W widoku **Porównaj** A to wybrane ujęcie, a B pierwsze z pozostałych według sortowania, najlepiej
 jeszcze nieodrzucone. Kliknięcie małego zdjęcia wstawia je na miejsce B.
 Na zdjęciach nic nie leży: nazwa jest nad każdym z nich, a pod nim decyzja (odrzuć, do edycji, zostaw) i jego
-poprawki. Na miejsce odrzuconego B wchodzi następne. Klawisze działają na A. Panel podaje raz to, co wspólne,
+poprawki. Mały znaczek mówi, które zdjęcie to oryginał (ciemny, z aparatem), a które korekta, kadr albo kopia
+ze znakiem wodnym (jasny). Jest przy A i B oraz na małych zdjęciach i zostaje także po wyłączeniu napisów. Pełną nazwę pokazuje po najechaniu.
+Pokazuje się tylko w seriach, w których jest jakaś korekta. Na miejsce odrzuconego B wchodzi następne. Klawisze działają na A. Panel podaje raz to, co wspólne,
 a różnice w dwóch kolumnach. Zdjęcia pionowe mają panel z boku, a poziome pod spodem. Kliknij duże zdjęcie
 lub naciśnij **P**, aby porównać ten sam fragment w powiększeniu 100%.
+
+Okrągły przycisk w rogu listy małych zdjęć otwiera ją **w oknie**, tak samo jak panel oceny. Są w nim wszystkie
+zdjęcia serii, także A i B, a każde ma swoje stałe miejsce. Suwak na górnym pasku ustawia ich wielkość, a większe okno też je powiększa.
+Obok wybiera się kolejność: wersje razem, najlepsza ocena, najpierw oryginały albo korekty, czas lub nazwa.
+Strzałki idą po zdjęciach w tej samej kolejności. Program pamięta wielkość i kolejność.
 
 Narzędzia na dużym zdjęciu: powiększenie, mapa ostrości (im większa kropka, tym ostrzejszy fragment),
 linie kompozycji, kadrowanie, światło, kolor i znak wodny. Przycisk **i** (klawisz **I**) chowa i pokazuje
@@ -366,7 +373,8 @@ jako Twoje. **Kopiuj…** robi kopię pod nową nazwą, w wybranym folderze na p
 (z drobinkami drewna, jak w starej encyklopedii). Nie ma cienia, a faktura, plamy i zagięcia papieru przechodzą przez zdjęcie.
 
 Strona ma kształt zdjęcia, kwadratu albo 4:5, a suwak ustawia wielkość zdjęcia. **Starość**, **Brud** i **Zagięcia**
-postarzają papier, a na zerze jest nowy.
+postarzają papier, a na zerze jest nowy. **Pożółkłe brzegi** przyciemniają go tylko dookoła, a środek zostaje jasny,
+jak w książce, która długo stała na półce. Jeden bok, ten od grzbietu, jest jaśniejszy. **Inny układ** losuje to na nowo.
 
 ### Podpis
 
@@ -384,6 +392,17 @@ ramki innej niż klisza. Bez nich program sam drukuje zdjęcie na zwykłym papie
 Suwaki ustawiają **wielkość liter** i **odstęp od zdjęcia**. Za długi napis sam się zmniejsza. Autora program pamięta
 na następne zdjęcia, a tytuł każde ma własny. W presecie zapisuje się sam układ, bez słów.
 
+**Leksykon** to cała strona ze starej encyklopedii: zdjęcie, tytuł i autor, a pod nimi hasła w dwóch wyjustowanych
+kolumnach, z dzieleniem wyrazów po polsku. Potrzebuje **Papieru**, a bez niego dostaje drzewny.
+
+- Wklej tekst do pola **Hasła**, na przykład ze strony albo z PDF. Program usunie przypisy i sklei połamane wiersze.
+- Każdy akapit to jedno hasło. Słowa WIELKIMI LITERAMI na jego początku są pogrubione.
+- Nagłówek strony powstaje z pierwszego i ostatniego hasła. Możesz wpisać własny, a obok numer strony.
+- Im więcej haseł, tym dłuższa strona, najwyżej do proporcji książki. Potem maleje zdjęcie, a na końcu litery. Gdy coś
+  mimo to się nie mieści, program pokazuje, od którego miejsca.
+
+Tytuł, hasła, nagłówek i numer należą do jednego zdjęcia, więc nie przechodzą na inne z presetem ani ze wzorem.
+
 ### Tło
 
 **Tło** to miejsce, na którym leży odbitka albo cała zadrukowana strona, zawsze z cieniem: biała albo kremowa kartka,
@@ -391,7 +410,8 @@ karton albo czarny album. Ostatni kafelek, **Moja kartka**, dodaje Twój obrazek
 papieru albo stołu. Program zapisuje jego kopię u siebie, a krzyżyk na kafelku usuwa ją do Kosza.
 
 Suwaki ustawiają wielkość tego, co leży, obrót i cień. Wady tła mają te same trzy suwaki co papier i nie zależą od
-efektów zdjęcia, więc czyste zdjęcie może leżeć na starej kartce i odwrotnie. Gotowy preset nie zmienia papieru ani tła.
+efektów zdjęcia, więc czyste zdjęcie może leżeć na starej kartce i odwrotnie. Gotowe presety nie zmieniają papieru
+ani tła, oprócz presetu **Leksykon**, który drukuje zdjęcie na papierze drzewnym.
 
 ### Gotowe presety
 

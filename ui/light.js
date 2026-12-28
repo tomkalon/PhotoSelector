@@ -418,8 +418,8 @@ async function matchOne() {
     L.back = { v: L.v, c: L.c, look: { fx: L.fx, rest: L.rest, level: L.level, card: L.card, page: L.page, note: L.note }, tones: L.tones };
     L.said = `Dopasowano do wzoru ${m.name}.`;
     const to = lookState(look.effects);
-    // układ podpisu idzie za wzorem, a tytuł zostaje
-    to.note = to.note.on ? { ...to.note, title: L.note.title } : L.note;
+    // układ podpisu idzie za wzorem, a tytuł i hasła zostają
+    to.note = to.note.on ? { ...to.note, ...ownWords(L.note) } : L.note;
     put2({ ...FLAT, ...look.light }, { ...DULL, ...look.color }, to, { highlights: look.light.highlights ? 'own' : 'plain', shadows: look.light.shadows ? 'own' : 'plain' });
   } catch (e) { if (L !== mine) return; report('dopasowanie: ' + e); L.said = 'Nie udało się dopasować. ' + e; drawLight(); }
 }
@@ -458,7 +458,7 @@ $('light').addEventListener('input', e => {
   L.quick = true;
   if (part === 'color') { L.hues++; tint(k === 'power' ? lutPower(+e.target.value) : { [k]: +e.target.value }); }
   else if (part in LAYERS) slideCard(k, +e.target.value);
-  else if (part === 'note') changeNote({ [k]: k in NOTE_SLIDES ? +e.target.value : e.target.value });
+  else if (part === 'note') changeNote({ [k]: k in NOTE_SLIDES ? +e.target.value : k === 'number' ? Math.min(9999, parseInt(e.target.value.replace(/\D/g, ''), 10) || 0) : e.target.value });
   else if (part === 'fx') changeFx({ [k]: +e.target.value });
   else if (part === 'preset') { L.strength = +e.target.value; drawLight(); previewLight(); }
   else if (e.target.id === 'fxOn') tickFx(L.pick, e.target.checked);
@@ -520,7 +520,7 @@ $('lightHold').addEventListener('pointerdown', e => { e.currentTarget.setPointer
 for (const t of ['pointerup', 'pointercancel']) $('lightHold').addEventListener(t, () => holdLight(false));
 document.addEventListener('keydown', e => {
   // w oknie folderu Ctrl+Z dotyczy wpisywanej nazwy
-  if (!L || $('folderBox').open || $('overBox').open || $('backBox').open || $('copyBox').open || e.target.type === 'text') return;
+  if (!L || $('folderBox').open || $('overBox').open || $('backBox').open || $('copyBox').open || ['text', 'textarea'].includes(e.target.type)) return;
   const letter = e.key.toLowerCase();
   if (e.ctrlKey && !e.altKey && (letter === 'z' || letter === 'y')) {
     e.preventDefault();

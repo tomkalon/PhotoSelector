@@ -6,8 +6,7 @@
 ICONS.out = 'M14 5h5v5M19 5l-8 8M18 14v3.500a1.500 1.500 0 0 1-1.500 1.500h-10A1.500 1.500 0 0 1 5 17.500v-10A1.500 1.500 0 0 1 6.500 6H10';
 ICONS.pin = 'M5 5h14v14H5zM13 5v14';
 ICONS.grip = 'M9 6v.010M15 6v.010M9 12v.010M15 12v.010M9 18v.010M15 18v.010';
-$('winGrip').innerHTML = icon('grip');
-$('winPin').innerHTML = icon('pin') + 'Przypnij';
+for (const k of ['win', 'rack']) { $(k + 'Grip').innerHTML = icon('grip'); $(k + 'Pin').innerHTML = icon('pin') + 'Przypnij'; }
 
 const lines = rows => rows.map(([t, v]) => `<div class="row"><span>${t}</span><span>${v}</span></div>`).join('');
 const share = v => v == null ? '–' : (v > 0 && v < .0005 ? '<0,1' : decimal(v * 100)) + '%';
@@ -100,39 +99,101 @@ function renderPanel(ids, list) {
   $('winName').textContent = ids.length > 1 ? 'Porównanie A i B' : S.shots[ids[0]].name;
   $('help').open = !!S.help;
   $('help').ontoggle = e => { if (e.target.isConnected) S.help = e.target.open; };
-  if (win) placeWin();
+  if (win) placeWin('win');
 }
 
 /* Okno: całe zostaje na ekranie, także po zmniejszeniu programu, a zapamiętane miejsce się przy tym nie psuje. */
 
-function placeWin() {
-  const el = $('side'), w = Math.min(S.win.w, innerWidth - 24), h = Math.min(S.win.h, innerHeight - 24), hold = (v, m) => Math.max(12, Math.min(v, m - 12));
-  // dopóki nikt go nie przesunął, staje na dużym zdjęciu z prawej, pod narzędziami
+/** Okna: `win` to oceny i informacje, a `rack` lista zdjęć do porównania. Ich stan leży w `S` pod tą samą nazwą. */
+const WINDOWS = { win: 'side', rack: 'rack' };
+function placeWin(k) {
+  const el = $(WINDOWS[k]), s = S[k], w = Math.min(s.w, innerWidth - 24), h = Math.min(s.h, innerHeight - 24), hold = (v, m) => Math.max(12, Math.min(v, m - 12));
+  // dopóki nikt go nie przesunął, panel staje na dużym zdjęciu z prawej, pod narzędziami, a lista z lewej
   const at = $('stage')?.getBoundingClientRect();
-  const x = hold(S.win.x ?? (at?.right ?? innerWidth) - w - 14, innerWidth - w), y = hold(S.win.y ?? (at?.top ?? 84) + 72, innerHeight - h);
+  const x = hold(s.x ?? (k === 'win' ? (at?.right ?? innerWidth) - w - 14 : (at?.left ?? 0) + 14), innerWidth - w), y = hold(s.y ?? (at?.top ?? 84) + 72, innerHeight - h);
   Object.assign(el.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
   return [x, y];
 }
-function openWin(on) { S.win = { ...S.win, open: on }; remember(); render(); if (on) $('winSheet').scrollTop = 0; }
-{
-  const el = $('side'), bar = $('winBar');
+const placeWins = () => { for (const k in WINDOWS) if (!$(WINDOWS[k]).hidden) placeWin(k); };
+/** Okno dotknięte ostatnio leży na wierzchu. */
+const raise = k => { for (const n in WINDOWS) $(WINDOWS[n]).classList.toggle('front', n === k); };
+function openWin(k, on) { S[k] = { ...S[k], open: on }; raise(k); remember(); render(); if (on) $(k + 'Sheet').scrollTop = 0; }
+
+/** Kolejność w oknie listy. Po niej idą też strzałki, dopóki okno jest otwarte. */
+const made = id => +(isCopy(S.shots[id]) || !!S.edits[id]);
+/** @type {Record<string, (a: number, b: number) => number>} */
+const RANKS = {
+  best: (a, b) => { const by = S.sort === 'time' ? 'total' : S.sort, d = (score(b, by) ?? -1) - (score(a, by) ?? -1); return by === 'noise' ? (score(a, by) ?? 1e9) - (score(b, by) ?? 1e9) : d; },
+  orig: (a, b) => made(a) - made(b),
+  made: (a, b) => made(b) - made(a),
+  time: (a, b) => (S.shots[a].time ?? 0) - (S.shots[b].time ?? 0),
+  name: (a, b) => S.shots[a].name.localeCompare(S.shots[b].name, 'pl', { numeric: true }),
+};
+const inRack = s => { const by = S.rack.open && RANKS[S.rack.sort]; return by ? ranked(s).sort(by) : ranked(s); };
+$('rackSort').innerHTML = Object.entries(RACK).map(([k, t]) => `<option value="${k}">${t}</option>`).join('');
+$('rackSort').onchange = e => { S.rack = { ...S.rack, sort: e.target.value }; remember(); e.target.blur(); render(); $('rackSheet').scrollTop = 0; };
+
+/** Lista zdjęć do porównania: pod zdjęciami bez tych dwóch, które już widać, a w oknie wszystkie, na stałych miejscach. */
+function renderRack(s, stage, { on, tall }) {
+  const out = on && S.rack.open, o = { quick: true, apart: true, mixed: isMixed(s) };
+  $('rack').hidden = !out;
+  $('rackOpen').hidden = !on || out;
+  if (!out) { sync($('rackSheet'), []); return on ? cards(s, o).flat().filter(c => !stage.includes(c.id)) : null; }
+  const order = inRack(s), list = cards(s, { ...o, tall, letters: stage }).flat().sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  $('rackSort').value = S.rack.sort;
+  $('rackName').textContent = pl(list.length, 'zdjęcie w serii', 'zdjęcia w serii', 'zdjęć w serii');
+  $('rackSheet').classList.toggle('tall', tall);
+  sync($('rackSheet'), list);
+  placeWin('rack');
+  sizeRack();
+  return [];
+}
+/**
+ * Wielkość zdjęć w oknie listy. Suwak zmienia, ile ich stoi obok siebie, więc każdy krok coś zmienia, a rząd zawsze jest pełny.
+ * Najmniejsze mają 130 px, żeby zmieściły się przyciski, a największe widać w oknie w całości.
+ */
+function sizeRack() {
+  const el = $('rackSheet'), dial = $('rackSize'), n = el.childElementCount, w = el.clientWidth - 28, fit = Math.max(130, (el.clientHeight - 28) * (el.classList.contains('tall') ? 2 / 3 : 1.5));
+  if (!n || w <= 0) return;
+  const most = Math.max(1, Math.min(n, Math.floor((w + 12) / 142))), wide = c => (w - 12 * (c - 1)) / c;
+  let least = 1;
+  while (least < most && wide(least + 1) >= fit) least++;
+  const cols = Math.max(least, Math.min(most, S.rack.cols ?? Math.min(n < 5 ? 2 : 3, Math.floor((w + 12) / 202))));
+  el.style.gridTemplateColumns = `repeat(${cols},minmax(0,${Math.floor(fit)}px))`;
+  Object.assign(dial, { max: String(most - least), value: String(most - cols), disabled: most === least });
+  dial.dataset.most = String(most);
+  dial.setAttribute('aria-valuetext', pl(cols, 'zdjęcie w rzędzie', 'zdjęcia w rzędzie', 'zdjęć w rzędzie'));
+}
+$('rackSize').oninput = e => {
+  const el = $('rackSheet'), at = el.scrollTop / el.scrollHeight;
+  S.rack = { ...S.rack, cols: e.target.dataset.most - e.target.value };
+  sizeRack();
+  el.scrollTop = at * el.scrollHeight;
+};
+$('rackSize').onchange = remember;
+// po puszczeniu suwaka strzałki znowu zmieniają zdjęcia
+$('rackSize').addEventListener('pointerup', e => e.target.blur());
+for (const k in WINDOWS) {
+  const el = $(WINDOWS[k]), bar = $(k + 'Bar');
   let from = null, wait = null;
+  el.addEventListener('pointerdown', () => raise(k), true);
   bar.addEventListener('pointerdown', e => {
-    if (e.button || e.target.closest('button')) return;
-    const [x, y] = placeWin();
+    if (e.button || e.target.closest('button,input,select')) return;
+    const [x, y] = placeWin(k);
     from = [e.clientX - x, e.clientY - y];
     bar.setPointerCapture(e.pointerId);
   });
-  bar.addEventListener('pointermove', e => { if (from) { S.win = { ...S.win, x: Math.round(e.clientX - from[0]), y: Math.round(e.clientY - from[1]) }; placeWin(); } });
-  const drop = () => { if (!from) return; from = null; [S.win.x, S.win.y] = placeWin(); remember(); };
+  bar.addEventListener('pointermove', e => { if (from) { S[k] = { ...S[k], x: Math.round(e.clientX - from[0]), y: Math.round(e.clientY - from[1]) }; placeWin(k); } });
+  const drop = () => { if (!from) return; from = null; [S[k].x, S[k].y] = placeWin(k); remember(); };
   bar.addEventListener('pointerup', drop);
   bar.addEventListener('pointercancel', drop);
   // wielkość zmienia sama przeglądarka, a my ją tylko zapamiętujemy
   new ResizeObserver(() => {
     if (el.hidden || !el.offsetWidth) return;
+    if (k === 'rack') sizeRack();
     const w = el.offsetWidth, h = el.offsetHeight;
-    if (w === Math.min(S.win.w, innerWidth - 24) && h === Math.min(S.win.h, innerHeight - 24)) return;
-    S.win = { ...S.win, w, h };
+    if (w === Math.min(S[k].w, innerWidth - 24) && h === Math.min(S[k].h, innerHeight - 24)) return;
+    S[k] = { ...S[k], w, h };
     clearTimeout(wait); wait = setTimeout(remember, 300);
   }).observe(el);
 }

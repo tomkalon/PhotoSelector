@@ -1343,14 +1343,16 @@ async function ai(browser) {
   assert.equal((await calls('ai_state')).length, 0);
   await at(() => { B.menu = ''; renderLib(); options(true); });
   assert.ok(await page.locator('#dev').isHidden());
-  for (let i = 0; i < 4; i++) await page.click('#versionRow');
+  // licznik zeruje się po 4 s przerwy, więc zajęty komputer nie może rozdzielać kliknięć
+  const taps = n => page.evaluate(n => { for (let i = 0; i < n; i++) document.getElementById('versionRow').click(); }, n);
+  await page.click('#versionRow'); await taps(3);
   assert.equal(await text('#versionMore'), 'Jeszcze 3 kliknięcia do trybu programisty');
   await page.locator('#versionRow').scrollIntoViewIfNeeded(); await shot('ai-klikniecia');
-  for (let i = 0; i < 3; i++) await page.click('#versionRow');
+  await taps(3);
   await page.locator('#ask').waitFor(); await shot('ai-pytanie');
   await page.click('#askNo'); assert.ok(await page.locator('#dev').isHidden());
   await at(() => options(true));
-  for (let i = 0; i < 7; i++) await page.click('#versionRow');
+  await taps(7);
   await page.click('#askYes'); await page.locator('#devParts').waitFor();
   assert.equal(await text('#devDir'), 'PhotoSelector\\ai');
   await at(() => { const i = document.getElementById('devFive'); i.value = 35; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); });

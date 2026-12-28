@@ -20,12 +20,13 @@ const PRESETS = Object.fromEntries(/** @type {[string, string, string, object, o
   ['instant', 'Natychmiastówka', 'Miękko i pastelowo, z szerokim dołem na podpis.', { style: 'faded', power: .75, warm: .18 }, { glow: { kind: 'soft', amount: .4, size: .5 }, leak: { kind: 'gold', amount: .3, size: .6 }, grain: { kind: 'fine', amount: .3 }, frame: { kind: 'instant', width: .5 } }],
   ['slide', 'Slajd z wakacji', 'Mocne kolory, czerwona poświata i perforacja kliszy.', { style: 'bold', power: .7, warm: .14 }, { glow: { amount: .5, size: .35 }, grain: { kind: 'fine', amount: .35 }, dust: { kind: 'dust', amount: .15 }, frame: { kind: 'film', width: .4 } }],
   ['portrait', 'Jasny portret', 'Bez postarzania: równa skóra, lekka mgiełka i ledwie widoczne ziarno.', { style: 'portrait' }, { glow: { kind: 'soft', amount: .35, size: .6 }, grain: { kind: 'fine', amount: .18, size: .3 } }],
+  ['lexicon', 'Leksykon', 'Strona ze starej encyklopedii na papierze drzewnym. Tytuł i hasła wpiszesz w „Podpisie”.', { style: 'faded', power: .45, warm: .08 }, { grain: { kind: 'fine', amount: .25 }, page: { kind: 'pulp', shape: 'photo', size: .75, old: { yellow: .25, texture: .2, wear: 0 } }, caption: { form: 'lexicon' } }],
   ['drawer', 'Z szuflady prababci', 'Pożółkła odbitka z ząbkowanym brzegiem, zagięciem i kurzem.', { style: 'mono', contrast: -.2, vignette: .3 }, { grain: { amount: .35, size: .5 }, dust: { amount: .35 }, paper: { yellow: .8, texture: .7, wear: .65 }, frame: { kind: 'deckle', width: .45 } }],
   ['attic', 'Znalezione na strychu', 'Ciemna, mocna odbitka z popękaną emulsją i wykruszonymi brzegami.', { style: 'mono', contrast: .25, clarity: .35, vignette: .2 }, { grain: { kind: 'emulsion', amount: .5, size: .4 }, dust: { kind: 'dust', amount: .22 }, paper: { yellow: .28, texture: .25, wear: 0 }, chips: { amount: .65, size: .4, dark: .6 } }],
   ['report', 'Fotoreportaż', 'Czerń i biel z grubym ziarnem, jak z forsowanego filmu.', { style: 'mono', contrast: .3, vignette: .35 }, { grain: { kind: 'coarse', amount: .55, size: .3 } }],
 ]).map(([id, name, about, color, fx]) => [id, { name, about, color: { ...DULL, ...color }, effects: fx }]));
 Object.assign(ICONS, { fx: 'M11 4l1.800 5.200L18 11l-5.200 1.800L11 18l-1.800-5.200L4 11l5.200-1.800zM18.500 16v4M16.500 18h4', layers: 'M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4' });
-const SHELVES = { lut: ['LUT-y', 'color', 'Style kolorów'], preset: ['Presety', 'layers', 'Gotowe połączenia stylu i efektów'], fx: ['Efekty', 'fx', 'Ziarno, ramki, stara kartka i inne'], page: ['Papier', 'page', 'Strona, na której zdjęcie jest wydrukowane'], note: ['Podpis', 'caption', 'Tytuł i autor wydrukowane pod zdjęciem'], back: ['Tło', 'lies', 'Na czym leży zdjęcie albo cała strona'] };
+const SHELVES = { lut: ['LUT-y', 'color', 'Style kolorów'], preset: ['Presety', 'layers', 'Gotowe połączenia stylu i efektów'], fx: ['Efekty', 'fx', 'Ziarno, ramki, stara kartka i inne'], page: ['Papier', 'page', 'Strona, na której zdjęcie jest wydrukowane'], note: ['Podpis', 'caption', 'Tytuł i autor pod zdjęciem albo cała strona leksykonu'], back: ['Tło', 'lies', 'Na czym leży zdjęcie albo cała strona'] };
 const WHAT = { lut: ['Styl', 'styl'], effect: ['Efekt', 'efekt'], preset: ['Preset', 'preset'], card: ['Tło', 'tło'], folder: ['Folder', 'folder'], kept: ['Preset', 'preset'] };
 
 const near = v => Math.round(v * 100) / 100;
@@ -34,12 +35,12 @@ const fxOf = e => Object.keys(e?.effects ?? {}).filter(k => k in FX);
 function seedOf(id) { let h = 0x811c9dc5; for (const c of key(id)) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0; return h; }
 /** Efekty wzoru albo presetu z własnym układem zdjęcia. Bez efektów nic, żeby nie rósł zapis. */
 function fxFor(id, effects) {
-  // układ podpisu i autor idą za wzorem, a tytuł każde zdjęcie ma własny
-  const own = S.edits[id]?.effects?.caption, caption = effects?.caption ? { ...effects.caption, title: own?.title ?? '' } : own, all = { ...effects, seed: seedOf(id), ...(caption && { caption }) };
+  // układ podpisu i autor idą za wzorem, a tytuł i hasła każde zdjęcie ma własne
+  const own = S.edits[id]?.effects?.caption, { text: _, head: _h, number: _n, ...form } = effects?.caption ?? {}, caption = effects?.caption ? { ...form, title: own?.title ?? '', ...leafJson(leafOf(own)) } : own, all = { ...effects, seed: seedOf(id), ...(caption && { caption }) };
   return { effects: anyFx(all) ? all : undefined };
 }
 /** Czy zapis zawiera jakikolwiek efekt, na obu poziomach, papier albo tło. */
-const anyFx = effects => fxOf({ effects }).length > 0 || fxOf({ effects: effects?.over }).length > 0 || !!effects?.page || !!effects?.back || !!(effects?.caption?.title || effects?.caption?.author);
+const anyFx = effects => fxOf({ effects }).length > 0 || fxOf({ effects: effects?.over }).length > 0 || !!effects?.page || !!effects?.back || !!(effects?.caption?.title || effects?.caption?.author) || isLeaf(effects?.caption);
 /** Efekty z zapisu jako stan okna: każdy z pełnymi ustawieniami i włączony. */
 const fxState = effects => Object.fromEntries(fxOf({ effects }).map(k => [k, { on: true, ...FX[k].start, ...effects[k] }]));
 /** Cały wygląd odbitki z zapisu: oba poziomy efektów, papier i tło. Do zmiany otwiera się ten na wierzchu. */
@@ -102,9 +103,11 @@ function rawTiles() {
     return [...Object.keys(FX).map(k => ({ id: 'fx:' + k, data: 'fx', name: FX[k].name, on: L.pick === k && !!L.fx[k]?.on, tick: k, nth: L.rest && L.fx[k]?.on ? L.level + 1 : '', tile: tile(k, L.fx[k]) })),
       ...L.own.effects.map(({ name, effects }) => { const [k] = fxOf({ effects }); return { id: 'own-fx:' + name, data: 'fx', name, on: wears(k, effects[k]), own: ['effect', name], tile: tile(k, effects[k]) }; })];
   }
-  return [...Object.entries(PRESETS).map(([k, p]) => ({ id: 'preset:' + k, data: 'preset', name: p.name, on: L.preset === 'preset:' + k, tile: { color: p.color, effects: { seed: L.seed, ...p.effects }, zoom: 1 } })),
-    ...L.own.presets.map(({ name, color, effects }) => ({ id: 'own-preset:' + name, data: 'preset', name, on: L.preset === 'own-preset:' + name, own: ['preset', name], tile: { color, effects: { ...effects, seed: L.seed }, preset: name, zoom: 1 } }))];
+  return [...Object.entries(PRESETS).map(([k, p]) => ({ id: 'preset:' + k, data: 'preset', name: p.name, on: L.preset === 'preset:' + k, tile: { color: p.color, effects: { seed: L.seed, ...sampled(p.effects) }, zoom: 1 } })),
+    ...L.own.presets.map(({ name, color, effects }) => ({ id: 'own-preset:' + name, data: 'preset', name, on: L.preset === 'own-preset:' + name, own: ['preset', name], tile: { color, effects: { ...sampled(effects), seed: L.seed }, preset: name, zoom: 1 } }))];
 }
+/** Preset strony leksykonu nie ma w sobie słów, więc kafelek pokazuje przykładowe. */
+const sampled = effects => effects.caption?.form === 'lexicon' ? { ...effects, caption: { ...LEAF_SAMPLE, ...effects.caption } } : effects;
 function drawTiles() {
   const all = lookTiles(), strip = $('lookTiles');
   drawView();
@@ -208,8 +211,8 @@ async function pickPreset(id, again = false) {
   if (again) for (const k in LAYERS) if (!p.effects[k]) L[LAYERS[k].at] = structuredClone(L.clean[LAYERS[k].at]);
   // preset bez papieru i tła zostawia te, które już są
   const { card, page, note, ...look } = lookState(p.effects), { c, fx, rest, level } = L, back = !!p.effects.back, print = !!p.effects.page, signed = !!p.effects.caption;
-  // tytuł należy do zdjęcia, a nie do presetu
-  Object.assign(note, { title: L.note.title, author: L.note.author || S.author });
+  // tytuł i hasła należą do zdjęcia, a nie do presetu
+  Object.assign(note, { ...ownWords(L.note), author: L.note.author || S.author });
   // preset od kogoś innego nie ma w sobie jego obrazka
   if (card.kind === 'own' && !L.own.cards.some(x => x.id === card.own)) Object.assign(card, { kind: 'white', own: 0 });
   const was = { c, fx, rest, level, ...(back && { card: L.card }), ...(print && { page: L.page }), ...(signed && { note: L.note }) };

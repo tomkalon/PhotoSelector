@@ -17,7 +17,7 @@ function canon({ light, color, effects }) {
   const level = e => Object.keys(FX).filter(k => e?.[k]).map(k => [k, ...flat(e[k], FX[k].start)]), { back, page } = effects ?? {}, cap = effects?.caption;
   return JSON.stringify([Object.keys(FLAT).map(k => near5(l[k])), Object.keys(DULL).map(k => k === 'more' ? c.more.map(m => [m.style, near5(m.power)]) : near5(c[k])), level(effects), level(effects?.over),
     back ? [...flat({ ...back, old: 0 }, { kind: 'cream', shape: 'photo', size: .75, turn: 0, shade: .55 }), back.old ? flat(back.old, FX.paper.start) : 0] : 0,
-    page ? [...flat({ ...page, old: 0 }, { kind: 'plain', shape: 'photo', size: .75 }), page.old ? flat(page.old, FX.paper.start) : 0] : 0, cap ? [cap.title ?? '', cap.author ?? '', cap.form ?? NOTE.form, near5(cap.size ?? NOTE.size), near5(cap.gap ?? NOTE.gap)] : 0]);
+    page ? [...flat({ ...page, old: 0 }, { kind: 'plain', shape: 'photo', size: .75 }), page.old ? flat(page.old, FX.paper.start) : 0] : 0, cap ? [cap.title ?? '', cap.author ?? '', cap.form ?? NOTE.form, near5(cap.size ?? NOTE.size), near5(cap.gap ?? NOTE.gap), ...Object.values(leafOf(cap))] : 0]);
 }
 const STATE = ['v', 'ev', 'tones', 'hand', 'c', 'fx', 'rest', 'level', 'card', 'page', 'note', 'strength', 'preset', 'clean', 'under', 'pick'];
 /** Obecny stan okna jako krok. */

@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 ab_glyph = "0.2.33"
+hypher = { version = "0.1.8", default-features = false, features = ["alloc", "polish"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "rayon"] }
 rayon = "1.12"
 tract-onnx = "0.23"
