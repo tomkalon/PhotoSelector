@@ -71,6 +71,8 @@ struct App {
     views: Mutex<Vec<Job>>,
     /// Czekające miniatury biblioteki. Przy szybkim przewijaniu najstarsze odpadają.
     thumbs: Mutex<Vec<Job>>,
+    /// Dokładne miniatury zdjęć, które na razie mają podgląd z aparatu. Robione dopiero, gdy na nic innego się nie czeka.
+    later: Mutex<Vec<Job>>,
     /// Osobna, mała pula: tworzenie podglądu dekoduje całe zdjęcie w pamięci.
     view_pool: rayon::ThreadPool,
     thumb_pool: rayon::ThreadPool,
@@ -108,6 +110,7 @@ impl App {
         Ok(App {
             views: Mutex::default(),
             thumbs: Mutex::default(),
+            later: Mutex::default(),
             view_pool,
             thumb_pool,
             session,
@@ -865,6 +868,15 @@ fn image(app: &App, path: &str) -> Option<Vec<u8>> {
     r.map_err(|e| log::write("BŁĄD", &format!("obraz {kind} {}: {e}", path.display()))).ok()
 }
 
+/// Miniatura biblioteki z podglądu zapisanego przez aparat. Zdjęcie z poprawką czeka na dokładną.
+fn quick(app: &App, path: &str) -> Option<Vec<u8>> {
+    if path.starts_with("/lthumb/") && path.split('/').nth(4).is_some() {
+        return None;
+    }
+    let (_, root, file) = locate(app, path)?;
+    std::panic::catch_unwind(|| analyze::quick(&root.join(&file.rel))).ok().flatten()
+}
+
 /// Bez okna i konsoli błąd startu byłby niewidoczny.
 fn fatal(e: &str) -> ! {
     log::write("AWARIA", &format!("nie udało się uruchomić programu: {e}"));
@@ -914,25 +926,37 @@ fn main() {
                 let make = (small || ["/view/", "/oview/", "/cview/", "/mview/", "/tview/", "/lview/", "/dview/"].iter().any(|k| path.starts_with(k)))
                     && locate(&app, &path)
                         .is_some_and(|(_, root, f)| if small { !app.store.thumb(&root, &f).exists() } else { !app.store.has_view(&root, &f) });
+                let fast = if make && small { quick(&app, &path) } else { None };
                 let state = app.clone();
-                let job = move |wanted: bool| {
-                    // awaria dekodera ma dać brak obrazu, a nie zapytanie bez odpowiedzi
-                    let b = wanted.then(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| image(&app, &path))).ok().flatten()).flatten();
+                // awaria dekodera ma dać brak obrazu, a nie zapytanie bez odpowiedzi
+                let made = move || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| image(&app, &path))).ok().flatten();
+                let answer = move |b: Option<Vec<u8>>, last: bool| {
                     let r = http::Response::builder()
                         .status(if b.is_some() { 200 } else { 404 })
                         .header("Content-Type", "image/jpeg")
-                        .header("Cache-Control", if b.is_some() { "max-age=3600" } else { "no-store" });
+                        .header("Cache-Control", if b.is_some() && last { "max-age=3600" } else { "no-store" });
                     if let Ok(r) = r.body(b.unwrap_or_default()) {
                         reply.respond(r);
                     }
                 };
                 if !make {
-                    return job(true);
+                    return answer(made(), true);
                 }
+                let (line, job): (_, Job) = if fast.is_some() {
+                    answer(fast, false);
+                    let exact = move |wanted: bool| {
+                        if wanted {
+                            made();
+                        }
+                    };
+                    (&state.later, Box::new(exact))
+                } else {
+                    (state.queue(small), Box::new(move |wanted| answer(wanted.then(made).flatten(), true)))
+                };
                 // najpierw najnowsze: przy szybkim przewijaniu starsze już nikogo nie interesują
                 let late = {
-                    let mut queue = lock(state.queue(small));
-                    queue.push(Box::new(job));
+                    let mut queue = lock(line);
+                    queue.push(job);
                     (small && queue.len() > THUMBS).then(|| queue.remove(0))
                 };
                 if let Some(job) = late {
@@ -941,7 +965,10 @@ fn main() {
                 let next = state.clone();
                 let pool = if small { &state.thumb_pool } else { &state.view_pool };
                 pool.spawn(move || {
-                    let job = lock(next.queue(small)).pop();
+                    let mut job = lock(next.queue(small)).pop();
+                    if small && job.is_none() {
+                        job = lock(&next.later).pop();
+                    }
                     if let Some(job) = job {
                         job(true);
                     }

@@ -621,6 +621,73 @@ pub fn thumb(path: &Path) -> Result<Vec<u8>, String> {
     encode(&turn(small.into(), l.o).into_rgb8(), l.icc.as_deref(), None, 82, jpeg_encoder::SamplingFactor::F_2_2)
 }
 
+/// Tyle początku pliku wystarcza na dane i mały podgląd, które aparat zapisuje przed zdjęciem.
+const HEAD: u64 = 256 * 1024;
+
+/// Mała miniatura z podglądu, który Fuji zapisuje na początku JPG. Wielokrotnie szybsza od [`thumb`], ale mniej dokładna,
+/// więc tylko na czas czekania na tamtą. `None`, gdy podglądu nie ma albo nie pasuje do zdjęcia.
+pub fn quick(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    if !meta::is_jpg(path) {
+        return None;
+    }
+    let mut b = Vec::new();
+    std::fs::File::open(path).ok()?.take(HEAD).read_to_end(&mut b).ok()?;
+    let (preview, wide, high) = inside(&b)?;
+    let (rgb, _) = decode(preview).ok()?;
+    let cut = unbarred(&rgb, wide, high)?;
+    encode(&turn(cut.into(), meta::jpg_orientation(&b)).into_rgb8(), None, None, 88, jpeg_encoder::SamplingFactor::F_2_2).ok()
+}
+
+/// Podgląd Fuji z początku pliku JPG i rozmiar samego zdjęcia.
+fn inside(b: &[u8]) -> Option<(&[u8], u32, u32)> {
+    let (mut pos, mut preview) = (2, None);
+    loop {
+        let &[0xFF, kind, hi, lo] = b.get(pos..pos + 4)? else { return None };
+        let end = pos + 2 + usize::from(u16::from_be_bytes([hi, lo]));
+        let body = b.get(pos + 4..end)?;
+        match kind {
+            0xE2 if body.starts_with(b"FPXR\0") => {
+                // podgląd podzielony na kilka części nie ma tu końca i odpada
+                let from = body.windows(3).position(|w| w == [0xFF, 0xD8, 0xFF]);
+                let to = body.windows(2).rposition(|w| w == [0xFF, 0xD9]);
+                preview = from.zip(to).and_then(|(from, to)| body.get(from..to + 2)).or(preview);
+            }
+            // profil kolorów dopisuje program do obróbki, a wtedy podgląd może być sprzed zmian
+            0xE2 if body.starts_with(b"ICC_PROFILE\0") => return None,
+            0xC0..=0xC2 => {
+                let &[_, h1, h0, w1, w0, ..] = body else { return None };
+                return Some((preview?, u16::from_be_bytes([w1, w0]).into(), u16::from_be_bytes([h1, h0]).into()));
+            }
+            0xDA => return None,
+            _ => {}
+        }
+        pos = end;
+    }
+}
+
+/// Podgląd bez czarnych pasów, które dopełniają go do 4:3. `None`, gdy pasy nie zgadzają się z proporcjami zdjęcia
+/// `wide` × `high`: ktoś je wtedy obrócił albo przyciął i zostawił stary podgląd.
+fn unbarred(rgb: &RgbImage, wide: u32, high: u32) -> Option<RgbImage> {
+    let (w, h) = rgb.dimensions();
+    if w.min(h) < 64 || wide == 0 || high == 0 {
+        return None;
+    }
+    let k = (f64::from(w) / f64::from(wide)).min(f64::from(h) / f64::from(high));
+    let bar = |side: u32, full: u32| ((f64::from(side) - f64::from(full) * k) / 2.0).max(0.0);
+    let (x, y) = (bar(w, wide), bar(h, high));
+    // sam brzeg pasa miesza się ze zdjęciem
+    let (dark_x, dark_y) = ((x as u32).saturating_sub(3), (y as u32).saturating_sub(3));
+    let bars = rgb.enumerate_pixels().filter(|&(x, y, _)| x < dark_x || x >= w - dark_x || y < dark_y || y >= h - dark_y);
+    let (sum, n) = bars.fold((0u64, 0u64), |(sum, n), (_, _, c)| (sum + u64::from(c.0[0].max(c.0[1]).max(c.0[2])), n + 1));
+    if sum > n * 8 {
+        return None;
+    }
+    let edge = |v: f64| if v > 0.5 { v.ceil() as u32 + 2 } else { 0 };
+    let (x, y) = (edge(x), edge(y));
+    Some(image::imageops::crop_imm(rgb, x, y, w - 2 * x, h - 2 * y).to_image())
+}
+
 /// Pełny JPG dla przeglądarki. Podgląd z RAW-a bez własnej informacji o obrocie jest obracany.
 pub fn full(path: &Path) -> Result<Vec<u8>, String> {
     let b = meta::jpg_bytes(path).map_err(|e| e.to_string())?;
@@ -766,6 +833,59 @@ mod tests {
         for (w, h) in [(640, 395), (100, 62), (1, 1)] {
             assert!(shrink_rgb(&img, w, h) == shrink_rgb_fast(&img, w, h));
         }
+    }
+
+    /// JPG jak z Fuji: przed zdjęciem `w` × `h` jest podgląd 640 × 480 z obrazem `iw` × `ih` między czarnymi pasami.
+    fn fuji(w: u32, h: u32, iw: u32, ih: u32, icc: Option<&[u8]>) -> Vec<u8> {
+        let half = jpeg_encoder::SamplingFactor::F_2_2;
+        let (x, y) = ((640 - iw) / 2, (480 - ih) / 2);
+        // lewa połowa czerwona, prawa niebieska
+        let small = RgbImage::from_fn(640, 480, |px, py| {
+            let inside = (x..x + iw).contains(&px) && (y..y + ih).contains(&py);
+            image::Rgb(if !inside {
+                [0; 3]
+            } else if px < 320 {
+                [220, 40, 40]
+            } else {
+                [40, 40, 220]
+            })
+        });
+        let small = encode(&small, None, None, 90, half).unwrap();
+        let body = [&b"FPXR\0\0\x02\0\x02"[..], &[0; 40], &small, &[0; 20]].concat();
+        let mut b = encode(&RgbImage::from_pixel(w, h, image::Rgb([90; 3])), icc, None, 90, half).unwrap();
+        let part = [&[0xFF, 0xE2][..], &(body.len() as u16 + 2).to_be_bytes(), &body].concat();
+        b.splice(2..2, part);
+        b
+    }
+
+    #[test]
+    fn quick_thumb_comes_from_the_camera_preview() {
+        let dir = std::env::temp_dir().join(format!("photoselector-quick-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let try_it = |name: &str, b: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, b).unwrap();
+            quick(&path).map(|b| decode(&b).unwrap().0)
+        };
+        for (w, h, iw, ih) in [(1200, 800, 640, 426), (800, 1200, 320, 480), (1200, 900, 640, 480), (900, 900, 480, 480)] {
+            let img = try_it("a.jpg", &fuji(w, h, iw, ih, None)).unwrap();
+            let (gw, gh) = img.dimensions();
+            assert!((gw as f32 / gh as f32 - w as f32 / h as f32).abs() < 0.02, "{w} × {h}: {gw} × {gh}");
+            // bez resztek pasów na brzegach; na styku kolorów w środku same się ściemniają
+            let dark = img.enumerate_pixels().find(|(x, _, p)| x.abs_diff(gw / 2) > 12 && p.0.iter().max() < Some(&180));
+            assert!(dark.is_none(), "{w} × {h}: {dark:?}");
+            assert!(img.get_pixel(5, 5).0[0] > 180 && img.get_pixel(gw - 5, 5).0[2] > 180);
+        }
+        // zdjęcie obrócone albo przycięte z zostawionym starym podglądem
+        assert!(try_it("a.jpg", &fuji(800, 1200, 640, 426, None)).is_none());
+        assert!(try_it("a.jpg", &fuji(1600, 600, 640, 426, None)).is_none());
+        // plik po obróbce, z innym rozszerzeniem, ucięty i bez podglądu
+        assert!(try_it("a.jpg", &fuji(1200, 800, 640, 426, Some(&[7; 300]))).is_none());
+        let good = fuji(1200, 800, 640, 426, None);
+        assert!(try_it("a.raf", &good).is_none());
+        assert!(try_it("a.jpg", &good[..900]).is_none());
+        assert!(try_it("a.jpg", &encode(&RgbImage::new(300, 200), None, None, 90, jpeg_encoder::SamplingFactor::F_2_2).unwrap()).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Uszkodzony plik nie może zająć całej pamięci.
