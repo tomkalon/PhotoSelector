@@ -334,12 +334,12 @@ function closeLight() {
 function drawWeb() {
   const e = /** @type {any} */ (looked().effects), cut = x => x?.chips?.amount > 0 || ['deckle', 'instant'].includes(x?.frame?.kind);
   // ramka na wierzchu i tło zakrywają dziury, które są pod nimi
-  const holes = !e?.back && (cut(e?.over) || !e?.over?.frame && cut(e) || !L.recipe && !!L.found?.cuts);
+  const holes = !e?.back && !e?.page && (cut(e?.over) || !e?.over?.frame && cut(e) || !L.recipe && !!L.found?.cuts);
   drawKept();
   $('webOpen').disabled = L.wait;
   $('webOpen').setAttribute('aria-expanded', L.web);
   $('webMenu').hidden = !L.web;
-  $('webNote').textContent = e?.back ? 'Zdjęcie leży na kartce, więc plik nie będzie miał przezroczystych miejsc.' : holes ? 'Na podglądzie tło jest białe, a w pliku będzie przezroczyste.' : 'Teraz zdjęcie wypełnia cały prostokąt. Przezroczyste miejsca dają: wykruszone brzegi oraz ramka ząbkowana i natychmiastowa.';
+  $('webNote').textContent = e?.back || e?.page ? 'Zdjęcie ma pod sobą papier albo tło, więc plik nie będzie miał przezroczystych miejsc.' : holes ? 'Na podglądzie tło jest białe, a w pliku będzie przezroczyste.' : 'Teraz zdjęcie wypełnia cały prostokąt. Przezroczyste miejsca dają: wykruszone brzegi oraz ramka ząbkowana i natychmiastowa.';
   for (const b of $('webMenu').querySelectorAll('[data-side]')) b.setAttribute('aria-pressed', +b.dataset.side === S.side);
   $('webSaid').hidden = !L.webSaid; $('webSaid').firstElementChild.textContent = L.webSaid; $('webShow').hidden = !L.webDone;
 }
@@ -415,13 +415,16 @@ async function matchOne() {
     if (!look) throw new Error('Nie udało się odczytać zdjęcia.');
     bake();
     L.why = 'Dopasowanie do wzoru';
-    L.back = { v: L.v, c: L.c, look: { fx: L.fx, rest: L.rest, level: L.level, card: L.card }, tones: L.tones };
+    L.back = { v: L.v, c: L.c, look: { fx: L.fx, rest: L.rest, level: L.level, card: L.card, page: L.page, note: L.note }, tones: L.tones };
     L.said = `Dopasowano do wzoru ${m.name}.`;
-    put2({ ...FLAT, ...look.light }, { ...DULL, ...look.color }, lookState(look.effects), { highlights: look.light.highlights ? 'own' : 'plain', shadows: look.light.shadows ? 'own' : 'plain' });
+    const to = lookState(look.effects);
+    // układ podpisu idzie za wzorem, a tytuł zostaje
+    to.note = to.note.on ? { ...to.note, title: L.note.title } : L.note;
+    put2({ ...FLAT, ...look.light }, { ...DULL, ...look.color }, to, { highlights: look.light.highlights ? 'own' : 'plain', shadows: look.light.shadows ? 'own' : 'plain' });
   } catch (e) { if (L !== mine) return; report('dopasowanie: ' + e); L.said = 'Nie udało się dopasować. ' + e; drawLight(); }
 }
 /** Co można cofnąć jednym kliknięciem. Dwa ostatnie wracają do całego zdjęcia, a nie do jednej zakładki. */
-const ZEROS = { light: ['Wyzeruj światło', 'Ekspozycja, światła i cienie'], color: ['Wyzeruj kolor', 'Style, suwaki koloru, efekty i tło'], all: ['Wróć do oryginału', 'Światło, kolor, efekty i tło naraz'], copy: ['Wróć do zapisanej kopii', 'Suwaki takie, jak w tej kopii'] };
+const ZEROS = { light: ['Wyzeruj światło', 'Ekspozycja, światła i cienie'], color: ['Wyzeruj kolor', 'Style, kolor, efekty, tło, podpis'], all: ['Wróć do oryginału', 'Wszystkie zmiany naraz'], copy: ['Wróć do zapisanej kopii', 'Suwaki takie, jak w tej kopii'] };
 function drawZero() {
   $('lightZero').textContent = ZEROS[L.tab][0];
   $('lightZero').title = ZEROS[L.tab][1];
@@ -454,7 +457,8 @@ $('light').addEventListener('input', e => {
   const [part, k] = e.target.id.split('-');
   L.quick = true;
   if (part === 'color') { L.hues++; tint(k === 'power' ? lutPower(+e.target.value) : { [k]: +e.target.value }); }
-  else if (part === 'back') slideCard(k, +e.target.value);
+  else if (part in LAYERS) slideCard(k, +e.target.value);
+  else if (part === 'note') changeNote({ [k]: k in NOTE_SLIDES ? +e.target.value : e.target.value });
   else if (part === 'fx') changeFx({ [k]: +e.target.value });
   else if (part === 'preset') { L.strength = +e.target.value; drawLight(); previewLight(); }
   else if (e.target.id === 'fxOn') tickFx(L.pick, e.target.checked);
@@ -462,11 +466,11 @@ $('light').addEventListener('input', e => {
   else if (k) { L.hand[k] = +e.target.value; planLight(L.ev); }
 });
 // miniatury efektów pokazują nowe ustawienia dopiero po puszczeniu suwaka
-$('light').addEventListener('change', e => { if (L && !L.wait && (e.target.id.startsWith('fx-') || e.target.id.startsWith('back-') || L.kind === 'lut' && lutRows() && isPart(e.target.id.slice(6)))) drawSheet(); });
+$('light').addEventListener('change', e => { if (L && !L.wait && (e.target.id.startsWith('fx-') || e.target.id.startsWith('back-') || e.target.id.startsWith('page-') || L.kind === 'lut' && lutRows() && isPart(e.target.id.slice(6)))) drawSheet(); });
 $('light').addEventListener('dblclick', e => {
   if (!L || L.wait || e.target.type !== 'range') return;
   const [part, k] = e.target.id.split('-');
-  e.target.value = part === 'fx' ? FX[L.pick].start[k] : part === 'back' ? cardStart(k) : part === 'preset' || k === 'power' ? 1 : k === 'share' ? L.c.mix ? .5 : 1 : 0;
+  e.target.value = part === 'fx' ? FX[L.pick].start[k] : part in LAYERS ? cardStart(k) : part === 'note' ? NOTE[k] : part === 'preset' || k === 'power' ? 1 : k === 'share' ? L.c.mix ? .5 : 1 : 0;
   e.target.dispatchEvent(new Event('input', { bubbles: true }));
 });
 $('light').addEventListener('click', e => {
@@ -516,7 +520,7 @@ $('lightHold').addEventListener('pointerdown', e => { e.currentTarget.setPointer
 for (const t of ['pointerup', 'pointercancel']) $('lightHold').addEventListener(t, () => holdLight(false));
 document.addEventListener('keydown', e => {
   // w oknie folderu Ctrl+Z dotyczy wpisywanej nazwy
-  if (!L || $('folderBox').open || $('overBox').open || $('backBox').open || $('copyBox').open) return;
+  if (!L || $('folderBox').open || $('overBox').open || $('backBox').open || $('copyBox').open || e.target.type === 'text') return;
   const letter = e.key.toLowerCase();
   if (e.ctrlKey && !e.altKey && (letter === 'z' || letter === 'y')) {
     e.preventDefault();

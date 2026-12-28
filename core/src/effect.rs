@@ -10,7 +10,13 @@ use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 pub mod back;
+pub mod caption;
+mod fold;
+pub(crate) mod paper;
 mod stain;
+use back::Table;
+use caption::{Caption, Printed};
+use fold::{Creases, laid_bare};
 use stain::Stains;
 
 /// Rodzaj z krótką nazwą w pliku.
@@ -28,7 +34,8 @@ kinds! {
     LeakKind { Orange, Red, Gold }
     GlowKind { Film, Soft }
     DustKind { Both, Dust, Scratch }
-    BackKind { Cream, White, Notebook, Cardboard, Album, Own }
+    FoldKind { Middle, Edges, Both, Half, Quarter }
+    BackKind { Cream, White, Plain, Pulp, Notebook, Cardboard, Album, Own }
     BackShape { Photo, Square, Portrait }
 }
 /// Odciski i smugi były tylko w próbnej wersji. Zapisane z nimi ustawienia nadal się wczytują.
@@ -53,13 +60,14 @@ macro_rules! effects {
 }
 effects! {
     Grain { kind: GrainKind = GrainKind::Classic, amount: f32 = 0.5, size: f32 = 0.4 }
-    Paper { yellow: f32 = 0.6, texture: f32 = 0.5, wear: f32 = 0.45, layout: u32 = 0 }
+    Paper { kind: FoldKind = FoldKind::Middle, yellow: f32 = 0.6, texture: f32 = 0.5, wear: f32 = 0.45, layout: u32 = 0 }
     Chips { amount: f32 = 0.55, size: f32 = 0.4, dark: f32 = 0.5, layout: u32 = 0 }
     Frame { kind: FrameKind = FrameKind::Print, color: FrameColor = FrameColor::White, width: f32 = 0.45 }
     Leak { kind: LeakKind = LeakKind::Orange, amount: f32 = 0.6, size: f32 = 0.5, layout: u32 = 0 }
     Glow { kind: GlowKind = GlowKind::Film, amount: f32 = 0.55, size: f32 = 0.4 }
     Dust { kind: DustKind = DustKind::Both, amount: f32 = 0.45, size: f32 = 0.5, layout: u32 = 0 }
     Stain { kind: StainKind = StainKind::Mixed, amount: f32 = 0.5, size: f32 = 0.5, power: f32 = 0.6, layout: u32 = 0 }
+    Page { kind: BackKind = BackKind::Plain, shape: BackShape = BackShape::Photo, size: f32 = 0.75, old: Option<Paper> = None }
     Back { kind: BackKind = BackKind::Cream, shape: BackShape = BackShape::Photo, size: f32 = 0.75, turn: f32 = 0.0, shade: f32 = 0.55, old: Option<Paper> = None, own: u32 = 0 }
 }
 
@@ -95,14 +103,21 @@ macro_rules! levels {
 }
 levels! {
     /// Włączone efekty. Kolejność nakładania jest stała: poświata, kolor, zacieki, kurz, ziarno, ramka, kartka, plamy, brzegi.
-    /// Drugi poziom nakłada się na gotowy pierwszy, a wszystko razem może leżeć na tle.
+    /// Drugi poziom nakłada się na gotowy pierwszy. Wszystko razem może być wydrukowane na papierze i leżeć na tle.
     Effects {
         /// Numer zdjęcia. Dzięki niemu każde dostaje własny układ zagięć, zacieków i kurzu.
         seed: u32,
         #[serde(skip_serializing_if = "Option::is_none")]
         over: Option<Over>,
+        /// Papier, na którym zdjęcie jest wydrukowane. Nie ma cienia, bo farba jest częścią strony.
         #[serde(skip_serializing_if = "Option::is_none")]
-        back: Option<Back>
+        page: Option<Page>,
+        /// To, na czym leży odbitka albo cała strona.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        back: Option<Back>,
+        /// Podpis na papierze, a bez papieru na ramce. Bez jednego i drugiego nie ma go gdzie wydrukować.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        caption: Option<Caption>
     }
     /// Drugi poziom efektów.
     Over {}
@@ -116,8 +131,8 @@ impl From<Effects> for Over {
 
 /// Nazwy efektów w plikach.
 pub const NAMES: [&str; 8] = ["grain", "paper", "chips", "frame", "leak", "glow", "dust", "stain"];
-/// To, co w plikach stoi obok efektów: drugi poziom i tło.
-pub const EXTRA: [&str; 2] = ["over", "back"];
+/// To, co w plikach stoi obok efektów: drugi poziom, papier, tło i podpis.
+pub const EXTRA: [&str; 4] = ["over", "page", "back", "caption"];
 
 fn hash(x: i32, y: i32, seed: u32) -> u32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ seed.wrapping_mul(0xC2B2_AE3D);
@@ -506,11 +521,12 @@ struct Aged {
     /// Ślady po kubku: środek i promień.
     rings: Vec<[f32; 3]>,
     ring: Field,
-    /// Punkt na zgięciu i kierunek w poprzek niego.
-    folds: Vec<([f32; 2], [f32; 2])>,
-    shake: [Field; 2],
-    crack: [Wave; 2],
+    folds: Option<Creases>,
     worn: [Wave; 3],
+    rub: [Wave; 2],
+    full: [f32; 2],
+    /// Sam papier, bez zdjęcia: przeciera się na jaśniejszy, a nie pęka.
+    card: bool,
 }
 /// Kruszenie emulsji od brzegu do środka.
 struct Crumbs {
@@ -532,13 +548,6 @@ struct Crumbs {
     inset: f32,
 }
 
-/// Kierunek prostopadły do odcinka, o długości 1.
-fn across(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let long = dx.hypot(dy).max(f32::EPSILON);
-    [-dy / long, dx / long]
-}
-
 impl Sheet {
     /// `framed`: pod spodem leży już coś z ramką.
     fn new(e: &Effects, w: f32, h: f32, framed: bool) -> Self {
@@ -550,18 +559,6 @@ impl Sheet {
             let r = |a: i32, b: i32| random(a, b, seed);
             let wave = |f: f32, i: u32, gain: f32| Wave::new(f / short, 0.4 + i as f32, n(i), gain);
             let rings = (0..3).filter(|i| r(*i, 74) < p.texture).map(|i| [r(i, 70) * w, r(i, 71) * h, (0.05 + 0.09 * r(i, 72)) * short]).collect();
-            let mut folds = Vec::new();
-            if p.wear > 0.0 {
-                // zagięty róg, a przy większym zużyciu także zgięcie w poprzek
-                let (right, low) = (r(1, 80) >= 0.5, r(1, 81) >= 0.5);
-                let at = |x: f32, y: f32| [if right { w - x } else { x }, if low { h - y } else { y }];
-                let far = (0.2 + 0.2 * r(1, 82)) * short;
-                folds.push((at(far, -0.02 * short), at(-0.02 * short, far * (0.7 + 0.6 * r(1, 83)))));
-                if p.wear >= 0.45 {
-                    let (t, slip) = (0.36 + 0.28 * r(2, 83), (r(2, 84) - 0.5) * 0.06 * short);
-                    folds.push(if h > w { ([-9.0, h * t], [w + 9.0, h * t + slip]) } else { ([w * t, -9.0], [w * t + slip, h + 9.0]) });
-                }
-            }
             Aged {
                 p,
                 edge: Field::cloud(w, h, 4.0 / short, n(60)),
@@ -570,10 +567,11 @@ impl Sheet {
                 cloud: Field::cloud(w, h, 7.0 / short, n(70)),
                 rings,
                 ring: Field::wave(w, h, 9.0 / short, wave(9.0, 74, 0.08)),
-                folds: folds.into_iter().map(|(a, b)| (a, across(a, b))).collect(),
-                shake: [84, 85].map(|i| Field::wave(w, h, 16.0 / short, wave(16.0, i, 0.0035 * short))),
-                crack: [wave(70.0, 86, 0.0016 * short), wave(22.0, 87, 1.0)],
+                folds: (p.wear > 0.0).then(|| Creases::new(p.kind, p.wear, w, h, seed)),
                 worn: [wave(14.0, 88, 1.0), wave(46.0, 89, 0.7), wave(30.0, 90, 0.012)],
+                rub: [wave(170.0, 95, 1.0), wave(430.0, 96, 1.0)],
+                full: [w, h],
+                card: false,
             }
         });
         let chips = e.chips.filter(|p| p.amount + p.dark > 0.0).map(|p| {
@@ -644,25 +642,28 @@ impl Aged {
             }
         }
         if wear > 0.0 {
-            let mut worn = 0.0f32;
-            for (a, n) in &self.folds {
-                let far = |x: f32, y: f32| ((x - a[0]) * n[0] + (y - a[1]) * n[1]) / short;
-                if far(x, y).abs() > 0.06 {
-                    continue;
-                }
-                let d = far(x + self.shake[0].at(x, y), y + self.shake[1].at(x, y));
-                // z jednej strony zgięcia cień, z drugiej światło
-                let k = 1.0 + wear * 0.2 * (-d.abs() * 90.0).exp() * d.signum();
-                *c = c.map(|v| v * k);
-                worn = worn.max((1.0 - step(0.0008, 0.0032, d.abs() + self.crack[0].at(x, y) / short)) * step(-0.6, 0.5, self.crack[1].at(x, y)));
-            }
+            let mut worn = self.folds.as_ref().map_or(0.0, |f| f.put(c, x, y, wear, !self.card));
             if edge < 0.07 {
-                let near = edge - 0.006 * wear * (1.0 + self.worn[0].at(x, y) + self.worn[1].at(x, y));
-                worn = worn.max(1.0 - step(0.0, 0.0025, near));
-                let corner = (0.05 - ex / short).max(0.0).hypot((0.05 - ey / short).max(0.0)) - 0.05 + self.worn[2].at(x, y);
-                worn = worn.max(step(-0.012, 0.004, corner) * wear);
+                // o tym, jak głęboko starty jest brzeg, decyduje miejsce na nim, więc granica przetarcia jest ostra
+                let [w, h] = self.full;
+                let (at, to) = if ex < ey { (if x < w / 2.0 { 0.0 } else { w }, y) } else { (x, if y < h / 2.0 { 0.0 } else { h }) };
+                let patch = step(-0.05, 0.8, self.edge.at(at, to) + 0.14 * self.worn[0].at(at, to));
+                let rough = 0.45 * self.worn[1].at(x, y) + 0.5 * self.rub[0].at(x, y) + 0.4 * self.rub[1].at(x, y);
+                let deep = wear * (0.0014 + 0.0075 * patch) * (1.0 + 0.8 * rough);
+                worn = worn.max(step(-0.0004, 0.0005, deep - edge));
+                // rogi obijają się najmocniej
+                let corner = (0.05 - ex / short).max(0.0).hypot((0.05 - ey / short).max(0.0)) - 0.0555
+                    + 0.014 * self.edge.at(if x < w / 2.0 { 0.0 } else { w }, if y < h / 2.0 { 0.0 } else { h })
+                    + wear * 0.004
+                    + 0.0032 * rough
+                    + 0.3 * self.worn[2].at(x, y);
+                worn = worn.max(step(-0.0006, 0.0008, corner));
+                // dalej emulsja jest tylko porysowana
+                let scuff = step(0.9, 1.35, rough + 0.8 * patch + 0.55 - edge * 75.0) * 0.5;
+                worn = worn.max(scuff);
             }
-            *c = blend(*c, BARE.map(|v| v * (1.0 + 0.03 * fibre)), (worn * wear * 1.15).clamp(0.0, 0.95));
+            let bare = if self.card { c.map(|v| v + (1.0 - v) * (0.2 + 0.03 * fibre)) } else { laid_bare(*c, fibre) };
+            *c = blend(*c, bare, (worn * (0.5 + 0.6 * wear)).clamp(0.0, 0.95));
         }
     }
 }
@@ -765,8 +766,10 @@ impl Effects {
     ) -> RgbImage {
         let size = img.dimensions();
         let (all, mid, over) = (self.sheet_size(size), self.first_size(size), self.top());
-        let table = self.back.map(|b| (b, b.table(all)));
-        let want = table.map_or(area, |(_, t)| t.under(area));
+        let [page, back] = self.tables(all);
+        // od wierzchu: wycinek tła, pod nim wycinek strony, a pod nim odbitki
+        let on = back.map_or(area, |(_, t)| t.under(area));
+        let want = page.map_or(on, |(_, t)| t.under(on));
         let inner = over.map_or(want, |o| below(want, o.own_margins(mid.0, mid.1), mid));
         let [x, y, w, h] = below(inner, self.own_margins(size.0, size.1), size);
         let mut cut = image::imageops::crop_imm(img, x, y, w, h).to_image();
@@ -778,12 +781,12 @@ impl Effects {
             let clear = o.frame.is_some() && first.torn();
             faint(&if clear { first.lay(&first.sheet(&small, 1.0), None) } else { first.finish(small, 1.0, None) })
         });
-        match table {
+        match page.or(back) {
             None if over.is_none() && self.is_flat() => cut,
             None => RgbImage::from_raw(want[2], want[3], self.levels::<3>(&cut, [x, y], size, want, 1.0, haze.as_ref())).unwrap_or_default(),
-            Some((b, t)) => {
+            Some(_) => {
                 let sheet = RgbaImage::from_raw(want[2], want[3], self.levels::<4>(&cut, [x, y], size, want, 1.0, haze.as_ref())).unwrap_or_default();
-                back::lay(&b, self.seed, t, &sheet, [want[0], want[1]], area, card)
+                self.lay_part(&sheet, [page, back], [want, on, area], card)
             }
         }
     }
@@ -807,19 +810,33 @@ fn mixed(seed: u32, layout: u32, salt: u32) -> u32 {
 impl Effects {
     /// Czy nie ma żadnego efektu ani tła. Sam numer zdjęcia nic nie znaczy.
     pub fn is_none(&self) -> bool {
-        Self { seed: 0, over: None, ..*self } == Self::default() && self.over.is_none_or(|o| o == Over::default())
+        Self { seed: 0, over: None, caption: self.note(), ..*self } == Self::default() && self.over.is_none_or(|o| o == Over::default())
     }
     /// Sam pierwszy poziom.
     fn first(&self) -> Self {
-        Self { over: None, back: None, ..*self }
+        Self { over: None, page: None, back: None, caption: self.printed(), ..*self }
+    }
+    /// Podpis, o ile coś w nim jest.
+    fn note(&self) -> Option<Caption> {
+        self.caption.filter(|c| !c.is_blank())
+    }
+    /// Podpis na ramce tego poziomu. Papier i ramka z wierzchu mają pierwszeństwo, a na kliszy jest perforacja.
+    fn printed(&self) -> Option<Caption> {
+        let own = self.frame.is_some_and(|f| f.kind != FrameKind::Film);
+        self.note().filter(|_| own && self.page.is_none() && self.over.is_none_or(|o| o.frame.is_none()))
     }
     /// Drugi poziom z własnym układem, o ile coś w nim jest.
     fn top(&self) -> Option<Self> {
         let Over { grain, paper, chips, frame, leak, glow, dust, stain } = self.over.filter(|o| *o != Over::default())?;
-        Some(Self { seed: mixed(self.seed, 1, 9), over: None, back: None, grain, paper, chips, frame, leak, glow, dust, stain })
+        let caption = self.caption.filter(|_| self.page.is_none() && frame.is_some());
+        Some(Self { seed: mixed(self.seed, 1, 9), over: None, page: None, back: None, caption, grain, paper, chips, frame, leak, glow, dust, stain })
     }
     pub fn valid(&self) -> bool {
-        self.fair() && self.top().is_none_or(|t| t.fair()) && self.back.is_none_or(|b| b.valid())
+        self.fair()
+            && self.top().is_none_or(|t| t.fair())
+            && self.page.is_none_or(|p| p.valid())
+            && self.back.is_none_or(|b| b.valid())
+            && self.caption.is_none_or(|c| c.valid())
     }
     fn fair(&self) -> bool {
         let g = self.grain.map(|e| [e.amount, e.size, 0.0]);
@@ -858,7 +875,7 @@ impl Effects {
     /// Szerokość ramki z lewej, u góry, z prawej i na dole, jako część krótszego boku. Tak samo liczy ją interfejs.
     fn edges(&self, w: u32, h: u32) -> [f32; 4] {
         let Some(f) = self.frame else { return [0.0; 4] };
-        match f.kind {
+        let [left, top, right, low] = match f.kind {
             FrameKind::Print => [0.015 + 0.085 * f.width; 4],
             FrameKind::Deckle => [0.035 + 0.075 * f.width; 4],
             FrameKind::Instant => {
@@ -869,7 +886,10 @@ impl Effects {
                 let m = 0.075 + 0.07 * f.width;
                 if h > w { [m, 0.0, m, 0.0] } else { [0.0, m, 0.0, m] }
             }
-        }
+        };
+        // podpis potrzebuje szerszego dołu, a pionowy także boków, wtedy po równo ze wszystkich stron
+        let [side, below] = self.printed().map_or([0.0; 2], |c| c.margin());
+        [left.max(side), top.max(side), right.max(side), low.max(side).max(below)]
     }
     /// To samo w punktach obrazu.
     fn own_margins(&self, w: u32, h: u32) -> [u32; 4] {
@@ -894,7 +914,7 @@ impl Effects {
     /// Rozmiar gotowego obrazu ze zdjęcia `w` × `h`.
     pub fn size(&self, w: u32, h: u32) -> (u32, u32) {
         let all = self.sheet_size((w, h));
-        self.back.map_or(all, |b| b.table(all).size)
+        self.tables(all).into_iter().flatten().last().map_or(all, |(_, t)| t.size)
     }
     /// Proporcje gotowego obrazu ze zdjęcia o proporcjach `ratio`.
     pub fn shape(&self, ratio: f32) -> f32 {
@@ -905,7 +925,16 @@ impl Effects {
     pub fn place(&self, w: u32, h: u32, area: [u32; 4]) -> [u32; 4] {
         let [left, top, ..] = self.margins(w, h);
         let on = [area[0] + left, area[1] + top, area[2], area[3]];
-        self.back.map_or(on, |b| b.table(self.sheet_size((w, h))).inside(on))
+        self.tables(self.sheet_size((w, h))).into_iter().flatten().fold(on, |on, (_, t)| t.inside(on))
+    }
+    /// Czy odbitka jest wydrukowana na papierze albo leży na tle.
+    pub fn laid(&self) -> bool {
+        self.page.is_some() || self.back.is_some()
+    }
+    /// Papier i tło z miejscem na odbitkę rozmiaru `all`. Na tle leży cała strona, jeśli jest.
+    fn tables(&self, all: (u32, u32)) -> [Option<(Back, Table)>; 2] {
+        let page = self.page.map(|p| (p.sheet(), p.sheet().table(all, self.note().as_ref())));
+        [page, self.back.map(|b| (b, b.table(page.map_or(all, |(_, t)| t.size), None)))]
     }
 
     /// Poświata wokół jasnych miejsc. Nakłada się przed kolorem, tak jak powstaje w aparacie.
@@ -955,10 +984,10 @@ impl Effects {
     /// `card` to obrazek użytkownika, jeśli jest tłem.
     pub fn finish(&self, img: RgbImage, zoom: f32, card: Option<&RgbImage>) -> RgbImage {
         let size = img.dimensions();
-        if size.0 == 0 || size.1 == 0 || self.back.is_none() && self.is_flat() && self.top().is_none() {
+        if size.0 == 0 || size.1 == 0 || !self.laid() && self.is_flat() && self.top().is_none() {
             return img;
         }
-        if self.back.is_some() {
+        if self.laid() {
             return self.lay(&self.sheet(&img, zoom), card);
         }
         let (w, h) = self.sheet_size(size);
@@ -969,12 +998,24 @@ impl Effects {
         let (w, h) = self.sheet_size(img.dimensions());
         RgbaImage::from_raw(w, h, self.levels::<4>(img, [0, 0], img.dimensions(), [0, 0, w, h], zoom, None)).unwrap_or_default()
     }
-    /// Kładzie gotową odbitkę na tle, jeśli jest włączone.
+    /// Drukuje gotową odbitkę na papierze i kładzie na tle, jeśli są włączone.
     pub(crate) fn lay(&self, sheet: &RgbaImage, card: Option<&RgbImage>) -> RgbImage {
         let (w, h) = sheet.dimensions();
-        let Some(b) = self.back.filter(|_| w > 0 && h > 0) else { return RgbImage::from_fn(w, h, |x, y| image::Pixel::to_rgb(sheet.get_pixel(x, y))) };
-        let t = b.table((w, h));
-        back::lay(&b, self.seed, t, sheet, [0, 0], [0, 0, t.size.0, t.size.1], card)
+        if w == 0 || h == 0 || !self.laid() {
+            return RgbImage::from_fn(w, h, |x, y| image::Pixel::to_rgb(sheet.get_pixel(x, y)));
+        }
+        let tables @ [page, back] = self.tables((w, h));
+        let on = page.map_or((w, h), |(_, t)| t.size);
+        let all = back.map_or(on, |(_, t)| t.size);
+        self.lay_part(sheet, tables, [(w, h), on, all].map(|(w, h)| [0, 0, w, h]), card)
+    }
+    /// To samo z wycinkami: `want` odbitki, `on` strony i `area` całości.
+    fn lay_part(&self, sheet: &RgbaImage, [page, back]: [Option<(Back, Table)>; 2], [want, on, area]: [[u32; 4]; 3], card: Option<&RgbImage>) -> RgbImage {
+        let note = self.note();
+        let print = page.map(|(b, t)| back::lay(&b, mixed(self.seed, 2, 9), t, sheet, [want[0], want[1]], on, None, back::Way::Print(note.as_ref())));
+        let Some((b, t)) = back else { return print.unwrap_or_default() };
+        let whole = print.as_ref().map(solid);
+        back::lay(&b, self.seed, t, whole.as_ref().unwrap_or(sheet), [on[0], on[1]], area, card, back::Way::Lay)
     }
     /// Numer obrazka użytkownika, jeśli jest tłem.
     pub fn card(&self) -> Option<u32> {
@@ -1038,16 +1079,16 @@ impl Effects {
     }
     /// Czy na pierwszym poziomie po kolorze nie ma już nic do nałożenia.
     fn is_flat(&self) -> bool {
-        Self { seed: 0, glow: None, over: None, back: None, ..*self } == Self::default()
+        Self { seed: 0, glow: None, over: None, page: None, back: None, caption: None, ..*self } == Self::default()
     }
     /// Jak `finish`, ale tam, gdzie odbitki już nie ma, obraz jest przezroczysty. Tło nie ma dziur.
     pub fn finish_clear(&self, img: &RgbImage) -> RgbaImage {
         let sheet = self.sheet(img, 1.0);
-        if self.back.is_none() { sheet } else { solid(&self.lay(&sheet, None)) }
+        if !self.laid() { sheet } else { solid(&self.lay(&sheet, None)) }
     }
     /// Czy po tych efektach część obrazu będzie przezroczysta.
     pub fn has_holes(&self) -> bool {
-        self.back.is_none() && self.top().map_or_else(|| self.torn(), |t| t.torn() || t.frame.is_none() && self.torn())
+        !self.laid() && self.top().map_or_else(|| self.torn(), |t| t.torn() || t.frame.is_none() && self.torn())
     }
     /// Czy odbitka po tym jednym poziomie nie jest pełnym prostokątem.
     fn torn(&self) -> bool {
@@ -1068,6 +1109,10 @@ impl Effects {
         let (framed, torn) = (!matches!(under, Under::Photo), if let Under::Torn(left) = under { Some(left) } else { None });
         let sheet = Sheet::new(self, fw as f32, fh as f32, framed);
         let frame = self.frame.map(|f| Border::new(&f, [left, top, right, low], s, (fw as f32, fh as f32), mixed(self.seed, 0, 6), framed, torn.is_some()));
+        let note = self.printed().zip(frame.as_ref()).map(|(c, f)| {
+            let place = [left, top, left + w, top + h].map(|v| v as f32);
+            Printed::new(&c, place, Some(low as f32), s.short, mixed(self.seed, 0, 13), bright(f.board) < 0.4)
+        });
         let mut out = vec![0u8; area[2] as usize * area[3] as usize * N];
         out.par_chunks_exact_mut((area[2] as usize * N).max(1)).enumerate().for_each(|(row, line)| {
             let row = row as u32 + area[1];
@@ -1100,6 +1145,9 @@ impl Effects {
                 }
                 if let Some(f) = &frame {
                     f.put(&mut c, x, y, at, py);
+                }
+                if let Some(n) = &note {
+                    n.put(&mut c, x, y);
                 }
                 let mut left = sheet.put(&mut c, &stains, x, y, clear);
                 if let Some(f) = &frame {
@@ -1293,6 +1341,7 @@ mod tests {
             Effects { grain: Some(Grain::default()), ..e },
             Effects { paper: Some(Paper::default()), ..e },
             Effects { chips: Some(Chips::default()), ..e },
+            Effects { paper: Some(Paper { kind: FoldKind::Edges, ..Paper::default() }), ..e },
             Effects { frame: Some(Frame::default()), ..e },
             Effects { leak: Some(Leak::default()), ..e },
             Effects { glow: Some(Glow::default()), ..e },
@@ -1428,7 +1477,7 @@ mod tests {
         let all = Effects {
             seed: u32::MAX,
             grain: Some(Grain { size: 0.0, ..Grain::default() }),
-            paper: Some(Paper { yellow: 1.0, texture: 1.0, wear: 1.0, layout: u32::MAX }),
+            paper: Some(Paper { kind: FoldKind::Both, yellow: 1.0, texture: 1.0, wear: 1.0, layout: u32::MAX }),
             chips: Some(Chips { amount: 1.0, size: 1.0, dark: 1.0, layout: 3 }),
             frame: Some(Frame { kind: FrameKind::Deckle, width: 0.0, ..Frame::default() }),
             leak: Some(Leak::default()),
@@ -1451,6 +1500,14 @@ mod tests {
         for (w, h) in [(1, 1), (1, 400), (400, 1), (3, 2), (640, 7)] {
             for kind in [FrameKind::Deckle, FrameKind::Film, FrameKind::Instant] {
                 done(&Effects { frame: Some(Frame { kind, width: 0.0, ..Frame::default() }), ..all }, photo(w, h));
+            }
+            let note = Caption { title: caption::Words::new("Tytuł"), author: caption::Words::new("Autor"), form: caption::Form::Press, size: 1.0, gap: 1.0 };
+            for e in [
+                Effects { caption: Some(note), ..all },
+                Effects { back: None, caption: Some(note), ..all },
+                Effects { back: None, over: None, caption: Some(note), ..all },
+            ] {
+                done(&e, photo(w, h));
             }
         }
         for bad in [f32::NAN, -0.1, 1.1, f32::INFINITY] {
@@ -1529,7 +1586,7 @@ mod tests {
         let base = Effects { seed: 5, frame: Some(Frame { kind: FrameKind::Instant, ..Frame::default() }), ..Effects::default() };
         let on = |b: Back| Effects { back: Some(b), ..base };
         let src = || photo(900, 600);
-        for kind in [BackKind::Cream, BackKind::White, BackKind::Notebook, BackKind::Cardboard, BackKind::Album] {
+        for kind in [BackKind::Cream, BackKind::White, BackKind::Plain, BackKind::Pulp, BackKind::Notebook, BackKind::Cardboard, BackKind::Album] {
             for (shape, ratio) in [(BackShape::Photo, 0.0), (BackShape::Square, 1.0), (BackShape::Portrait, 0.8)] {
                 let e = on(Back { kind, shape, turn: 5.0, ..Back::default() });
                 let out = done(&e, src());
@@ -1577,5 +1634,78 @@ mod tests {
     fn grey_photo_stays_grey_with_grain() {
         let e = Effects { grain: Some(Grain { kind: GrainKind::Colour, ..Grain::default() }), ..Effects::default() };
         assert!(done(&e, RgbImage::from_pixel(200, 100, image::Rgb([120; 3]))).pixels().all(|p| p[0] == p[1] && p[1] == p[2]));
+    }
+
+    #[test]
+    fn folds_can_run_along_the_edges() {
+        let img = || RgbImage::from_pixel(900, 600, image::Rgb([70, 110, 140]));
+        let see = |seed, kind, layout| {
+            let p = Paper { kind, yellow: 0.0, texture: 0.0, wear: 1.0, layout };
+            done(&Effects { seed, paper: Some(p), ..Effects::default() }, img())
+        };
+        let calm = |i: &RgbImage| image::imageops::crop_imm(i, 90, 90, 720, 420).to_image().pixels().all(|p| p.0 == [70, 110, 140]);
+        for seed in 0..8 {
+            let (edges, middle, both) = (see(seed, FoldKind::Edges, 0), see(seed, FoldKind::Middle, 0), see(seed, FoldKind::Both, 0));
+            // środek zdjęcia zostaje nietknięty, a zagięcie odchodzi od brzegu dalej niż samo przetarcie
+            assert!(calm(&edges) && !calm(&middle) && !calm(&both), "{seed}");
+            let deep = |x: u32, y: u32| x.min(899 - x).min(y).min(599 - y);
+            let reach = edges.enumerate_pixels().filter(|(.., p)| p.0 != [70, 110, 140]).map(|(x, y, _)| deep(x, y)).max().unwrap();
+            assert!((25..90).contains(&reach), "{seed}: {reach}");
+            assert_ne!(edges, see(seed, FoldKind::Edges, 1));
+        }
+    }
+    #[test]
+    fn a_print_can_be_folded_in_half_and_in_four() {
+        for (w, h) in [(900, 600), (600, 900)] {
+            let see = |kind| {
+                let p = Paper { kind, yellow: 0.0, texture: 0.0, wear: 0.4, layout: 0 };
+                done(&Effects { seed: 4, paper: Some(p), ..Effects::default() }, RgbImage::from_pixel(w, h, image::Rgb([70, 110, 140])))
+            };
+            let hit = |i: &RgbImage, x: u32, y: u32| image::imageops::crop_imm(i, x - 9, y - 9, 18, 18).to_image().pixels().any(|p| p.0[0].abs_diff(70) > 6);
+            let (half, four) = (see(FoldKind::Half), see(FoldKind::Quarter));
+            // na pół składa się dłuższy bok, a na cztery oba
+            for at in [0.25, 0.75] {
+                let (across, along) = if w > h {
+                    ((w / 2, (h as f32 * at) as u32), ((w as f32 * at) as u32, h / 2))
+                } else {
+                    (((w as f32 * at) as u32, h / 2), (w / 2, (h as f32 * at) as u32))
+                };
+                assert!(hit(&half, across.0, across.1) && !hit(&half, along.0, along.1), "{w} {at}");
+                assert!(hit(&four, across.0, across.1) && hit(&four, along.0, along.1), "{w} {at}");
+            }
+            assert!(!hit(&four, w / 4, h / 4) && !hit(&four, w * 3 / 4, h / 4));
+        }
+    }
+
+    #[test]
+    fn a_print_is_a_part_of_its_page() {
+        let photo = |v| RgbImage::from_pixel(600, 400, image::Rgb([v; 3]));
+        let page = Page { kind: BackKind::Pulp, size: 0.6, ..Page::default() };
+        let e = Effects { seed: 5, page: Some(page), ..Effects::default() };
+        let [x, y, w, h] = e.place(600, 400, [0, 0, 600, 400]);
+        let inside = |i: u32, j: u32| i + 2 > x && i < x + w + 2 && j + 2 > y && j < y + h + 2;
+        // nic poza zdjęciem się nie zmienia, więc strona nie ma cienia
+        let (black, white) = (done(&e, photo(0)), done(&e, photo(255)));
+        assert_eq!(black.dimensions(), (600, 400));
+        assert!(black.enumerate_pixels().zip(white.pixels()).all(|((i, j, a), b)| inside(i, j) || a == b));
+        // białe miejsca zdjęcia to goły papier, a czarne nie są zupełnie czarne
+        let mid = |i: &RgbImage| i.get_pixel(x + w / 2, y + h / 2).0;
+        assert!(mid(&white)[2] < 240 && mid(&black)[0] > 2 && mid(&black)[0] < 30, "{:?} {:?}", mid(&white), mid(&black));
+        assert!(
+            white.enumerate_pixels().filter(|(i, j, _)| (x + 5..x + w - 5).contains(i) && (y + 5..y + h - 5).contains(j)).any(|(.., p)| p.0 != mid(&white))
+        );
+        // cała strona może leżeć na tle i dopiero ona rzuca cień
+        let both = Effects { back: Some(Back { kind: BackKind::Cardboard, shape: BackShape::Square, turn: 3.0, size: 0.7, ..Back::default() }), ..e };
+        assert!(both.valid() && both.laid() && !both.has_holes());
+        assert_eq!((done(&both, photo(90)).dimensions(), both.size(600, 400)), ((600, 600), (600, 600)));
+        let [_, _, pw, ph] = both.place(600, 400, [0, 0, 600, 400]);
+        assert!(pw < w && ph < h);
+        let flat = Effects { back: both.back.map(|b| Back { shade: 0.0, ..b }), ..both };
+        let sum = |i: RgbImage| i.pixels().map(|p| u64::from(p.0[0])).sum::<u64>();
+        assert!(sum(done(&both, photo(90))) < sum(done(&flat, photo(90))));
+        for kind in [BackKind::Notebook, BackKind::Cardboard, BackKind::Album, BackKind::Own] {
+            assert!(!Effects { page: Some(Page { kind, ..page }), ..e }.valid(), "{kind:?}");
+        }
+        assert_eq!(serde_json::from_str::<Effects>(&serde_json::to_string(&both).unwrap()).unwrap(), both);
     }
 }

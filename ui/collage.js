@@ -19,7 +19,7 @@ const PHOTO_SHAPES = { 'Całe': null, Kwadrat: 1, '4:3': 4 / 3, '3:4': 3 / 4 };
 const SWATCHES = ['#ffffff', '#f3e9d7', '#e9b8a8', '#d98b58', '#c9533f', '#8d2f3a', '#a9c6b6', '#5f9079', '#2f5d61', '#5a86b8', '#26416c', '#15161a'];
 const COLLAGE_TABS = { photos: ['Zdjęcia', 'title'], layout: ['Układ', 'spread'], frames: ['Odbitki', 'copy'], ground: ['Tło', 'page'] };
 /** Te same cienie co w silniku (`collage::SHADES`): przesunięcie, rozmycie i siła. */
-const SHADES = [[.002, .005, .0045, .40], [.010, .023, .026, .50]];
+const SHADES = [[.0010, .0024, .0026, .62], [.0035, .0080, .0085, .34]];
 const MOST_PRINTS = 60;
 const alike = (a, b) => Math.abs(a - b) < .004;
 const hold = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -275,7 +275,7 @@ function drawKolPanel() {
   else if (KO.tab === 'layout') html = `${name(LAYOUTS[KO.layout])}${shapeSeg()}${planSlides()}${kSlide('shade', 'Cień')}<button class="soft" data-k="again">${icon('again')}Rozłóż inaczej</button><p class="dim">Kliknij zdjęcie na kartce, żeby je przesunąć, obrócić albo zmienić.</p>`;
   else if (g.kind === 'clear') html = `${name(['Bez tła, przezroczyste', 'Zostają same zdjęcia z cieniem. Szachownica pokazuje, gdzie nic nie ma, i nie trafi do pliku.'])}<hr><div class="kField"><h3>Brzegi pliku</h3>${kSeg('trim', [['1', 'Przytnij do zdjęć'], ['', 'Cały kształt']], 'Brzegi pliku')}</div>${kSlide('shade', 'Cień')}<hr><div class="kField"><h3>Plik</h3>${kSeg('kind', [['png', 'PNG'], ['webp', 'WebP']], 'Plik')}</div><p class="dim">JPG nie ma przezroczystości, dlatego taki kolaż zapisz jako PNG albo WebP, na pulpicie lub w innym miejscu. W sesji tło będzie białe.</p>`;
   else if (g.kind === 'color') html = `${name(['Kolor tła', 'Jednolity kolor zamiast kartki. Cień zdjęć zostaje.'])}<div class="swatches" role="group" aria-label="Kolor tła">${SWATCHES.map(c => `<button data-k="tint:${c}" style="background:${c}" aria-label="Kolor ${c}"></button>`).join('')}</div><div class="twin"><button class="soft pickd" data-k="pipe">${icon('drop3')}Ze zdjęcia</button><button class="soft" data-k="mix">${icon('color')}Inny kolor</button></div><p class="dim">„Ze zdjęcia” pobiera kolor z miejsca, które klikniesz na kolażu.</p><hr>${shapeSeg()}${kSlide('shade', 'Cień')}`;
-  else html = `${name([g.card === 'own' ? KO.cards.find(c => c.id === g.own)?.name ?? 'Moja kartka' : CARDS[g.card][1], 'Te same kartki co w „Tle”, także Twoja własna.'].map(esc))}${shapeSeg()}<hr><div class="kField"><h3>Stan kartki</h3>${kSeg('worn', [['', 'Czysta'], ['1', 'Z wadami']], 'Stan kartki')}</div><hr>${LAYOUTS[KO.layout][2].filter(k => k !== 'size').map(k => kSlide(k, PLAN_SLIDES[k][0])).join('')}${kSlide('shade', 'Cień')}`;
+  else html = `${name([g.card === 'own' ? KO.cards.find(c => c.id === g.own)?.name ?? 'Moja kartka' : cardNames(g.card)[1], 'Te same kartki co w „Tle”, także Twoja własna.'].map(esc))}${shapeSeg()}<hr><div class="kField"><h3>Stan kartki</h3>${kSeg('worn', [['', 'Czysta'], ['1', 'Z wadami']], 'Stan kartki')}</div><hr>${LAYOUTS[KO.layout][2].filter(k => k !== 'size').map(k => kSlide(k, PLAN_SLIDES[k][0])).join('')}${kSlide('shade', 'Cień')}`;
   put(kol('.kPanel'), said + html);
   for (const i of kol('.kPanel').querySelectorAll('input[type=range]')) {
     const s = K_SLIDES[i.id.slice(2)], v = s.get();

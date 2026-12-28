@@ -2,6 +2,40 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.13.2
+
+### Podpis pod zdjęciem
+
+Tytuł i autor wydrukowane literami jak ze starej książki. W Korekcie, na półce „Podpis”, wybierzesz jeden z pięciu układów, wielkość liter i odstęp.
+
+| Książka | Pocztówka |
+| --- | --- |
+| ![Książka](upgrades/0.13.2/podpis-ksiazka.webp) | ![Pocztówka](upgrades/0.13.2/podpis-pocztowka.webp) |
+
+### Wydruk na papierze i osobne tło
+
+Na nowej półce „Papier” zdjęcie jest częścią strony i nie ma cienia. „Tło” to miejsce, na którym ta strona albo odbitka leży. Kartki w linie nie da się już wybrać, a zapisane na niej zdjęcia zostają bez zmian.
+
+| Papier | Papier na tle |
+| --- | --- |
+| ![Papier](upgrades/0.13.2/papier-druk.webp) | ![Papier na tle](upgrades/0.13.2/papier-na-tle.webp) |
+
+### Papier jak z encyklopedii
+
+Kredowy, zwykły, kremowy i drzewny. Starość, brud i zagięcia mają osobne suwaki.
+
+| Nowy | Stary i zabrudzony |
+| --- | --- |
+| ![Nowy](upgrades/0.13.2/papier-nowy.webp) | ![Stary i zabrudzony](upgrades/0.13.2/papier-stary.webp) |
+
+### Zagięcia wzdłuż brzegów
+
+„Stara kartka” ma nowe, popękane zagięcia. Mogą wychodzić z brzegu i do niego wracać, a zdjęcie można też złożyć na pół albo na cztery.
+
+| Róg i środek | Wzdłuż brzegów |
+| --- | --- |
+| ![Róg i środek](upgrades/0.13.2/zagiecia-srodek.webp) | ![Wzdłuż brzegów](upgrades/0.13.2/zagiecia-brzegi.webp) |
+
 ## 0.13.1
 
 ### Całe nazwy w menu

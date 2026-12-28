@@ -4,8 +4,7 @@
 //! żadnych ścieżek, dzięki czemu kolaż można potem otworzyć i poprawić.
 use crate::analyze::{encode_fast, resized, upright};
 use crate::edit::{Edit, Kit};
-use crate::effect::back::Card;
-use crate::effect::{Back, BackKind, Effects, Frame, Paper, solid};
+use crate::effect::{Back, BackKind, Effects, Frame, Paper, paper::Card, solid};
 use crate::export::{Format, Ready};
 use crate::light::blur;
 use crate::recipe::{Recipe, print};
@@ -206,9 +205,10 @@ fn to_srgb(img: &RgbaImage, icc: &[u8]) -> Option<RgbaImage> {
     RgbaImage::from_raw(img.width(), img.height(), out)
 }
 
-/// Cień szeroki i miękki oraz wąski, tuż pod krawędzią: przesunięcie, rozmycie i siła. Długości to części krótszego boku
-/// odbitki, a rozmycie to odchylenie standardowe, tak samo jak w `drop-shadow` w podglądzie.
-pub const SHADES: [([f32; 2], f32, f32); 2] = [([0.010, 0.023], 0.026, 0.50), ([0.002, 0.005], 0.0045, 0.40)];
+/// Odbitka leży płasko, więc cień jest krótki: ledwie widoczny szerszy i ciemny, tuż przy krawędzi. Kolejno
+/// przesunięcie, rozmycie i siła. Długości to części krótszego boku odbitki, a rozmycie to odchylenie standardowe,
+/// tak samo jak w `drop-shadow` w podglądzie.
+pub const SHADES: [([f32; 2], f32, f32); 2] = [([0.0035, 0.0080], 0.0085, 0.34), ([0.0010, 0.0024], 0.0026, 0.62)];
 
 /// Rozmyty kształt odbitki, z zapasem dookoła.
 struct Shadow {
@@ -443,11 +443,12 @@ impl Collage {
         let mut out = vec![0u8; size.0 as usize * size.1 as usize * 4];
         out.par_chunks_exact_mut(size.0 as usize * 4).enumerate().for_each(|(y, row)| {
             let y = y as f32;
+            let paper = paper.as_ref().map(|p| (p, p.row(y + top + 0.5)));
             let here: Vec<&Laid> = laid.iter().filter(|l| y >= l.all[1] - 1.0 && y <= l.all[3]).collect();
             for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let x = x as f32;
-                let mut c = paper.as_ref().map_or(plain, |p| {
-                    let [r, g, b] = p.at(x + left + 0.5, y + top + 0.5).map(|v| v.clamp(0.0, 1.0));
+                let mut c = paper.as_ref().map_or(plain, |(p, row)| {
+                    let [r, g, b] = p.at(row, x + left + 0.5, y + top + 0.5).map(|v| v.clamp(0.0, 1.0));
                     [r, g, b, 1.0]
                 });
                 here.iter().for_each(|l| l.put(&mut c, x, y));
@@ -522,13 +523,15 @@ mod tests {
         // pierwsza od 75 do 375, druga od 240 do 480
         assert_eq!((img.get_pixel(80, 300).0, img.get_pixel(300, 300).0), ([220, 30, 30, 255], [20, 60, 220, 255]));
         assert_eq!(img.get_pixel(880, 20).0, [200, 200, 200, 255]);
-        // cień jest pod odbitką, mocniejszy na dole niż u góry, i nie zmienia samej odbitki
-        let (above, below) = (img.get_pixel(150, 196).0[0], img.get_pixel(150, 404).0[0]);
+        // cień jest tuż przy odbitce, mocniejszy na dole niż u góry, i nie zmienia samej odbitki
+        let (above, below) = (img.get_pixel(150, 199).0[0], img.get_pixel(150, 400).0[0]);
         assert!(below < above && below < 170 && above > 170, "{above} {below}");
+        // a dalej już go nie ma, bo odbitka leży, a nie unosi się nad tłem
+        assert_eq!(img.get_pixel(150, 410).0[0], 200);
         let calm = Collage { shade: 0.0, ..c.clone() }.compose(&sheets, None, 900).unwrap();
-        assert_eq!(calm.get_pixel(150, 404).0[0], 200);
+        assert_eq!(calm.get_pixel(150, 400).0[0], 200);
         // cień drugiej odbitki pada na pierwszą
-        assert!(img.get_pixel(236, 330).0[0] < 220);
+        assert!(img.get_pixel(239, 330).0[0] < 215);
     }
 
     #[test]
@@ -570,7 +573,7 @@ mod tests {
         assert_eq!((whole.dimensions(), whole.get_pixel(2, 2).0[3]), ((900, 600), 0));
         assert_eq!(whole.get_pixel(270, 240).0, [220, 30, 30, 255]);
         // cień jest czarny i półprzezroczysty
-        let shadow = whole.get_pixel(270, 304).0;
+        let shadow = whole.get_pixel(270, 301).0;
         assert!(shadow[..3] == [0; 3] && (20..200).contains(&shadow[3]), "{shadow:?}");
         let trim = page(Ground::Clear { trim: true }, prints).compose(&sheets, None, 900).unwrap();
         assert!(trim.width() == 900 && trim.height() != 600);

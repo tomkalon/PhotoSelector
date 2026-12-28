@@ -288,7 +288,7 @@ zostawia w spokoju.
 ### Kolor
 
 Pod zdjęciem jest pasek kafelków, każdy pokazany na tym właśnie zdjęciu. Przyciski obok paska wybierają, co na nim jest:
-**LUT-y** (style kolorów), **Presety**, **Efekty** albo **Tło**. Mały plus z prawej (**Wczytaj albo zapisz**) dodaje pliki LUT, efektów i presetów i zapisuje własne.
+**LUT-y** (style kolorów), **Presety**, **Efekty**, **Papier**, **Podpis** albo **Tło**. Mały plus z prawej (**Wczytaj albo zapisz**) dodaje pliki LUT, efektów i presetów i zapisuje własne.
 Podobne barwy są obok siebie, a kafelki można ułożyć po swojemu przeciąganiem.
 
 Kafelki leżą w **folderach**: belka z nazwą jest nad tym, co do folderu należy. Kliknięcie belki zwija folder do jednego
@@ -342,7 +342,7 @@ a ptaszek na kafelku od razu włącza go albo wyłącza.
 | Efekt | Co robi |
 |---|---|
 | Ziarno | Drobne, klasyczne, grube, kolorowe albo popękana emulsja, z ilością i wielkością |
-| Stara kartka | Pożółknięcie, plamy i faktura papieru, zagięcia i przetarcia |
+| Stara kartka | Pożółknięcie, plamy i faktura papieru, przetarcia i zagięcia: na rogu i w środku, wzdłuż brzegów, wszędzie, na pół albo na cztery |
 | Brud i plamy | Zacieki po wodzie i piasek, czyli drobne rdzawe plamki, razem albo osobno. Leżą też na ramce |
 | Wykruszone brzegi | Odpadająca przy brzegach emulsja i ciemne rogi. Cały brzeg jest miękki i postrzępiony, z szarymi przetarciami |
 | Ramka | Odbitka, natychmiastowa, ząbkowana albo klisza. Dokłada się na zewnątrz, więc plik robi się większy. Granica zdjęcia i białego brzegu jest lekko miękka i nierówna, jak na papierze |
@@ -360,15 +360,40 @@ Po zmianie suwaków przy włączonym presecie pojawia się napis **Zmieniony**. 
 i można to cofnąć, a **Cofnij zmiany** wraca do zapisanego wyglądu. Wbudowanych presetów nie da się zmienić, więc zapisują się
 jako Twoje. **Kopiuj…** robi kopię pod nową nazwą, w wybranym folderze na półce, a na życzenie także jako plik na dysku.
 
+### Papier
+
+**Papier** to strona, na której zdjęcie jest wydrukowane, jak w książce: kredowa, zwykła, kremowa albo drzewna
+(z drobinkami drewna, jak w starej encyklopedii). Nie ma cienia, a faktura, plamy i zagięcia papieru przechodzą przez zdjęcie.
+
+Strona ma kształt zdjęcia, kwadratu albo 4:5, a suwak ustawia wielkość zdjęcia. **Starość**, **Brud** i **Zagięcia**
+postarzają papier, a na zerze jest nowy.
+
+### Podpis
+
+**Podpis** drukuje pod zdjęciem tytuł i autora, literami jak ze starej drukarni. Potrzebuje **Papieru** albo
+ramki innej niż klisza. Bez nich program sam drukuje zdjęcie na zwykłym papierze.
+
+| Układ | Gdzie stoją napisy |
+|---|---|
+| Książka | Tytuł od lewej, pod nim autor |
+| Tablica | Oba wiersze na środku |
+| Pocztówka | Autor po lewej, tytuł po prawej, w jednym wierszu |
+| Rycina | Autor drobno po lewej, tuż pod obrazem, a tytuł niżej na środku |
+| Magazyn | Tytuł od lewej, a autor pionowo wzdłuż prawego boku |
+
+Suwaki ustawiają **wielkość liter** i **odstęp od zdjęcia**. Za długi napis sam się zmniejsza. Autora program pamięta
+na następne zdjęcia, a tytuł każde ma własny. W presecie zapisuje się sam układ, bez słów.
+
 ### Tło
 
-**Tło** kładzie zdjęcie, razem z jego ramką i efektami, na kartce: białej, kremowej, z zeszytu, z kartonu albo z czarnego
-albumu. Ostatni kafelek, **Moja kartka**, dodaje Twój obrazek, na przykład zdjęcie papieru albo stołu. Program zapisuje
-jego kopię u siebie, a krzyżyk na kafelku usuwa ją do Kosza.
+**Tło** to miejsce, na którym leży odbitka albo cała zadrukowana strona, zawsze z cieniem: biała albo kremowa kartka,
+karton albo czarny album. Ostatni kafelek, **Moja kartka**, dodaje Twój obrazek, na przykład zdjęcie
+papieru albo stołu. Program zapisuje jego kopię u siebie, a krzyżyk na kafelku usuwa ją do Kosza.
 
-Kartka ma kształt zdjęcia, kwadratu albo 4:5. Suwaki ustawiają wielkość zdjęcia na kartce, obrót i cień.
-**Stan kartki** to **Czysta** albo **Z wadami**, czyli z własnym pożółknięciem, plamami i zagięciami. Nie zależy od efektów
-zdjęcia, więc czyste zdjęcie może leżeć na starej kartce i odwrotnie. Gotowy preset nie zmienia tła.
+Suwaki ustawiają wielkość tego, co leży, obrót i cień. Wady tła mają te same trzy suwaki co papier i nie zależą od
+efektów zdjęcia, więc czyste zdjęcie może leżeć na starej kartce i odwrotnie. Gotowy preset nie zmienia papieru ani tła.
+
+### Gotowe presety
 
 **Preset** łączy styl z efektami. Gotowych jest siedem: Album 1974, Natychmiastówka, Slajd z wakacji, Jasny portret,
 Z szuflady prababci, Znalezione na strychu i Fotoreportaż. **Siła presetu** osłabia wszystko naraz oprócz ramki, a każdy składnik

@@ -1136,8 +1136,8 @@ async function collage(browser) {
   await k('frames:instant').click();
   // tła
   await k('tab:ground').click(); await settled(); await shot('kolaz-tlo');
-  await k('ground:notebook').click(); await k('worn:1').click();
-  assert.deepEqual(await at(() => KO.ground), { kind: 'card', card: 'notebook', own: 0, old: true });
+  await k('ground:cream').click(); await k('worn:1').click();
+  assert.deepEqual(await at(() => KO.ground), { kind: 'card', card: 'cream', own: 0, old: true });
   await k('ground:color').click(); await k('tint:#c9533f').click();
   assert.deepEqual(await at(() => KO.ground.rgb), [201, 83, 63]);
   await settled(); await shot('kolaz-kolor');

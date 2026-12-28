@@ -1,7 +1,9 @@
-//! Tło: kartka, na której leży gotowa odbitka. Ma własne wady i nie zależy od efektów zdjęcia.
+//! Papier, na którym odbitka jest wydrukowana, i tło, na którym leży. Mają własne wady i nie zależą od efektów zdjęcia.
 //!
 //! Dłuższy bok pliku zostaje taki jak bez tła, więc duże zdjęcie nie robi się od tego jeszcze większe.
-use super::{Back, BackKind, BackShape, Effects, Field, Sheet, Wave, mixed, rounded};
+use super::caption::{Caption, Printed};
+use super::paper::Card;
+use super::{Back, BackKind, BackShape, Field, Page, bright, mixed, rounded};
 use crate::light::step;
 use image::{RgbImage, RgbaImage};
 use rayon::prelude::*;
@@ -17,10 +19,33 @@ pub(super) struct Table {
     /// Rozmiar kartki i odbitki.
     pub(super) size: (u32, u32),
     sheet: (f32, f32),
+    /// Środek odbitki. Z podpisem stoi trochę wyżej niż środek kartki.
+    mid: (f32, f32),
     /// Ile punktów kartki przypada na punkt odbitki.
     k: f32,
     sin: f32,
     cos: f32,
+}
+
+impl Page {
+    /// Drukuje się tylko na zwykłym papierze, a nie na zeszycie, kartonie ani na własnym obrazku.
+    pub fn valid(&self) -> bool {
+        matches!(self.kind, BackKind::White | BackKind::Plain | BackKind::Cream | BackKind::Pulp) && self.sheet().valid()
+    }
+    /// Ta sama kartka co w tle, tylko bez obrotu i cienia.
+    pub(super) fn sheet(&self) -> Back {
+        let Self { kind, shape, size, old } = *self;
+        Back { kind, shape, size, old, turn: 0.0, shade: 0.0, own: 0 }
+    }
+}
+
+/// W jaki sposób odbitka trafia na kartkę.
+#[derive(Clone, Copy)]
+pub(super) enum Way<'a> {
+    /// Leży na niej i rzuca cień.
+    Lay,
+    /// Jest na niej wydrukowana, razem z podpisem.
+    Print(Option<&'a Caption>),
 }
 
 impl Back {
@@ -32,7 +57,8 @@ impl Back {
             && (self.own > 0) == (self.kind == BackKind::Own)
             && self.old.is_none_or(|p| [p.yellow, p.texture, p.wear].into_iter().all(part))
     }
-    pub(super) fn table(&self, (w, h): (u32, u32)) -> Table {
+    /// `note` to podpis pod odbitką. Odbitka robi mu miejsce, a kartka zostaje taka sama.
+    pub(super) fn table(&self, (w, h): (u32, u32), note: Option<&Caption>) -> Table {
         let (sw, sh) = (w.max(1) as f32, h.max(1) as f32);
         let (sin, cos) = self.turn.to_radians().sin_cos();
         // obrócona odbitka potrzebuje więcej miejsca
@@ -45,14 +71,21 @@ impl Back {
         let long = sw.max(sh);
         let (cw, ch) = if ratio >= 1.0 { (long, long / ratio) } else { (long * ratio, long) };
         let size = ((cw.round() as u32).max(1), (ch.round() as u32).max(1));
-        Table { size, sheet: (sw, sh), k: self.size * (cw / bw).min(ch / bh), sin, cos }
+        let short = cw.min(ch);
+        let ([side, below], pad) = (note.map_or([0.0; 2], |n| n.room(short)), if note.is_some() { 0.035 * short } else { 0.0 });
+        let fit = |all: f32, need: f32, long: f32| ((all - need - 2.0 * pad) / long).max(0.05 * all / long);
+        let mut k = self.size * (cw / bw).min(ch / bh);
+        if note.is_some() {
+            k = k.min(fit(cw, 2.0 * side, bw)).min(fit(ch, below, bh));
+        }
+        Table { size, sheet: (sw, sh), mid: (size.0 as f32 / 2.0, (size.1 as f32 - below) / 2.0), k, sin, cos }
     }
 }
 
 impl Table {
     /// Punkt kartki w punktach odbitki.
     fn to_sheet(self, x: f32, y: f32) -> (f32, f32) {
-        let (dx, dy) = ((x - self.size.0 as f32 / 2.0) / self.k, (y - self.size.1 as f32 / 2.0) / self.k);
+        let (dx, dy) = ((x - self.mid.0) / self.k, (y - self.mid.1) / self.k);
         (dx * self.cos + dy * self.sin + self.sheet.0 / 2.0, dy * self.cos - dx * self.sin + self.sheet.1 / 2.0)
     }
     /// Część odbitki potrzebna do wycinka `area` kartki, z zapasem na przejścia między punktami.
@@ -69,6 +102,12 @@ impl Table {
         let ((x, w), (y, h)) = (span(at.map(|p| p.0), self.sheet.0), span(at.map(|p| p.1), self.sheet.1));
         [x, y, w, h]
     }
+    /// Prostokąt, w którym mieści się cała obrócona odbitka: lewy, górny, prawy i dolny brzeg.
+    fn around(self) -> [f32; 4] {
+        let (w, h) = (self.sheet.0 * self.k / 2.0, self.sheet.1 * self.k / 2.0);
+        let (bw, bh) = (w * self.cos + h * self.sin.abs(), w * self.sin.abs() + h * self.cos);
+        [self.mid.0 - bw, self.mid.1 - bh, self.mid.0 + bw, self.mid.1 + bh]
+    }
     /// Prostokąt, który na pewno mieści się w obróconej części odbitki.
     pub(super) fn inside(self, [x, y, w, h]: [u32; 4]) -> [u32; 4] {
         let (hw, hh) = (w as f32 / 2.0 * self.k, h as f32 / 2.0 * self.k);
@@ -76,7 +115,7 @@ impl Table {
         let fit = |a: f32, b: f32| ((a * self.cos - b * sin) / two).max(a * 0.2);
         let (iw, ih) = (fit(hw, hh), fit(hh, hw));
         let (dx, dy) = ((x as f32 + w as f32 / 2.0 - self.sheet.0 / 2.0) * self.k, (y as f32 + h as f32 / 2.0 - self.sheet.1 / 2.0) * self.k);
-        let (cx, cy) = (dx * self.cos - dy * self.sin + self.size.0 as f32 / 2.0, dx * self.sin + dy * self.cos + self.size.1 as f32 / 2.0);
+        let (cx, cy) = (dx * self.cos - dy * self.sin + self.mid.0, dx * self.sin + dy * self.cos + self.mid.1);
         let span = |c: f32, half: f32, all: u32| {
             let from = ((c - half).ceil().max(0.0) as u32).min(all - 1);
             (from, ((c + half).floor().max(0.0) as u32).clamp(from + 1, all) - from)
@@ -86,101 +125,32 @@ impl Table {
     }
 }
 
-/// Sama kartka: papier, linie i wady.
-pub(crate) struct Card {
-    kind: BackKind,
-    board: [f32; 3],
-    /// Jak mocno widać włókna, ziarno papieru i łagodne plamy.
-    rough: [f32; 3],
-    fibre: Wave,
-    grit: Wave,
-    blot: Field,
-    short: f32,
-    size: (f32, f32),
-    old: Sheet,
-    own: Option<Picture>,
-}
-/// Obrazek użytkownika, który wypełnia całą kartkę. Nadmiar z jednej pary boków jest ucięty po równo.
-struct Picture {
-    img: RgbImage,
-    /// Ile punktów obrazka przypada na punkt kartki i gdzie się zaczyna.
-    k: f32,
-    from: (f32, f32),
-}
-impl Picture {
-    fn new(img: &RgbImage, (w, h): (f32, f32)) -> Option<Self> {
-        let (iw, ih) = (img.width() as f32, img.height() as f32);
-        let k = (iw / w).min(ih / h);
-        // duży obrazek najpierw zmniejszamy, żeby drobne wzory nie migotały
-        let small = |v: f32| ((v / k).round() as u32).max(1);
-        let img = if k > 1.0 { crate::analyze::resized(img, small(iw), small(ih)).ok()? } else { img.clone() };
-        let k = k.min(1.0);
-        Some(Self { k, from: ((img.width() as f32 - w * k) / 2.0, (img.height() as f32 - h * k) / 2.0), img })
-    }
-    fn at(&self, x: f32, y: f32) -> [f32; 3] {
-        let (u, v) = (self.from.0 + x * self.k - 0.5, self.from.1 + y * self.k - 0.5);
-        let (i, j) = (u.floor(), v.floor());
-        let (fx, fy) = (u - i, v - j);
-        let get =
-            |x: f32, y: f32| self.img.get_pixel((x.max(0.0) as u32).min(self.img.width() - 1), (y.max(0.0) as u32).min(self.img.height() - 1)).0.map(f32::from);
-        let (a, b, c, d) = (get(i, j), get(i + 1.0, j), get(i, j + 1.0), get(i + 1.0, j + 1.0));
-        std::array::from_fn(|n| ((a[n] * (1.0 - fx) + b[n] * fx) * (1.0 - fy) + (c[n] * (1.0 - fx) + d[n] * fx) * fy) / 255.0)
-    }
-}
-impl Card {
-    pub(crate) fn new(b: &Back, size: (u32, u32), seed: u32, own: Option<&RgbImage>) -> Self {
-        let (w, h) = (size.0 as f32, size.1 as f32);
-        let short = w.min(h);
-        let (board, rough) = match b.kind {
-            BackKind::White | BackKind::Own => ([0.966, 0.963, 0.955], [0.007, 0.004, 0.008]),
-            BackKind::Cream => ([0.95, 0.912, 0.826], [0.010, 0.006, 0.014]),
-            BackKind::Notebook => ([0.976, 0.968, 0.943], [0.007, 0.004, 0.010]),
-            BackKind::Cardboard => ([0.765, 0.605, 0.425], [0.045, 0.035, 0.030]),
-            BackKind::Album => ([0.152, 0.147, 0.145], [0.090, 0.110, 0.060]),
-        };
-        let old = Effects { seed, paper: b.old, ..Effects::default() };
-        Self {
-            kind: b.kind,
-            board,
-            rough,
-            fibre: Wave::wide([330.0 / short, 110.0 / short], 0.35, seed.wrapping_add(1), 1.0),
-            grit: Wave::new(290.0 / short, 0.9, seed.wrapping_add(2), 1.0),
-            blot: Field::cloud(w, h, 3.0 / short, seed.wrapping_add(3)),
-            short,
-            size: (w, h),
-            old: Sheet::new(&old, w, h, false),
-            own: own.filter(|i| b.kind == BackKind::Own && i.width() > 0 && i.height() > 0).and_then(|i| Picture::new(i, (w, h))),
-        }
-    }
-    pub(crate) fn at(&self, x: f32, y: f32) -> [f32; 3] {
-        let tone = 1.0 + self.rough[0] * self.fibre.at(x, y) + self.rough[1] * self.grit.at(x, y) + self.rough[2] * self.blot.at(x, y);
-        let mut c = self.own.as_ref().map_or_else(|| self.board.map(|v| v * tone), |p| p.at(x, y));
-        if self.kind == BackKind::Notebook {
-            // przynajmniej punkt szerokości, żeby na małym podglądzie linie nie znikały
-            let (gap, half) = (self.short * 0.054, (self.short * 0.0011).max(0.5));
-            let line = |d: f32| 1.0 - step(half - 0.5, half + 0.5, d.abs());
-            let first = self.size.1 * 0.12;
-            if y > first - gap / 2.0 {
-                let d = (y - first + gap / 2.0).rem_euclid(gap) - gap / 2.0;
-                c = super::blend(c, [0.56, 0.69, 0.76], line(d) * 0.75);
-            }
-            c = super::blend(c, [0.84, 0.42, 0.38], line(x - self.size.0 * 0.115) * 0.7);
-        }
-        let none = super::stain::Row::default();
-        self.old.put(&mut c, &none, x, y, false);
-        c
-    }
-}
-
-/// Kładzie odbitkę na kartce. `sheet` to jej część zaczynająca się w `from`, a `area` to potrzebny wycinek kartki.
+/// Kładzie odbitkę na kartce albo ją na niej drukuje. `sheet` to jej część zaczynająca się w `from`, a `area` to potrzebny wycinek kartki.
 /// `own` to obrazek użytkownika.
-pub(super) fn lay(b: &Back, seed: u32, t: Table, sheet: &RgbaImage, from: [u32; 2], area: [u32; 4], own: Option<&RgbImage>) -> RgbImage {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lay(b: &Back, seed: u32, t: Table, sheet: &RgbaImage, from: [u32; 2], area: [u32; 4], own: Option<&RgbImage>, way: Way) -> RgbImage {
     let card = Card::new(b, t.size, mixed(seed, b.old.map_or(0, |p| p.layout), 12), own);
     let short = t.size.0.min(t.size.1) as f32;
+    let (print, note) = match way {
+        Way::Lay => (false, None),
+        Way::Print(note) => (true, note),
+    };
+    // farba nigdy nie jest tak czarna jak na ekranie, a w szorstki papier wsiąka bardziej niż w kredowy
+    let faded = if b.kind == BackKind::White { 0.015 } else { 0.045 };
+    let note = note.map(|n| {
+        let place @ [left, _, right, low] = t.around();
+        // na ciemnym kartonie i na ciemnym obrazku użytkownika farba musi być jasna
+        let y = (low + 0.05 * short).min(t.size.1 as f32 - 1.0);
+        let row = card.row(y.floor() + 0.5);
+        let mean = (0..24).map(|i| bright(card.at(&row, (left + (right - left) * (i as f32 + 0.5) / 24.0).floor() + 0.5, y.floor() + 0.5))).sum::<f32>() / 24.0;
+        Printed::new(n, place, None, short, mixed(seed, 0, 13), mean < 0.4)
+    });
     let (hw, hh) = (t.sheet.0 * t.k / 2.0, t.sheet.1 * t.k / 2.0);
-    // cień szeroki i miękki oraz wąski, tuż pod krawędzią
-    let shades = [([0.006, 0.014], 0.034, 0.52), ([0.0012, 0.0028], 0.006, 0.42)]
+    // Papier leży płasko, więc cień jest ciemny i cienki, tuż przy krawędzi. Trzeci, szerszy, widać tylko tam, gdzie
+    // odbitka trochę odstaje. Równy i szeroki cień dookoła wyglądałby, jakby zdjęcie wisiało w powietrzu.
+    let shades = [([0.0002, 0.0005], 0.0018, 0.75), ([0.0014, 0.0028], 0.0045, 0.55), ([0.0032, 0.0075], 0.014, 0.42)]
         .map(|(o, blur, power): ([f32; 2], f32, f32)| (o.map(|v| v * short), blur * short, power * b.shade));
+    let lift = (!print && b.shade > 0.0).then(|| Field::cloud(t.size.0 as f32, t.size.1 as f32, 2.6 / short, mixed(seed, 1, 14)));
     let (w, h) = (i64::from(sheet.width()), i64::from(sheet.height()));
     let raw = sheet.as_raw();
     // kolor razem z tym, ile odbitki jest w tym miejscu
@@ -209,6 +179,7 @@ pub(super) fn lay(b: &Back, seed: u32, t: Table, sheet: &RgbaImage, from: [u32; 
     let mut out = vec![0u8; area[2] as usize * area[3] as usize * 3];
     out.par_chunks_exact_mut((area[2] as usize * 3).max(1)).enumerate().for_each(|(row, line)| {
         let y = (row as u32 + area[1]) as f32;
+        let paper = card.row(y + 0.5);
         for (col, px) in line.as_chunks_mut::<3>().0.iter_mut().enumerate() {
             let x = (col as u32 + area[0]) as f32;
             let (u, v) = t.to_sheet(x + 0.5, y + 0.5);
@@ -223,9 +194,18 @@ pub(super) fn lay(b: &Back, seed: u32, t: Table, sheet: &RgbaImage, from: [u32; 
                 top = top.map(|v| v / steps.len() as f32);
             }
             let mut c = [top[0], top[1], top[2]];
-            if top[3] < 0.999 {
-                let mut under = card.at(x + 0.5, y + 0.5);
-                for ([ox, oy], blur, power) in &shades {
+            if print {
+                // farba jest przezroczysta, więc faktura, plamy i zagięcia papieru przechodzą przez zdjęcie
+                let mut under = card.at(&paper, x + 0.5, y + 0.5);
+                if let Some(n) = &note {
+                    n.put(&mut under, x + 0.5, y + 0.5);
+                }
+                c = std::array::from_fn(|i| under[i] * (1.0 - top[3] + top[3] * faded + c[i] * (1.0 - faded)));
+            } else if top[3] < 0.999 {
+                let mut under = card.at(&paper, x + 0.5, y + 0.5);
+                let up = lift.as_ref().map_or(0.0, |f| step(-0.45, 0.8, f.at(x, y)));
+                for (i, ([ox, oy], blur, power)) in shades.iter().enumerate() {
+                    let power = if i == 2 { power * (0.12 + 0.88 * up) } else { *power };
                     let (u, v) = t.to_sheet(x + 0.5 - ox, y + 0.5 - oy);
                     let k = 1.0 - power * (1.0 - step(-*blur, *blur, off(u, v)));
                     under = under.map(|v| v * k);

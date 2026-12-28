@@ -415,7 +415,7 @@ pub fn approve_check(turn: u64, ids: Vec<usize>, app: Shared) -> Result<bool, St
 /// Samo zdjęcie, na którym stawia się znak: ramki, tło i znak są poza nim.
 pub fn unframed(e: Edit) -> Edit {
     let over = e.effects.over.map(|o| Over { frame: None, ..o });
-    Edit { effects: Effects { frame: None, over, back: None, ..e.effects }, sign: None, ..e }
+    Edit { effects: Effects { frame: None, over, page: None, back: None, caption: None, ..e.effects }, sign: None, ..e }
 }
 
 /// Które części poprawki pokazać przy danym rodzaju obrazu: „o” żadnej, „c” sam kadr, „t” same tony i kolor, „m” wszystko oprócz znaku i ramki.

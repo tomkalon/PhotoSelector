@@ -90,7 +90,7 @@ async function folders(page, row, drag, usual) {
   assert.deepEqual([await names(), (await row()).slice(-2)], [['Stonowane', 'Ciepłe', 'Naturalne', 'Bez folderu'], ['film', 'mono']]);
   await page.click('#lutUndo');
   assert.equal((await names()).at(-1), 'Moje <b>');
-  // cztery półki w dwóch rzędach, a obok cztery małe ikony; menu wczytywania mieści się w oknie
+  // sześć półek w dwóch rzędach, a obok cztery małe ikony; menu wczytywania mieści się w oknie
   const size = page.viewportSize();
   for (const low of [false, true]) for (const [w, h] of [[900, 600], [1440, 900]]) {
     await page.setViewportSize({ width: w, height: h }); await page.evaluate(l => { S.low = l; drawLight(); }, low);
@@ -99,12 +99,12 @@ async function folders(page, row, drag, usual) {
       const rows = s => { const by = new Map(); for (const b of document.querySelectorAll(s)) { const r = b.getBoundingClientRect(); by.set(r.top, [...by.get(r.top) ?? [], b.textContent.trim() || b.title]); } return [...by.values()].map(r => r.length); };
       const r = $('addMenu').getBoundingClientRect(), k = $('looks').getBoundingClientRect(), v = $('lookView').getBoundingClientRect(), n = $('lookKinds').getBoundingClientRect();
       return [rows('#lookKinds button'), rows('#lookView button'), r.top >= 0 && r.left >= 0 && r.right <= innerWidth, v.bottom <= k.bottom && v.right <= k.right && n.bottom <= k.bottom, !!document.elementFromPoint(r.left + 40, r.top + 30).closest('#addMenu')];
-    }), [[2, 2], [2, 2], true, true, true], `półki ${w} ${low}`);
+    }), [[3, 3], [2, 2], true, true, true], `półki ${w} ${low}`);
     if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: `target/dodaj-${w}-${low ? 'nisko' : 'wysoko'}.png` });
     await page.keyboard.press('Escape'); assert.ok(await page.locator('#addMenu').isHidden() && await page.locator('#light').isVisible());
   }
   await page.setViewportSize(size); await page.evaluate(() => { S.low = false; drawLight(); $('lookTiles').scrollLeft = 0; });
-  assert.deepEqual(await page.locator('#lookKinds button span').allTextContents(), ['LUT-y', 'Presety', 'Efekty', 'Tło']);
+  assert.deepEqual(await page.locator('#lookKinds button span').allTextContents(), ['LUT-y', 'Presety', 'Efekty', 'Papier', 'Podpis', 'Tło']);
   // Esc zamyka samo okno folderu, a niższy pasek jest naprawdę niższy i zapamiętany
   await page.click('[data-strip=new]'); await page.keyboard.press('Escape');
   assert.ok(await page.locator('#folderBox').isHidden() && await page.locator('#light').isVisible());
@@ -1203,6 +1203,7 @@ async function extras(browser) {
   await key('Enter'); await page.waitForSelector('#light', { state: 'hidden' });
   assert.ok(!await page.evaluate(() => S.edits[0]?.effects));
   await levels(page, { calls, text, slide, key });
+  await notes(page, { calls, text, slide, key });
   await history(page, key, slide);
   await onTheWeb(page, { key, text, calls, slide });
   // pytajnik przy ocenie tłumaczy miarę i mówi o tym zdjęciu, a skróty klawiszowe pod oknem nie działają
@@ -1563,44 +1564,61 @@ async function levels(page, { calls, text, slide, key }) {
   assert.deepEqual([await rows(), (await shown()).over], [['Ramka i 1 inny', 'Ramka*'], two.over]);
   // tło ma własne ustawienia i wady, a efekty zostają takie same
   await page.click('[data-kind=back]');
-  assert.deepEqual([await page.locator('[data-back]').count(), await text('#colorPick'), await page.locator('#layers').isHidden()], [6, 'Tło', true]);
-  await page.click('[data-back=notebook]');
+  assert.deepEqual([await page.locator('[data-back]').count(), await text('#colorPick'), await page.locator('#layers').isHidden()], [5, 'Tło', true]);
+  // kartki w linie nie ma na pasku, ale zdjęcie zapisane na niej wcześniej nadal ma jej nazwę
+  assert.deepEqual(await page.evaluate(() => [cardName({ kind: 'notebook' }), fixWords({ effects: { seed: 1, back: { kind: 'notebook' } } })]), ['Zeszyt', 'Tło: zeszyt']);
+  await page.click('[data-back=cardboard]');
   const { back, ...rest } = await shown();
-  assert.deepEqual([back, rest], [{ kind: 'notebook', shape: 'photo', size: .75, turn: 0, shade: .55 }, two]);
-  assert.deepEqual([await last(), await text('#colorPick'), await text('[data-kind=back] i')], [['Tło: Zeszyt', 'włączone'], 'Kartka z zeszytu', '1']);
+  assert.deepEqual([back, rest], [{ kind: 'cardboard', shape: 'photo', size: .75, turn: 0, shade: .55 }, two]);
+  assert.deepEqual([await last(), await text('#colorPick'), await text('[data-kind=back] i')], [['Tło: Karton', 'włączone'], 'Szary karton', '1']);
   await slide('back-turn', -3); assert.deepEqual([await text('#back-turn-text'), await last()], ['−3°', ['Tło: obrót', '0° → −3°']]);
-  await page.click('[data-backshape=square]'); await page.click('[data-backworn=worn]'); await page.click('#backRandom'); await slide('back-wear', .2);
-  assert.deepEqual((await shown()).back, { kind: 'notebook', shape: 'square', size: .75, turn: -3, shade: .55, old: { yellow: .45, texture: .6, wear: .2, layout: 1 } });
+  // czysta kartka nie ma czego losować, a jej wady to trzy suwaki od zera
+  assert.ok(await page.locator('#backRandom').isDisabled());
+  await page.click('[data-backshape=square]'); await slide('back-yellow', .45); await slide('back-texture', .6); await page.click('#backRandom'); await slide('back-wear', .2);
+  assert.deepEqual((await shown()).back, { kind: 'cardboard', shape: 'square', size: .75, turn: -3, shade: .55, old: { yellow: .45, texture: .6, wear: .2, layout: 1 } });
   if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/tlo.png' });
-  await page.click('#webOpen'); assert.ok((await text('#webNote')).includes('leży na kartce')); await key('Escape');
-  await page.locator('#back-wear').dblclick(); assert.equal(await page.evaluate(() => L.card.old.wear), .6);
+  await page.click('#webOpen'); assert.ok((await text('#webNote')).includes('pod sobą papier albo tło')); await key('Escape');
+  await page.locator('#back-wear').dblclick(); assert.equal(await page.evaluate(() => L.card.old.wear), 0); await slide('back-wear', .2);
   // drugi klik zdejmuje kartkę, a trzeci zakłada ją z tymi samymi ustawieniami
-  await page.click('[data-back=notebook]'); assert.deepEqual([(await shown()).back, await last()], [undefined, ['Bez tła', 'zamiast: Zeszyt']]);
-  await page.click('[data-back=notebook]'); assert.equal((await shown()).back.turn, -3);
+  await page.click('[data-back=cardboard]'); assert.deepEqual([(await shown()).back, await last()], [undefined, ['Bez tła', 'zamiast: Karton']]);
+  await page.click('[data-back=cardboard]'); assert.equal((await shown()).back.turn, -3);
   // własny obrazek: dodanie od razu kładzie na nim zdjęcie, a usunięcie da się cofnąć
   const before = await shown();
   const png = Buffer.from(await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 60; c.height = 40; c.getContext('2d').fillRect(0, 0, 30, 40); return c.toDataURL('image/png').split(',')[1]; }), 'base64');
   await page.setInputFiles('#cardFile', { name: 'Stół.png', mimeType: 'image/png', buffer: png });
   await page.waitForSelector('[data-back="card:77"][aria-pressed=true]');
   assert.deepEqual([(await shown()).back, await text('#colorPick'), await page.evaluate(() => window.cardSize > 100)], [{ ...before.back, kind: 'own', own: 77 }, 'Stół', true]);
-  assert.deepEqual(await last(), ['Tło: Stół', 'zamiast: Zeszyt']);
+  assert.deepEqual(await last(), ['Tło: Stół', 'zamiast: Karton']);
   await page.hover('[data-back="card:77"]'); await page.click('[data-what=card]'); await page.waitForSelector('[data-back="card:77"]', { state: 'detached' });
   assert.deepEqual([(await shown()).back, await text('#lutGone span')], [undefined, 'Tło „Stół” jest w Koszu']);
   await page.click('#lutUndo'); await page.waitForSelector('[data-back="card:77"][aria-pressed=true]');
   await page.setInputFiles('#cardFile', { name: 'tekst.txt', mimeType: 'text/plain', buffer: Buffer.from('abc') });
   await page.waitForFunction(() => document.querySelector('#colorAbout').textContent.includes('nie da się otworzyć'));
-  await page.click('[data-back=notebook]'); assert.deepEqual((await shown()).back, before.back);
+  await page.click('[data-back=cardboard]'); assert.deepEqual((await shown()).back, before.back);
+  // papier: zdjęcie jest na nim wydrukowane, więc nie ma cienia ani obrotu, a cała strona leży na tle
+  await last(); await page.click('[data-kind=page]');
+  assert.deepEqual([await page.locator('[data-page]').evaluateAll(a => a.map(b => b.textContent)), await text('#colorPick')], [['Bez papieru', 'Kredowy', 'Zwykły', 'Kremowy', 'Drzewny'], 'Papier']);
+  await page.click('[data-page=cream]');
+  assert.deepEqual([(await shown()).page, (await shown()).back, await last()], [{ kind: 'cream', shape: 'photo', size: .75 }, before.back, ['Papier: Kremowy', 'włączony']]);
+  assert.deepEqual([await page.locator('#page-turn, #page-shade').count(), await text('#colorPick')], [0, 'Kremowy papier']);
+  await slide('page-yellow', .5); await last(); await slide('page-size', .6); assert.deepEqual(await last(), ['Papier: wielkość zdjęcia', '75% → 60%']);
+  await page.click('#backRandom'); assert.deepEqual((await shown()).page, { kind: 'cream', shape: 'photo', size: .6, old: { yellow: .5, texture: 0, wear: 0, layout: 1 } });
+  await page.locator('#page-size').dblclick(); assert.equal((await shown()).page.size, .75);
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/papier.png' });
+  await page.click('[data-kind=back]'); assert.ok((await text('#colorAbout')).startsWith('Cała strona leży'));
+  await last(); await page.click('[data-kind=page]'); await page.click('[data-page=cream]');
+  assert.deepEqual([(await shown()).page, (await shown()).back, await last()], [undefined, before.back, ['Bez papieru', 'zamiast: Kremowy']]);
   // preset zamienia efekty, a kartka zostaje
   await page.click('[data-kind=preset]'); await page.click('[data-preset="preset:slide"]');
-  assert.deepEqual([(await shown()).over, (await shown()).back.kind], [undefined, 'notebook']);
+  assert.deepEqual([(await shown()).over, (await shown()).back.kind], [undefined, 'cardboard']);
   await page.click('[data-preset="preset:slide"]'); assert.deepEqual((await shown()).over, two.over);
-  assert.deepEqual(await page.locator('.partsOf button').allTextContents(), ['1. Ziarno', '1. Ramka', '2. Ramka', 'Tło: Zeszyt']);
+  assert.deepEqual(await page.locator('.partsOf button').allTextContents(), ['1. Ziarno', '1. Ramka', '2. Ramka', 'Tło: Karton']);
   await page.click('.partsOf [data-go=grain]'); assert.deepEqual([await rows(), await text('#colorPick')], [['Ramka i 1 inny*', 'Ramka'], 'Ziarno']);
   // zapis, proporcje kartki i ponowne otwarcie
   await key('Enter'); await page.waitForSelector('#light', { state: 'hidden' });
   const fixed = (await calls('set_edits')).at(-1).changes[0][1].effects;
   assert.deepEqual([fixed.over, fixed.back.old.layout], [two.over, 1]);
-  assert.deepEqual(await page.evaluate(() => [Math.round(aspect(0) * 1e6) / 1e6, reshaped(0), fixWords(S.edits[0])]), [1, true, 'Efekty: ziarno, ramka, na nich: ramka, tło: zeszyt']);
+  assert.deepEqual(await page.evaluate(() => [Math.round(aspect(0) * 1e6) / 1e6, reshaped(0), fixWords(S.edits[0])]), [1, true, 'Efekty: ziarno, ramka, na nich: ramka, tło: karton']);
   const grown2 = await page.evaluate(() => { const e = S.edits[0].effects; e.back.shape = 'photo'; const out = [.6, .98, 1.5].map(r => { const q = grown(r, e); return q; }); const back = out.map(q => unframe(0, q)); e.back.shape = 'portrait'; const p = aspect(0); e.back.shape = 'square'; return [back, p]; });
   grown2[0].forEach((r, i) => assert.ok(Math.abs(r - [.6, .98, 1.5][i]) < .002, String(grown2)));
   assert.ok(Math.abs(grown2[1] - .8) < 1e-9);
@@ -1612,6 +1630,51 @@ async function levels(page, { calls, text, slide, key }) {
   assert.ok(await page.evaluate(() => untouched() && !L.card.on && !L.rest));
   await page.click('[data-kind=lut]');
   await key('Enter'); await page.waitForSelector('#light', { state: 'hidden' });
+}
+/** Podpis pod zdjęciem: układy, pisanie, autor na następne zdjęcia i miejsce na ramce. */
+async function notes(page, { calls, text, slide, key }) {
+  const shown = async () => { await page.waitForTimeout(200); await page.waitForFunction(() => !L.busy); return (await calls('light_view')).at(-1).effects; };
+  const last = () => page.evaluate(() => { settleStep(); const s = L.steps[L.step]; return [s.what, s.how]; });
+  await key('b'); await page.click('[data-kind=note]');
+  assert.deepEqual([await page.locator('[data-note]').evaluateAll(a => a.map(b => b.textContent)), await page.locator('#note-title').count()], [['Bez podpisu', 'Książka', 'Tablica', 'Pocztówka', 'Rycina', 'Magazyn'], 0]);
+  // bez papieru i ramki od razu go dostaje, a pusty podpis niczego nie drukuje
+  await page.click('[data-note=book]');
+  const clean = await shown();
+  assert.deepEqual([clean.page.kind, clean.back, clean.caption, await page.evaluate(() => document.activeElement.id)], ['plain', undefined, undefined, 'note-title']);
+  assert.ok((await text('#colorAbout')).includes('zwykły papier'));
+  // skróty jednoliterowe i spacja piszą, a nie sterują programem
+  await page.keyboard.type('Santa Croce, wek'); await page.fill('#note-author', 'fot. Jan Kowalski');
+  await page.keyboard.press('Enter');
+  assert.deepEqual([(await shown()).caption, await page.evaluate(() => [document.activeElement.id, S.author, JSON.parse(localStorage.getItem('settings')).author])], [{ title: 'Santa Croce, wek', author: 'fot. Jan Kowalski', form: 'book', size: .4, gap: .35 }, ['', 'fot. Jan Kowalski', 'fot. Jan Kowalski']]);
+  await last();
+  await page.click('[data-note=plate]'); assert.deepEqual(await last(), ['Podpis', 'Książka → Tablica']);
+  await slide('note-gap', .7); assert.deepEqual([await last(), (await shown()).caption.gap], [['Podpis: odstęp od zdjęcia', '35% → 70%'], .7]);
+  await page.locator('#note-gap').dblclick(); assert.equal((await shown()).caption.gap, .35);
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/podpis.png' });
+  // drugi klik zdejmuje podpis, a trzeci oddaje te same słowa
+  await page.click('[data-note=plate]'); assert.deepEqual([(await shown()).caption, await last()], [undefined, ['Podpis', 'wyłączony']]);
+  await page.click('[data-note=plate]'); assert.equal((await shown()).caption.title, 'Santa Croce, wek');
+  // gotowy preset nie rusza podpisu, a zapisany bierze z niego sam układ
+  await page.click('[data-kind=preset]'); await page.click('[data-preset="preset:slide"]'); assert.equal((await shown()).caption.title, 'Santa Croce, wek');
+  await page.click('[data-preset="preset:slide"]');
+  // zdjęty papier zabiera miejsce, a ramka je oddaje; na kliszy jest perforacja
+  await page.click('[data-kind=page]'); await page.click('[data-page=plain]');
+  // odbitka na tle nie jest stroną, więc nie ma na niej druku
+  await page.click('[data-kind=back]'); await page.click('[data-back=cardboard]'); await page.click('[data-kind=note]');
+  assert.ok((await text('#colorAbout')).startsWith('Nie ma go gdzie wydrukować'));
+  await page.click('[data-kind=fx]'); await page.click('[data-fx="fx:frame"]'); await page.click('[data-kind=note]');
+  assert.ok(!(await text('#colorAbout')).startsWith('Nie ma go'));
+  // ramka z podpisem ma szerszy dół, a okno liczy jej kształt tak samo w obie strony
+  const shapes = await page.evaluate(() => { const e = looked().effects, bare = { ...e, caption: undefined }; return [.6, 1, 1.5].map(r => [grown(r, e), grown(r, bare)]); });
+  for (const [with_, bare] of shapes) assert.ok(with_ < bare, String(shapes));
+  await key('Enter'); await page.waitForSelector('#light', { state: 'hidden' });
+  assert.equal((await calls('set_edits')).at(-1).changes[0][1].effects.caption.form, 'plate');
+  assert.ok((await page.evaluate(() => fixWords(S.edits[0]))).includes('podpis'));
+  // następne zdjęcie dostaje autora, ale nie cudzy tytuł
+  assert.deepEqual(await page.evaluate(() => { const n = noteState(undefined); return [n.on, n.title, n.author, fxFor(1, S.edits[0].effects).effects.caption.title]; }), [false, '', 'fot. Jan Kowalski', '']);
+  await key('b'); assert.equal(await page.evaluate(() => L.note.title), 'Santa Croce, wek');
+  await page.click('#lightZero'); assert.ok(await page.evaluate(() => untouched() && !L.note.on));
+  await page.click('[data-kind=lut]'); await key('Enter'); await page.waitForSelector('#light', { state: 'hidden' });
 }
 async function recipes(browser) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } }), errors = [];

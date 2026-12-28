@@ -14,11 +14,12 @@ function canon({ light, color, effects }) {
   if (!c.style) c.power = 1;
   if (!c.second) Object.assign(c, ONE);
   const flat = (e, start) => { const all = { layout: 0, ...start, ...e }; return Object.keys(all).sort().map(n => near5(all[n])); };
-  const level = e => Object.keys(FX).filter(k => e?.[k]).map(k => [k, ...flat(e[k], FX[k].start)]), back = effects?.back;
+  const level = e => Object.keys(FX).filter(k => e?.[k]).map(k => [k, ...flat(e[k], FX[k].start)]), { back, page } = effects ?? {}, cap = effects?.caption;
   return JSON.stringify([Object.keys(FLAT).map(k => near5(l[k])), Object.keys(DULL).map(k => k === 'more' ? c.more.map(m => [m.style, near5(m.power)]) : near5(c[k])), level(effects), level(effects?.over),
-    back ? [...flat({ ...back, old: 0 }, { kind: 'cream', shape: 'photo', size: .75, turn: 0, shade: .55 }), back.old ? flat(back.old, FX.paper.start) : 0] : 0]);
+    back ? [...flat({ ...back, old: 0 }, { kind: 'cream', shape: 'photo', size: .75, turn: 0, shade: .55 }), back.old ? flat(back.old, FX.paper.start) : 0] : 0,
+    page ? [...flat({ ...page, old: 0 }, { kind: 'plain', shape: 'photo', size: .75 }), page.old ? flat(page.old, FX.paper.start) : 0] : 0, cap ? [cap.title ?? '', cap.author ?? '', cap.form ?? NOTE.form, near5(cap.size ?? NOTE.size), near5(cap.gap ?? NOTE.gap)] : 0]);
 }
-const STATE = ['v', 'ev', 'tones', 'hand', 'c', 'fx', 'rest', 'level', 'card', 'strength', 'preset', 'clean', 'under', 'pick'];
+const STATE = ['v', 'ev', 'tones', 'hand', 'c', 'fx', 'rest', 'level', 'card', 'page', 'note', 'strength', 'preset', 'clean', 'under', 'pick'];
 /** Obecny stan okna jako krok. */
 const takeStep = () => ({ at: Date.now(), what: '', how: '', light: { ...L.v }, ...looked(), state: JSON.stringify(Object.fromEntries(STATE.map(k => [k, L[k]]))) });
 /** Stan okna z kroku. Krok wczytany z dysku ma sam wygląd, więc resztę odtwarzamy. */
@@ -59,7 +60,7 @@ function describe(a, b) {
     // kilka suwaków naraz to wczytany efekt
     if (out.length - from > 1) out.splice(from, out.length, [f.name, 'nowe ustawienia']);
   }
-  for (const s of cardSteps(a.card, b.card)) add(...s);
+  for (const s of [...cardSteps(a.page, b.page, 'page'), ...cardSteps(a.card, b.card, 'back'), ...noteSteps(a.note, b.note)]) add(...s);
   if (a.strength !== b.strength) add('Siła presetu', `${pct(a.strength)} → ${pct(b.strength)}`);
   return out.length === 1 ? out[0] : out.length ? ['Kilka zmian', out.map(o => o[0]).join(', ')] : ['Zmiana', ''];
 }

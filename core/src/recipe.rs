@@ -126,7 +126,7 @@ impl Recipe {
         }
         let e = &self.edit.effects;
         let over = e.over.map(|o| effect::Over { chips: o.chips, frame: o.frame, ..Default::default() });
-        let only = effect::Effects { seed: e.seed, chips: e.chips, frame: e.frame, over, ..Default::default() };
+        let only = effect::Effects { seed: e.seed, chips: e.chips, frame: e.frame, over, caption: e.caption, ..Default::default() };
         Some(only.finish_clear(&RgbImage::new(w, h)).pixels().map(|p| p.0[3]).collect())
     }
     /// Plik na stronę z samej kopii, bez oryginału. `more` to zmiany dodane teraz do gotowej kopii.
@@ -156,8 +156,8 @@ impl Recipe {
             let a = &mut out.get_pixel_mut(x + left, y + top).0[3];
             *a = (u16::from(*a) * u16::from(m.0[0]) / 255) as u8;
         }
-        // kopia dostała dopiero teraz tło, więc jej dziury pokazują kartkę
-        if more.effects.back.is_some() {
+        // kopia dostała dopiero teraz papier albo tło, więc jej dziury je pokazują
+        if more.effects.laid() {
             out = effect::solid(&more.effects.lay(&out, kit.card.as_deref()));
         }
         Ok(Some((out, icc)))

@@ -4,11 +4,12 @@
  * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
-  version: '0.13.1',
+  version: '0.13.2',
   items: [
-    { title: 'Całe nazwy w menu', text: 'Menu rozszerza się do najdłuższej nazwy. Wcześniej długie nazwy obiektywów w filtrach wchodziły na sąsiednią kolumnę.', pics: [['menu-przed', 'Przed'], ['menu-po', 'Po']] },
-    { title: 'Objaśnienia przy znaku wodnym', text: 'Najedź na znak zapytania, a dowiesz się, do czego służy dane ustawienie.', pics: [['znak-dwa', 'Dwa znaki'], ['znak-pod', 'Cień, obrys i tło']] },
-    { title: 'Kolaż ze zdjęć, od wersji 0.13.0', text: 'Zaznacz zdjęcia w bibliotece i naciśnij „Zrób kolaż”. Program sam je ułoży, a każde możesz przesunąć, obrócić i przyciąć.', pics: [['kolaz-rozrzucony', 'Rozrzucone'], ['kolaz-obok', 'Obok siebie']] },
+    { title: 'Podpis pod zdjęciem', text: 'Tytuł i autor wydrukowane literami jak ze starej książki. W Korekcie, na półce „Podpis”, wybierzesz jeden z pięciu układów, wielkość liter i odstęp.', pics: [['podpis-ksiazka', 'Książka'], ['podpis-pocztowka', 'Pocztówka']] },
+    { title: 'Wydruk na papierze i osobne tło', text: 'Na nowej półce „Papier” zdjęcie jest częścią strony i nie ma cienia. „Tło” to miejsce, na którym ta strona albo odbitka leży. Kartki w linie nie da się już wybrać, a zapisane na niej zdjęcia zostają bez zmian.', pics: [['papier-druk', 'Papier'], ['papier-na-tle', 'Papier na tle']] },
+    { title: 'Papier jak z encyklopedii', text: 'Kredowy, zwykły, kremowy i drzewny. Starość, brud i zagięcia mają osobne suwaki.', pics: [['papier-nowy', 'Nowy'], ['papier-stary', 'Stary i zabrudzony']] },
+    { title: 'Zagięcia wzdłuż brzegów', text: '„Stara kartka” ma nowe, popękane zagięcia. Mogą wychodzić z brzegu i do niego wracać, a zdjęcie można też złożyć na pół albo na cztery.', pics: [['zagiecia-srodek', 'Róg i środek'], ['zagiecia-brzegi', 'Wzdłuż brzegów']] },
   ],
 };
 /** Po aktualizacji z wersji `old`. Nowy użytkownik nie potrzebuje listy zmian. */

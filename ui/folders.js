@@ -138,7 +138,7 @@ function moveFolder(n, to) {
  * więc nowa miniatura ani odświeżenie paska niczego nie zepsują.
  */
 $('looks').addEventListener('pointerdown', e => {
-  const strip = $('lookTiles'), tab = e.target.closest('.tab [data-fold]'), cell = e.target.closest('.cell'), grip = e.target.closest('[data-look],[data-fx],[data-preset],[data-back]');
+  const strip = $('lookTiles'), tab = e.target.closest('.tab [data-fold]'), cell = e.target.closest('.cell'), grip = e.target.closest('[data-look],[data-fx],[data-preset],[data-page],[data-note],[data-back]');
   if (e.button || e.pointerType === 'touch' || !L || L.wait) return;
   const mine = L, kind = L.kind, held = tab ? tab.closest('.fold') : grip && cell;
   if (!held || (tab ? held.dataset.n < 0 : !held.dataset.cell)) return;

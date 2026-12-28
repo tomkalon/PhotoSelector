@@ -94,6 +94,10 @@ fn plain(e: &Effects) -> Result<Map<String, Value>, String> {
         all.values_mut().filter_map(Value::as_object_mut).for_each(bare);
     }
     bare(&mut all);
+    // słowa należą do zdjęcia i do autora, więc w pliku dla innych zostaje sam układ podpisu
+    if let Some(c) = all.get_mut("caption").and_then(Value::as_object_mut) {
+        c.retain(|k, _| k != "title" && k != "author");
+    }
     Ok(all)
 }
 
@@ -292,6 +296,7 @@ impl Presets {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effect::caption::{Caption, Form};
     use crate::effect::{Frame, Grain, GrainKind, Paper};
 
     fn look() -> Look {
@@ -318,6 +323,14 @@ mod tests {
         assert_eq!(back, Look { effects: clean, ..l.clone() });
         let text = String::from_utf8(data).unwrap();
         assert!(!text.contains("seed") && !text.contains("layout") && !text.contains("lut"), "{text}");
+        // z podpisu zostaje układ, bo słowa należą do jednego zdjęcia i do autora
+        let word = crate::effect::caption::Words::new;
+        let note = Caption { title: word("Santa Croce"), author: word("fot. Jan"), form: Form::Plate, size: 0.7, gap: 0.6 };
+        let signed = Look { effects: Effects { caption: Some(note), ..l.effects }, ..l.clone() };
+        let data = signed.to_bytes(Kind::Preset).unwrap();
+        let text = String::from_utf8(data.clone()).unwrap();
+        assert!(!text.contains("Croce") && !text.contains("Jan"), "{text}");
+        assert_eq!(Look::read(Kind::Preset, &data).unwrap().0.effects.caption, Some(Caption { title: word(""), author: word(""), ..note }));
         // efekt to dokładnie jedno ustawienie i nie zmienia koloru
         assert!(l.to_bytes(Kind::Effect).is_err());
         let one = Look { effects: Effects { frame: Some(Frame::default()), ..Effects::default() }, ..l };
@@ -356,6 +369,7 @@ mod tests {
         let effects = Effects {
             frame: Some(Frame::default()),
             over: Some(crate::effect::Over { paper: Some(Paper::default()), frame: Some(Frame::default()), ..Default::default() }),
+            page: Some(crate::effect::Page { old, size: 0.6, ..Default::default() }),
             back: Some(crate::effect::Back { old, turn: -3.0, ..Default::default() }),
             ..Effects::default()
         };

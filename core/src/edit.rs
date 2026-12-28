@@ -88,7 +88,7 @@ impl Edit {
         let size = img.dimensions();
         img = self.tone(img, Some(&kit.luts), None);
         see(&img);
-        if self.effects.back.is_some() {
+        if self.effects.laid() {
             // znak jest na odbitce, więc obraca się i zmniejsza razem z nią
             return Ok(self.effects.lay(&self.signed(self.effects.sheet(&img, 1.0), size, kit)?, kit.card.as_deref()));
         }
@@ -107,7 +107,7 @@ impl Edit {
     /// Jak `apply` na gotowym kadrze, ale miejsca poza odbitką są przezroczyste.
     pub(crate) fn apply_clear(&self, img: RgbImage, kit: &Kit) -> Result<RgbaImage, String> {
         let sheet = self.sheet(img, kit)?;
-        Ok(if self.effects.back.is_none() { sheet } else { effect::solid(&self.effects.lay(&sheet, kit.card.as_deref())) })
+        Ok(if !self.effects.laid() { sheet } else { effect::solid(&self.effects.lay(&sheet, kit.card.as_deref())) })
     }
     /// Gotowa odbitka bez tła.
     pub(crate) fn sheet(&self, img: RgbImage, kit: &Kit) -> Result<RgbaImage, String> {
@@ -365,6 +365,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effect::caption::{Caption, Form};
     use crate::effect::{Back, BackKind, Frame, FrameKind, Grain};
 
     #[test]
@@ -408,7 +409,7 @@ mod tests {
         let effects = |frame: Option<FrameKind>| Effects {
             seed: 5,
             grain: Some(Grain::default()),
-            paper: Some(Default::default()),
+            paper: Some(crate::effect::Paper { kind: crate::effect::FoldKind::Both, ..Default::default() }),
             chips: Some(Default::default()),
             leak: Some(Default::default()),
             glow: Some(Default::default()),
@@ -419,6 +420,11 @@ mod tests {
         };
         // te same efekty jeszcze raz na wierzchu; poświatę drugiego poziomu sprawdzamy osobno
         let two = |a, b| Effects { over: Some(Effects { glow: None, ..effects(b) }.into()), ..effects(a) };
+        let page = Some(crate::effect::Page { old: Some(Default::default()), ..Default::default() });
+        let note = |form| {
+            let word = crate::effect::caption::Words::new;
+            Some(Caption { title: word("Santa Croce"), author: word("fot. Jan"), form, ..Caption::default() })
+        };
         let table = |turn| Some(Back { kind: BackKind::Notebook, turn, size: 0.7, old: Some(Default::default()), ..Back::default() });
         for e in [
             Edit::default(),
@@ -431,6 +437,10 @@ mod tests {
             Edit { light, effects: two(Some(FrameKind::Instant), None), ..Edit::default() },
             Edit { effects: two(None, Some(FrameKind::Deckle)), ..Edit::default() },
             Edit { effects: Effects { back: table(0.0), ..Effects::default() }, ..Edit::default() },
+            Edit { effects: Effects { caption: note(Form::Press), ..effects(Some(FrameKind::Print)) }, ..Edit::default() },
+            Edit { effects: Effects { ..two(None, None) }, ..Edit::default() },
+            Edit { effects: Effects { caption: note(Form::Etching), page, back: table(4.0), ..effects(None) }, ..Edit::default() },
+            Edit { effects: Effects { caption: note(Form::Press), page, ..two(Some(FrameKind::Print), None) }, ..Edit::default() },
             Edit { light, effects: Effects { back: table(-7.0), ..two(Some(FrameKind::Instant), Some(FrameKind::Print)) }, ..Edit::default() },
         ] {
             let whole = e.look(img.clone(), None, Some(&around), 1.0);

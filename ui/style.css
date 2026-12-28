@@ -450,13 +450,14 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 /* Style zdjęcia: te same kafelki co propozycje kadrów, a obrazki są w jednym pliku, jeden pod drugim. */
 #looks{position:relative;display:flex;gap:16px;padding:15px 18px 11px;border-radius:26px}
 #lookTiles{--tall:clamp(76px,13vh,190px);--least:78px;position:relative;flex:1;min-width:0;display:flex;align-items:flex-start;gap:12px;margin:-4px;padding:4px;overflow-x:auto;scrollbar-width:thin}
-#lookKinds{flex:none;display:grid;grid-template:1fr 1fr/repeat(2,95px);gap:7px;padding-bottom:4px}
+#lookKinds{flex:none;display:grid;grid-template:1fr 1fr/repeat(3,99px);gap:7px;padding-bottom:4px}
 #lookKinds button{position:relative;display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;border-radius:14px;background:rgba(255,255,255,.1);font-weight:700}
+@media(max-width:1240px){#lookKinds{grid-template:1fr 1fr/repeat(3,73px)}#lookKinds button{font-size:13px}#lookKinds svg{display:none}}
 #lookKinds button:hover:enabled{box-shadow:var(--hover)}#lookKinds [aria-pressed=true]{background:#fff;color:var(--ink)}
 #lookKinds button:focus-visible{outline:2px solid #fff;outline-offset:2px}#lookKinds svg{width:19px;height:19px}
 #lookKinds i{position:absolute;right:-5px;top:-5px;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:var(--keep);color:#0d2a1d;font-size:11px;font-style:normal;font-weight:800;line-height:19px;text-align:center}
 #lookTiles .cell{position:relative;flex:1 1 0;min-width:var(--least);max-width:calc(var(--q)*var(--tall))}
-#looks :is([data-look],[data-fx],[data-preset],[data-back]){display:block;width:100%;height:auto;padding:0;background:none;color:#dcdee2;font-size:13px;font-weight:600;text-align:left}
+#looks :is([data-look],[data-fx],[data-preset],[data-back],[data-page],[data-note]){display:block;width:100%;height:auto;padding:0;background:none;color:#dcdee2;font-size:13px;font-weight:600;text-align:left}
 #looks .shot{display:grid;place-items:center;aspect-ratio:var(--q);margin-bottom:8px;border-radius:12px;background:#26282e 0 0/100% auto no-repeat;box-shadow:0 0 0 1px rgba(255,255,255,.14)}
 #looks .add button{display:block;width:100%;height:auto;padding:0;background:none;color:#dcdee2;font-size:13px;font-weight:600;text-align:left}#looks .add .shot{background:rgba(255,255,255,.06)}#looks .add button:hover .shot{background:rgba(255,255,255,.14)}#looks .add svg{width:22px;height:22px}#looks .add button:focus-visible{outline:none}#looks .add button:focus-visible .shot{outline:2px solid #fff;outline-offset:3px}
 #looks .name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;margin-right:-10px;overflow:hidden;line-height:1.25;overflow-wrap:break-word}
@@ -496,7 +497,7 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 #looks.low .fold{padding-bottom:4px;border-radius:13px}#looks.low .fold .tab{height:25px}#looks.low .fold .tab button{height:22px;font-size:12px}
 #looks.low .grouped>.cell{padding-top:25px}
 #looks.low :is([data-forget],.tick){right:3px;top:3px;width:22px;height:22px}#looks.low .grouped>.cell [data-forget]{top:28px}
-#looks.low #lookKinds{gap:6px;align-content:center;grid-template:36px 36px/repeat(2,93px)}#looks.low #lookKinds button{min-height:0;border-radius:12px;font-size:13px}
+#looks.low #lookKinds{gap:6px;align-content:center;grid-template:36px 36px/repeat(3,96px)}#looks.low #lookKinds button{min-height:0;border-radius:12px;font-size:13px}@media(max-width:1240px){#looks.low #lookKinds{grid-template:36px 36px/repeat(3,72px)}}
 #looks.low #lookView{grid-template-columns:34px 34px;gap:6px}#looks.low #lookView button{width:34px;height:36px}
 #lookTiles [aria-pressed=true]{color:#fff;font-weight:800}#lookTiles [aria-pressed=true] .shot{box-shadow:0 0 0 3px #fff}
 #lookTiles button:focus-visible{outline:none}#lookTiles button:focus-visible .shot{outline:2px solid #fff;outline-offset:4px}
@@ -508,8 +509,9 @@ kbd{font:600 13px Manrope,"Segoe UI",sans-serif;opacity:.72}
 #looks .tick[aria-checked=true]{background:var(--keep);color:#0d2a1d;box-shadow:none}#looks .tick[aria-checked=true] svg{opacity:1}
 #lookTiles .tick:focus-visible{outline:2px solid #fff;outline-offset:2px}
 /* Ustawienia efektu i presetu. */
+.noteText input{width:100%;height:42px;padding:0 13px;border:0;border-radius:13px;background:rgba(255,255,255,.1);color:#fff;font:600 15px Manrope,sans-serif}.noteText input::placeholder{color:rgba(255,255,255,.45)}.noteText input:focus{outline:2px solid #fff;outline-offset:1px}
 #lookPanel,#fxAll{display:grid;gap:12px}#fxAll[inert]{opacity:.4}
-#light .fxOn{align-items:center;height:40px;padding:0 14px;border-radius:14px;background:rgba(255,255,255,.08);cursor:pointer}#light .twin:has(>#lightAuto[hidden]){grid-template-columns:1fr}
+#light .fxOn{align-items:center;height:40px;padding:0 14px;border-radius:14px;background:rgba(255,255,255,.08);cursor:pointer}#light .noteText{display:grid;gap:6px}#light .twin:has(>#lightAuto[hidden]){grid-template-columns:1fr}
 #light .modes.fit{grid-template-columns:repeat(auto-fit,minmax(98px,1fr))}#light .modes.fit .h{overflow:hidden;font-size:13px}#light .modes.fit [data-fxkind=emulsion]{grid-column:span 2}#light .modes.fit:has([data-fxkind=instant]){grid-template-columns:1fr 1fr}
 #light .only{display:grid}#light .only .soft{height:40px}
 .zero::-webkit-slider-runnable-track{background:#44464e!important}

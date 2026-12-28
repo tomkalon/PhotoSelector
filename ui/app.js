@@ -12,10 +12,12 @@ const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && 
 const FOLDERS = {
   lut: { list: [{ name: 'Ciepłe', ids: ['warm', 'retro'] }, { name: 'Naturalne', ids: ['film', 'negative', 'portrait', 'bold'] }, { name: 'Stonowane', ids: ['cool', 'faded', 'mono', 'plain', 'silver'] }], rest: false },
   fx: { list: [{ name: 'Klisza', ids: ['fx:grain', 'fx:leak', 'fx:glow', 'fx:dust'] }, { name: 'Papier i brzegi', ids: ['fx:paper', 'fx:stain', 'fx:chips', 'fx:frame'] }], rest: false },
+  page: { list: [], rest: false },
   back: { list: [], rest: false },
+  note: { list: [], rest: false },
   preset: { list: [{ name: 'Kolorowe', ids: ['preset:album', 'preset:instant', 'preset:slide', 'preset:portrait'] }, { name: 'Czarno-białe', ids: ['preset:drawer', 'preset:attic', 'preset:report'] }], rest: false },
 };
-const DEFAULTS = { folders: FOLDERS, side: 0, share: 2048, holes: 'jpg', met: 3, grouped: true, low: false, shelf: 'lut', order: { lut: [], fx: [], back: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+const DEFAULTS = { folders: FOLDERS, side: 0, share: 2048, holes: 'jpg', met: 3, grouped: true, low: false, shelf: 'lut', author: '', order: { lut: [], fx: [], page: [], note: [], back: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
 /** @type {SelectionState} */
 const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', kind: '', menu: false, ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
@@ -184,28 +186,30 @@ const cropShape = id => { const c = editOf(id)?.crop; return c ? c.w / c.h : 1; 
 const fullAspect = id => sizeOf(id) ? sizeOf(id).width / sizeOf(id).height : S.ratio[id] ? unframe(id, S.ratio[id]) / cropShape(id) : 1.5;
 const photoAspect = id => fullAspect(id) * cropShape(id);
 /** Szerokość ramki w poziomie i w pionie, w krótszych bokach zdjęcia o proporcjach `r`. Tak samo liczy ją silnik (`Effects::edges`). */
-function frameEdges(r, f) {
-  const w = f.width;
+function frameEdges(r, f, note = null) {
+  const w = f.width, [side, low] = noteEdges(note);
+  if (low || side) { if (f.kind !== 'film') { const m = Math.max(side, f.kind === 'print' ? .015 + .085 * w : f.kind === 'deckle' ? .035 + .075 * w : .035 + .05 * w); return [2 * m, m + Math.max(low, side, f.kind === 'instant' ? (.035 + .05 * w) * 3.6 : m)]; } }
   if (f.kind === 'print' || f.kind === 'deckle') { const m = 2 * (f.kind === 'print' ? .015 + .085 * w : .035 + .075 * w); return [m, m]; }
   if (f.kind === 'instant') { const m = .035 + .05 * w; return [2 * m, 4.6 * m]; }
   const m = 2 * (.075 + .07 * w);
   return r < 1 ? [m, 0] : [0, m];
 }
-/** Ile razy ramki i tło poszerzają i podwyższają zdjęcie o proporcjach `r`. Tak samo liczy silnik (`Effects::size`). */
+/** Ile razy ramki, papier i tło poszerzają i podwyższają zdjęcie o proporcjach `r`. Tak samo liczy silnik (`Effects::size`). */
 function frameGrow(r, effects) {
   let w = r, h = 1;
-  for (const f of [effects?.frame, effects?.over?.frame]) if (f) { const [a, b] = frameEdges(w / h, f), s = Math.min(w, h); w += a * s; h += b * s; }
-  if (effects?.back) { const q = { square: 1, portrait: .8 }[effects.back.shape] ?? w / h, long = Math.max(w, h); [w, h] = q >= 1 ? [long, long / q] : [long * q, long]; }
+  const all = [effects?.frame, effects?.over?.frame], last = all[1] ? 1 : 0;
+  all.forEach((f, i) => { if (f) { const [a, b] = frameEdges(w / h, f, i === last && !effects.page ? effects.caption : null), s = Math.min(w, h); w += a * s; h += b * s; } });
+  for (const e of [effects?.page, effects?.back]) if (e) { const q = { square: 1, portrait: .8 }[e.shape] ?? w / h, long = Math.max(w, h); [w, h] = q >= 1 ? [long, long / q] : [long * q, long]; }
   return [w / r, h];
 }
 const grown = (r, effects) => { const [x, y] = frameGrow(r, effects); return r * x / y; };
 /** Czy efekty dokładają coś dookoła zdjęcia. */
-const framed = effects => !!(effects?.frame || effects?.over?.frame || effects?.back);
+const framed = effects => !!(effects?.frame || effects?.over?.frame || effects?.page || effects?.back);
 /** Proporcje zdjęcia z proporcji zmierzonych razem z ramką. Kartka o stałym kształcie ich nie zdradza. */
 function unframe(id, q) {
   const effects = editOf(id)?.effects;
   if (!framed(effects)) return q;
-  if (['square', 'portrait'].includes(effects.back?.shape)) return 1.5;
+  if ([effects.page, effects.back].some(e => ['square', 'portrait'].includes(e?.shape))) return 1.5;
   let [low, high] = grown(1, effects) <= q ? [1, 20] : [.05, .9999];
   for (let i = 0; i < 40; i++) { const mid = Math.sqrt(low * high); if (grown(mid, effects) < q) low = mid; else high = mid; }
   return low;
