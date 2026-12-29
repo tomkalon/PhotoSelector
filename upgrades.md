@@ -2,6 +2,47 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.14.0
+
+### Korekta na RAW-ie
+
+Gdy w JPG brakuje szczegółów, a obok jest RAW, przełącz się na niego pod zdjęciem. Zaczynasz od czystego RAW-a albo od kolorów z aparatu, a „Obok siebie” porównuje go z JPG. RAW ma własne LUT-y, a jego plik się nie zmienia.
+
+![Korekta na RAW-ie](upgrades/0.14.0/raw.webp)
+
+### Nowe presety: Natura
+
+Trzy presety na zieleń i ciepłe światło: „Po deszczu”, „Letnia łąka” i „Ostatnie słońce”.
+
+| Przed | Po deszczu |
+| --- | --- |
+| ![Przed](upgrades/0.14.0/natura-przed.webp) | ![Po deszczu](upgrades/0.14.0/natura-las.webp) |
+
+### Nowe presety: Street
+
+Dwa presety na miasto. Wcześniejsze presety są teraz w folderze „Retro”.
+
+| Dworzec | Targ w słońcu |
+| --- | --- |
+| ![Dworzec](upgrades/0.14.0/street-rdza.webp) | ![Targ w słońcu](upgrades/0.14.0/street-poludnie.webp) |
+
+### Zapis jako plik
+
+Przycisk z dyskietką nad zdjęciem (klawisz D) zapisuje je jako JPG, PNG albo WebP, z poprawkami i znakiem wodnym. Program pamięta ostatni folder.
+
+![Zapis jako plik](upgrades/0.14.0/dyskietka.webp)
+
+### Recipe z aparatu
+
+Panel informacji pokazuje ustawienia zdjęcia z Fuji, na przykład symulację filmu i ziarno.
+
+![Recipe z aparatu](upgrades/0.14.0/recipe.webp)
+
+### Znak wodny w Korekcie
+
+Podgląd Światła, Koloru i Efektów pokazuje teraz znak wodny, tak jak zapisany plik.
+
+
 ## 0.13.4
 
 ### Papier z bliska

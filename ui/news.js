@@ -4,12 +4,14 @@
  * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
-  version: '0.13.4',
+  version: '0.14.0',
   items: [
-    { title: 'Papier z bliska', text: 'Włókna i drzazgi wyglądają jak prawdziwe. Brzeg wydrukowanego zdjęcia jest miękki, a papier widać też na nim samym.', pics: [['brzeg-przed', 'Przed'], ['brzeg-po', 'Teraz']] },
-    { title: 'Nadruk albo odbitka', text: 'Bez ramki zdjęcie jest wydrukowane na papierze. Z ramką leży na nim i rzuca cień.', pics: [['nadruk', 'Bez ramki'], ['odbitka', 'Z ramką']] },
-    { title: 'Własny krój podpisu', text: 'Enter zaczyna nowy wiersz, a przyciski przy polu dają pogrubienie, kursywę i trzy wielkości liter, także w zaznaczeniu. Nowy suwak zmienia odstęp między wierszami.', pics: [['podpis-przed', 'Przed'], ['podpis-po', 'Teraz']] },
-    { title: 'Szybsza biblioteka', text: 'Nowe JPG z aparatu Fuji widać prawie od razu, bo program zaczyna od podglądu zapisanego przez aparat. Dokładne miniatury robi w tle.', pics: [] },
+    { title: 'Korekta na RAW-ie', text: 'Gdy w JPG brakuje szczegółów, a obok jest RAW, przełącz się na niego pod zdjęciem. Zaczynasz od czystego RAW-a albo od kolorów z aparatu, a „Obok siebie” porównuje go z JPG. RAW ma własne LUT-y, a jego plik się nie zmienia.', pics: [['raw', '']] },
+    { title: 'Nowe presety: Natura', text: 'Trzy presety na zieleń i ciepłe światło: „Po deszczu”, „Letnia łąka” i „Ostatnie słońce”.', pics: [['natura-przed', 'Przed'], ['natura-las', 'Po deszczu']] },
+    { title: 'Nowe presety: Street', text: 'Dwa presety na miasto. Wcześniejsze presety są teraz w folderze „Retro”.', pics: [['street-rdza', 'Dworzec'], ['street-poludnie', 'Targ w słońcu']] },
+    { title: 'Zapis jako plik', text: 'Przycisk z dyskietką nad zdjęciem (klawisz D) zapisuje je jako JPG, PNG albo WebP, z poprawkami i znakiem wodnym. Program pamięta ostatni folder.', pics: [['dyskietka', '']] },
+    { title: 'Recipe z aparatu', text: 'Panel informacji pokazuje ustawienia zdjęcia z Fuji, na przykład symulację filmu i ziarno.', pics: [['recipe', '']] },
+    { title: 'Znak wodny w Korekcie', text: 'Podgląd Światła, Koloru i Efektów pokazuje teraz znak wodny, tak jak zapisany plik.', pics: [] },
   ],
 
 };

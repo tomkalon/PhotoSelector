@@ -9,7 +9,7 @@ const fs = require('node:fs');
 
 /** Foldery w pasku kafelków: zwijanie, przeciąganie, okno folderu, cofnięcie usunięcia i pamięć. */
 async function onTheWeb(page, { key, text, calls, slide }) {
-  const shot = async name => { if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: `target/${name}.png` }); };
+  const shot = async name => { if (process.env.PHOTOSELECTOR_SCREENSHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: `target/${name}.png` }); } };
   await key('b'); await page.click('[data-kind=fx]');
   // plamy: rodzaj i trzy suwaki, a siła presetu osłabia je bez zmiany ich liczby
   await page.click('[data-fx="fx:stain"]'); await page.click('[data-fxkind=water]'); await slide('fx-power', .8);
@@ -819,7 +819,7 @@ async function bench(browser) {
 async function raws(browser) {
   const { page, errors, open, key, text, calls, slide } = await bench(browser);
   await page.setViewportSize({ width: 1440, height: 900 });
-  const shot = async name => { if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: `target/${name}.png` }); };
+  const shot = async name => { if (process.env.PHOTOSELECTOR_SCREENSHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: `target/${name}.png` }); } };
   const still = () => page.waitForFunction(() => L && !L.busy && !L.again && !L.wait && !L.cutting), last = async m => { await still(); return (await calls(m)).at(-1); };
   const modes = () => page.locator('#rawBar [aria-pressed=true]').evaluateAll(b => b.filter(x => x.offsetParent).map(x => x.textContent)), row = () => page.locator('#lookTiles [data-look]').evaluateAll(b => b.map(x => x.dataset.look));
   const RAW = { recipe: true, denoise: .5, sharp: .5 };
@@ -2086,7 +2086,7 @@ async function recipes(browser) {
   await open();
   const at = (f, x) => page.evaluate(f, x), key = k => page.keyboard.press(k), text = s => page.locator(s).textContent(), last = m => at(m => window.calls.filter(c => c.method === m).at(-1)?.args, m);
   const show = async id => { await at(id => { S.view = 'one'; S.cur = id; render(); }, id); }, now = () => at(() => [L.v.exposure, L.c.style, Object.keys(L.fx).filter(k => L.fx[k].on).join()]);
-  const shot = async name => { if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: `target/${name}.png` }); };
+  const shot = async name => { if (process.env.PHOTOSELECTOR_SCREENSHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: `target/${name}.png` }); } };
   // znaczek tylko wtedy, gdy jest od czego dalej zmieniać
   await show(1); await page.waitForSelector('.tag.again'); await shot('kopia');
   await show(2); await page.waitForFunction(() => S.recipes.get(2)); assert.equal(await page.locator('.tag.again').count(), 0);
