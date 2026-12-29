@@ -11,19 +11,21 @@ use std::path::Path;
 #[serde(rename_all = "lowercase")]
 pub enum Format {
     Webp,
+    /// WebP do zachowania, w najlepszej jakości.
+    Fine,
     Png,
 }
 impl Format {
     pub fn ext(self) -> &'static str {
         match self {
-            Self::Webp => "webp",
+            Self::Webp | Self::Fine => "webp",
             Self::Png => "png",
         }
     }
     /// Największy dłuższy bok pliku. Zero w `side` oznacza pełny rozmiar.
     pub(crate) fn most(self, side: u32) -> u32 {
         let most = if side == 0 { u32::MAX } else { side.max(64) };
-        if self == Self::Webp { most.min(MOST) } else { most }
+        if self == Self::Png { most } else { most.min(MOST) }
     }
 }
 /// Dłuższy bok razem z ramką. WebP nie może mieć więcej.
@@ -31,12 +33,13 @@ pub const MOST: u32 = 16_383;
 const QUALITY: f32 = 90.0;
 
 /// Zdjęcie z poprawką jako zwykły JPG. Bez zmian i w pełnym rozmiarze to dokładnie ten sam plik.
-pub fn jpg(edit: &Edit, path: &Path, kit: &Kit, side: u32) -> Result<Vec<u8>, String> {
+/// `quality` do 100: 92 na stronę, bo różnicy nie widać, a plik jest kilka razy mniejszy.
+pub fn jpg(edit: &Edit, path: &Path, kit: &Kit, side: u32, quality: u8) -> Result<Vec<u8>, String> {
     if !meta::is_jpg(path) || !edit.valid() {
         return Err("Nieprawidłowe ustawienia korekty".into());
     }
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let (img, icc) = analyze::upright(&bytes)?;
+    let (img, icc) = edit.start(&bytes, path, kit)?;
     let most = if side == 0 { u32::MAX } else { side.max(64) };
     if edit.is_plain() && img.width().max(img.height()) <= most {
         return Ok(bytes);
@@ -48,8 +51,7 @@ pub fn jpg(edit: &Edit, path: &Path, kit: &Kit, side: u32) -> Result<Vec<u8>, St
     let whole = Edit { crop: None, ..edit.clone() };
     let img = whole.apply(whole.fitted(img, most)?, kit)?;
     let exif = meta::exif_for_copy(&bytes, img.width(), img.height());
-    // 92 jak w plikach na stronę: różnicy nie widać, a plik jest kilka razy mniejszy
-    let mut out = analyze::encode_fast(&img, icc.as_deref(), exif.as_deref(), 92, false)?;
+    let mut out = analyze::encode_fast(&img, icc.as_deref(), exif.as_deref(), quality, false)?;
     // bez tej wiadomości taki plik, wrzucony z powrotem do sesji, wyglądałby na zdjęcie bez znaku
     if edit.sign.is_some() || meta::read(path).is_ok_and(|m| m.signed) {
         meta::note_sign(&mut out);
@@ -84,7 +86,7 @@ impl Edit {
         if !self.valid() {
             return Err("Nieprawidłowe ustawienia korekty".into());
         }
-        let (img, icc) = self.clear(analyze::upright(&std::fs::read(path).map_err(|e| e.to_string())?)?, kit, format.most(side))?;
+        let (img, icc) = self.clear(self.start(&std::fs::read(path).map_err(|e| e.to_string())?, path, kit)?, kit, format.most(side))?;
         format.pack(&img, icc)
     }
     /// Zdjęcie z poprawką, najwyżej tak duże jak `most` i przezroczyste poza odbitką.
@@ -136,17 +138,22 @@ pub(crate) fn png(img: &RgbaImage, icc: Option<Vec<u8>>) -> Result<Vec<u8>, Stri
 }
 
 pub(crate) fn webp_quick(img: &RgbaImage) -> Result<Vec<u8>, String> {
-    webp_at(img, None, 0)
+    webp_at(img, None, 0, QUALITY)
 }
 pub(crate) fn webp(img: &RgbaImage, icc: Option<&[u8]>) -> Result<Vec<u8>, String> {
-    webp_at(img, icc, 4)
+    webp_at(img, icc, 4, QUALITY)
+}
+pub(crate) fn webp_fine(img: &RgbaImage, icc: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    webp_at(img, icc, 4, 97.0)
 }
 /// `method` od 0 do 6: im więcej, tym wolniej i tym mniejszy plik.
-fn webp_at(img: &RgbaImage, icc: Option<&[u8]>, method: i32) -> Result<Vec<u8>, String> {
+fn webp_at(img: &RgbaImage, icc: Option<&[u8]>, method: i32, quality: f32) -> Result<Vec<u8>, String> {
     let (w, h) = img.dimensions();
     let bad = |e: String| format!("Nie udało się zapisać WebP: {e}");
     let mut c = webp::WebPConfig::new().map_err(|()| bad("nieznana wersja biblioteki".into()))?;
-    c.quality = QUALITY;
+    c.quality = quality;
+    // dokładniejsze kolory na ostrych krawędziach
+    c.use_sharp_yuv = i32::from(quality > QUALITY);
     c.method = method;
     c.alpha_quality = 100;
     c.thread_level = 1;
@@ -267,14 +274,14 @@ mod tests {
         let (none, signed) = (Edit::default(), Edit { sign: Some(sign), ..Edit::default() });
         let bright = Edit { light: crate::light::Light { exposure: 0.5, ..Default::default() }, ..Edit::default() };
         // znak czeka w ustawieniach
-        assert!(has(jpg(&signed, &path, &kit, 0).unwrap()) && has(jpg(&signed, &path, &kit, 300).unwrap()));
-        assert!(!has(jpg(&none, &path, &kit, 300).unwrap()) && !has(jpg(&bright, &path, &kit, 0).unwrap()));
+        assert!(has(jpg(&signed, &path, &kit, 0, 92).unwrap()) && has(jpg(&signed, &path, &kit, 300, 92).unwrap()));
+        assert!(!has(jpg(&none, &path, &kit, 300, 92).unwrap()) && !has(jpg(&bright, &path, &kit, 0, 92).unwrap()));
         // znak jest już w pliku: bez zmian, zmniejszony i poprawiony
         let mut data = std::fs::read(&path).unwrap();
         meta::note_sign(&mut data);
         std::fs::write(&path, data).unwrap();
         for (e, side) in [(&none, 0), (&none, 300), (&bright, 0), (&bright, 300)] {
-            assert!(has(jpg(e, &path, &kit, side).unwrap()), "{side}");
+            assert!(has(jpg(e, &path, &kit, side, 92).unwrap()), "{side}");
         }
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }

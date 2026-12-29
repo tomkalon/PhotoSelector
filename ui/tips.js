@@ -1,6 +1,10 @@
 'use strict';
 /** Znaki zapytania z objaśnieniem w dymku. Dymek jest jeden i stoi nad wszystkim, także nad otwartym okienkiem. */
 const ABOUT = {
+  save: ['Trzy sposoby zapisu', '„Zapisz” pamięta Twoje suwaki przy zdjęciu. Plik się nie zmienia, więc możesz je potem poprawić.\n„Zapisz kopię”, a przy RAW-ie „Zapisz jako JPG”, tworzy nowy plik.\n„Nadpisz JPG” podmienia zdjęcie. Oryginał zostaje schowany i da się go przywrócić.'],
+  highlights: ['Światła', 'Co mają robić jasne miejsca, na przykład niebo, gdy ruszasz ekspozycją.\nZwykłe: jaśnieją i ciemnieją razem ze zdjęciem.\nZostaw: zostają takie, jak były.\nAuto: program pilnuje, żeby się nie przepaliły.\nRęcznie: ustawiasz je osobnym suwakiem.'],
+  shadows: ['Cienie', 'Co mają robić ciemne miejsca, gdy ruszasz ekspozycją.\nZwykłe: zmieniają się razem ze zdjęciem.\nZostaw: zostają takie, jak były.\nAuto: program wydobywa z nich szczegóły.\nRęcznie: ustawiasz je osobnym suwakiem.'],
+  saveCrop: ['Zapis kadru', '„Zapisz” pamięta kadr przy zdjęciu. Plik na dysku się nie zmienia, więc możesz go potem poprawić. „Zapisz od razu kopię” tworzy nowy plik obok oryginału.'],
   rate: ['Oceń z AI', 'AI ogląda każde zdjęcie i pisze, co w nim działa, jaka jest technika i co poprawić. Na końcu radzi, nad czym popracować. Zdjęcia zostają bez zmian.'],
   pick: ['Wybierz na sociale z AI', 'Podajesz temat wpisu, a AI wybiera pasujące zdjęcia i układa je w kolejności. Potem je skopiujesz albo złożysz w kolaż. Program niczego nie publikuje.'],
   rework: ['Przerób z AI', 'AI dobiera styl, światło i kadr, na przykład jednolite retro. Najpierw oglądasz propozycje, a wybrane program zapisuje jako kopie w nowym folderze.'],

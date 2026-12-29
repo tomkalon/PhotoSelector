@@ -377,7 +377,7 @@ fn prepare(app: &App, o: Order) -> Result<String, String> {
 }
 /// Mała kopia bez EXIF, więc także bez miejsca wykonania zdjęcia.
 fn small(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let img = collage::photo(bytes, &Edit::default(), None, &Kit::default(), ai::SIDE)?;
+    let img = collage::photo((Path::new(""), bytes), &Edit::default(), None, &Kit::default(), ai::SIDE)?;
     let flat = RgbImage::from_fn(img.width(), img.height(), |x, y| {
         let p = img.get_pixel(x, y).0;
         photoselector_core::Rgb([p[0], p[1], p[2]])

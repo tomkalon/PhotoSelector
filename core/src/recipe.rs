@@ -288,13 +288,14 @@ impl Format {
     pub fn quick(self, img: &RgbaImage) -> Result<Vec<u8>, String> {
         match self {
             Self::Png => crate::export::png(img, None),
-            Self::Webp => crate::export::webp_quick(img),
+            Self::Webp | Self::Fine => crate::export::webp_quick(img),
         }
     }
     pub(crate) fn pack(self, img: &RgbaImage, icc: Option<Vec<u8>>) -> Result<Ready, String> {
         let data = match self {
             Self::Png => crate::export::png(img, icc)?,
             Self::Webp => crate::export::webp(img, icc.as_deref())?,
+            Self::Fine => crate::export::webp_fine(img, icc.as_deref())?,
         };
         Ok(Ready { data, size: img.dimensions() })
     }

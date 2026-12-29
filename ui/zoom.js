@@ -30,7 +30,9 @@ function drawZoom() {
   Object.assign(img.style, box(left, top, w, h));
   if (!part) return;
   if (exact.src !== part.src) exact.src = part.src;
-  Object.assign(exact.style, box(left + part.box[0] * k, top + part.box[1] * k, part.box[2] * k, part.box[3] * k));
+  // RAW bywa większy niż JPG, z którym się go porównuje
+  const [sx, sy] = [w / part.all[0], h / part.all[1]];
+  Object.assign(exact.style, box(left + part.box[0] * sx, top + part.box[1] * sy, part.box[2] * sx, part.box[3] * sy));
 }
 /** Czy ten wycinek pokazuje już wszystko, co widać, z obecnymi ustawieniami. */
 function covers(part, now) {
@@ -47,12 +49,12 @@ async function viewPart() {
   mine.cutting = true;
   do {
     mine.cutAgain = false;
-    const z = mine.zoom, slot = mine.hold ? 'bare' : 'edit', quick = !!mine.quick && !mine.hold, { color, effects } = looked(), now = JSON.stringify([mine.v, color, effects]);
+    const z = mine.zoom, slot = mine.hold ? 'bare' : 'edit', quick = !!mine.quick && !mine.hold, { color, effects } = looked(), now = JSON.stringify([mine.v, color, effects, mine.raw]);
     mine.quick = false;
     if (covers(mine.parts[slot], now) && !mine.parts[slot].quick) break;
     const area = $('lightArea'), size = [area.clientWidth, area.clientHeight].map(v => Math.min(8192, Math.max(1, Math.ceil(v * devicePixelRatio / z.k * (quick ? 1 : 1.3)))));
     try {
-      const b = await invoke('light_part', { turn: S.turn, id: mine.id, light: { ...mine.v }, color, effects: effects ?? null, at: [z.x, z.y], size, bare: slot === 'bare', quick });
+      const b = await invoke('light_part', { turn: S.turn, id: mine.id, raw: mine.raw, light: { ...mine.v }, color, effects: effects ?? null, sign: signNow(), at: [z.x, z.y], size, bare: slot === 'bare', quick });
       const n = [...new Uint32Array(b, 0, 6)], src = URL.createObjectURL(new Blob([new Uint8Array(b, 24)], { type: 'image/jpeg' })), img = new Image();
       img.src = src; await img.decode().catch(() => {});
       if (L !== mine || !mine.zoom) { URL.revokeObjectURL(src); break; }
@@ -85,18 +87,18 @@ function spotAt(cx, cy) {
 }
 /** `k`: 0 to całe zdjęcie. Miejsce pod kursorem zostaje pod kursorem. */
 function zoomTo(k, cx, cy) {
-  if (!k) { L.zoom = null; dropParts(); drawZoom(); return previewLight(); }
+  if (!k) { L.zoom = null; dropParts(); drawZoom(); drawPair(); return previewLight(); }
   if (L.zoom?.k === k) return;
   const r = $('lightArea').getBoundingClientRect(), [x, y, dx, dy] = spotAt(cx ?? r.left + r.width / 2, cy ?? r.top + r.height / 2), [W, H] = bigSize(), d = devicePixelRatio / k;
   L.zoom = { k, x: x - dx * d / W, y: y - dy * d / H };
   L.zoomed = true;
-  drawZoom(); viewPart();
+  drawZoom(); drawPair(); viewPart();
 }
 const zoomKey = () => zoomTo(L.zoom ? 0 : ZOOMS[0]);
 
 $('lightZoom').addEventListener('click', e => { const b = e.target.closest('button'); if (b && L && !L.wait) zoomTo(+b.dataset.scale); });
 $('lightArea').addEventListener('pointerdown', e => {
-  if (!L || e.button || e.target.closest('button,.panel')) return;
+  if (!L || e.button || e.target.closest('button,.panel,#rawBar')) return;
   const mine = L, area = $('lightArea'), from = [e.clientX, e.clientY];
   let last = from, moved = false, wait = 0;
   area.setPointerCapture(e.pointerId);

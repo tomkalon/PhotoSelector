@@ -16,6 +16,12 @@ use std::sync::{Arc, Mutex};
 /// Style wbudowane, w kolejności na pasku. Pusty napis to zdjęcie bez stylu.
 pub const STYLES: [&str; 16] =
     ["warm", "retro", "film", "negative", "portrait", "bold", "forest", "meadow", "golden", "rust", "noon", "cool", "faded", "mono", "plain", "silver"];
+/// Style do RAW-ów, na osobnej liście: RAW jest bardziej szary niż JPG, więc potrzebuje innych liczb.
+pub const RAWS: [&str; 2] = ["raw:asphalt", "raw:plaster"];
+/// Czy to styl wbudowany.
+pub fn built_in(style: &str) -> bool {
+    STYLES.contains(&style) || RAWS.contains(&style)
+}
 /// Początek nazwy stylu z pliku wczytanego przez użytkownika.
 pub const OWN: &str = "lut:";
 /// Tyle kroków w każdą stronę mają przesunięcia czerwieni i błękitu.
@@ -533,7 +539,7 @@ impl Luts {
     pub fn one(&self, style: &str) -> Result<Option<Arc<Cube>>, String> {
         match style.strip_prefix(OWN) {
             Some(name) => self.get(name).map(Some),
-            None if style.is_empty() || STYLES.contains(&style) => Ok(None),
+            None if style.is_empty() || built_in(style) => Ok(None),
             None => Err("Nieznany styl".into()),
         }
     }
@@ -704,7 +710,7 @@ mod tests {
     #[test]
     fn styles_look_different_and_never_break_a_gradient() {
         let mut seen: Vec<RgbImage> = vec![wheel()];
-        for id in STYLES {
+        for id in STYLES.into_iter().chain(RAWS) {
             let out = done(&Color { style: id.into(), ..Color::default() }, None);
             assert!(seen.iter().all(|o| *o != out), "{id}");
             assert!(gray(&out).windows(2).all(|w| (0..3).all(|i| w[0][i] <= w[1][i] && w[1][i] - w[0][i] < 6)), "{id}");

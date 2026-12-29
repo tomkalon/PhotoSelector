@@ -628,7 +628,7 @@ async function covers(page, { at, calls, key, shot }) {
   await at(id => enter(session(id)), id);
   await page.waitForSelector('#stage .tools');
   await page.waitForTimeout(200);
-  assert.deepEqual(await at(() => [...document.querySelectorAll('#stage .tools .h')].map(b => b.offsetWidth)), Array(9).fill(44));
+  assert.deepEqual(await at(() => [...document.querySelectorAll('#stage .tools .h')].map(b => b.offsetWidth)), Array(10).fill(44));
   await key('o');
   assert.equal((await calls('session_cover')).at(-1).on, true);
   assert.match(await page.textContent('#message'), /okładką tej sesji/);
@@ -1150,7 +1150,7 @@ async function collage(browser) {
   assert.deepEqual(await at(() => [KS.to, KS.kind]), ['desktop', 'png']);
   await page.click('[data-to=session]');
   assert.match(await text('#kolText'), /tło będzie białe/);
-  assert.ok(await page.locator('[data-kind=png]').isDisabled());
+  assert.ok(await page.locator('#kolKind [data-kind=png]').isDisabled());
   await shot('kolaz-zapis');
   await page.click('[data-to=other]');
   assert.ok(await page.locator('#kolGo').isDisabled());

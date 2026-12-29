@@ -20,7 +20,7 @@ pub struct Light {
 
 impl Light {
     pub fn valid(&self) -> bool {
-        self.exposure.abs() <= 2.0 && [self.highlights, self.shadows].iter().all(|v| v.abs() <= 1.0)
+        self.exposure.abs() <= 3.0 && [self.highlights, self.shadows].iter().all(|v| v.abs() <= 1.0)
     }
 }
 
@@ -226,6 +226,22 @@ impl Around {
         let b: Vec<f32> = mean.iter().zip(&a).map(|(m, a)| m * (1.0 - a)).collect();
         let (a, b) = rayon::join(|| blur(&a, w, h, r), || blur(&b, w, h, r));
         Self { w, h, ab: a.into_iter().zip(b).map(|(a, b)| [a, b]).collect() }
+    }
+    /// Współczynniki dla kolejnych punktów wiersza `y` w obrazie `w` × `h`.
+    pub(crate) fn row(&self, y: usize, (w, h): (usize, usize)) -> Vec<[f32; 2]> {
+        let at = |i: usize, n: usize, max: usize| {
+            let p = ((i as f32 + 0.5) * max as f32 / n as f32 - 0.5).clamp(0.0, (max - 1) as f32);
+            (p as usize, (p as usize + 1).min(max - 1), p.fract())
+        };
+        let mix = |a: [f32; 2], b: [f32; 2], k: f32| [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+        let (y0, y1, ky) = at(y, h, self.h);
+        let line: Vec<[f32; 2]> = (0..self.w).map(|x| mix(self.ab[y0 * self.w + x], self.ab[y1 * self.w + x], ky)).collect();
+        (0..w)
+            .map(|x| {
+                let (x0, x1, k) = at(x, w, self.w);
+                mix(line[x0], line[x1], k)
+            })
+            .collect()
     }
 }
 

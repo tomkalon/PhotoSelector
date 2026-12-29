@@ -5,7 +5,7 @@ use photoselector_core::{
     color::{Color, Cubes},
     edit::{Edit, Kit},
     effect::{Effects, Over},
-    export::Format,
+    export::{Format, Ready},
     light::Light,
     lock,
     pattern::{self, Look, Measure, Parts},
@@ -89,17 +89,24 @@ pub fn of(app: &App, turn: u64, id: usize) -> Option<Edit> {
     lock(&app.project).as_ref().filter(|_| app.turn.load(Ordering::SeqCst) == turn)?.edits.get(&id).cloned()
 }
 
-/// Style, znak wodny i własne tło z poprawki.
+/// Style, znak wodny, własne tło i RAW z poprawki.
 pub fn kit(app: &App, e: &Edit) -> Result<Kit, String> {
     Ok(Kit {
+        raw: e.raw.map(|_| crate::raw::find(app)),
         luts: app.luts.of(&e.color)?,
         sign: e.sign.as_ref().map(|s| app.signs.get(&s.name, s.back)).transpose()?,
         card: e.effects.card().map(|id| app.cards.get(id)).transpose()?,
     })
 }
 
-/// Gotowy obraz z poprawką. `full`: w jakości zapisu, do oglądania w skali 100%.
-pub fn show(app: &App, bytes: &[u8], mut e: Edit, full: bool) -> Result<Vec<u8>, String> {
+/// To samo do podglądu na żywo: usunięty znak nie może go zabrać, a o braku powie dopiero zapis.
+pub fn live_kit(app: &App, e: &Edit) -> Result<Kit, String> {
+    let sign = e.sign.as_ref().and_then(|s| app.signs.get(&s.name, s.back).ok());
+    Ok(Kit { sign, ..kit(app, &Edit { sign: None, ..e.clone() })? })
+}
+
+/// Gotowy obraz z poprawką. `bytes` to zdjęcie `path` w dowolnym rozmiarze. `full`: w jakości zapisu, do oglądania w skali 100%.
+pub fn show(app: &App, (path, bytes): (&Path, &[u8]), mut e: Edit, full: bool) -> Result<Vec<u8>, String> {
     // usunięty styl albo znak nie może zabrać podglądu; o braku powie dopiero zapis
     let some = |style: &mut String| {
         app.luts.one(style).unwrap_or_else(|_| {
@@ -111,8 +118,9 @@ pub fn show(app: &App, bytes: &[u8], mut e: Edit, full: bool) -> Result<Vec<u8>,
         luts: Cubes(e.color.styles_mut().map(some).collect()),
         sign: e.sign.as_ref().and_then(|s| app.signs.get(&s.name, s.back).ok()),
         card: e.effects.card().and_then(|id| app.cards.get(id).ok()),
+        raw: None,
     };
-    let (img, icc) = analyze::upright(bytes)?;
+    let (img, icc) = crate::raw::base(app, path, bytes, &mut e, full)?;
     let img = e.apply(img, &kit)?;
     if full { analyze::encode_copy(&img, icc.as_deref(), None) } else { analyze::encode_live(&img, icc.as_deref()) }
 }
@@ -148,30 +156,40 @@ pub fn source(app: &App, root: &Path, file: &FileRef, edit: &Edit) -> Result<Pat
 pub fn export(turn: u64, id: usize, edit: Edit, format: Format, side: u32, app: Shared, window: tauri::AppHandle) -> Result<Option<Exported>, String> {
     let (root, file) = jpg(&app, turn, id)?;
     let path = root.join(&file.rel);
-    let kit = kit(&app, &edit)?;
     let ext = format.ext();
-    // zły zapis folderu nie może zatrzymać zapisu zdjęcia
-    let last = app.store.read_file::<Web>(WEB).ok().flatten().map(|w| w.dir).filter(|d| d.is_dir());
-    let mut dialog = rfd::FileDialog::new().set_title("Zapisz plik na stronę").add_filter(format!("Obraz {} (.{ext})", ext.to_uppercase()), &[ext]);
-    if let Some(d) = last.or_else(|| window.path().desktop_dir().ok()) {
-        dialog = dialog.set_directory(d);
-    }
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
-    let Some(to) = dialog.set_file_name(format!("{name}.{ext}")).save_file() else { return Ok(None) };
-    let to = with_ext(to, ext)?;
-    let ready = match app.recipe(&root, &file) {
-        // kopia nie ma już przezroczystych miejsc, ale jej przepis wie, gdzie były
-        Some(r) if !edit.origin => r.export(&edit, &path, &kit, format, side)?,
-        _ => edit.export(&source(&app, &root, &file, &edit)?, &kit, format, side)?,
-    };
+    let Some(to) = pick(&app, window.path().desktop_dir().ok(), "Zapisz plik na stronę", &name, ext)? else { return Ok(None) };
+    let ready = web(&app, &root, &file, &edit, format, side)?;
     ready.save(&to)?;
     log::write("ZAPIS", &format!("{} na stronę: {}", file.rel, to.display()));
+    let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    saved(&app, to);
+    Ok(Some(Exported { name, bytes: ready.data.len(), size: ready.size }))
+}
+/// Pyta w oknie Windows, gdzie zapisać plik. Zaczyna od folderu, w którym zapisano ostatni.
+pub fn pick(app: &App, desktop: Option<PathBuf>, title: &str, name: &str, ext: &str) -> Result<Option<PathBuf>, String> {
+    // zły zapis folderu nie może zatrzymać zapisu zdjęcia
+    let last = app.store.read_file::<Web>(WEB).ok().flatten().map(|w| w.dir).filter(|d| d.is_dir());
+    let mut dialog = rfd::FileDialog::new().set_title(title).add_filter(format!("Obraz {} (.{ext})", ext.to_uppercase()), &[ext]);
+    if let Some(d) = last.or(desktop) {
+        dialog = dialog.set_directory(d);
+    }
+    dialog.set_file_name(format!("{name}.{ext}")).save_file().map(|to| with_ext(to, ext)).transpose()
+}
+fn web(app: &App, root: &Path, file: &FileRef, edit: &Edit, format: Format, side: u32) -> Result<Ready, String> {
+    let kit = kit(app, edit)?;
+    match app.recipe(root, file) {
+        // kopia nie ma już przezroczystych miejsc, ale jej przepis wie, gdzie były
+        Some(r) if !edit.origin => r.export(edit, &root.join(&file.rel), &kit, format, side),
+        _ => edit.export(&source(app, root, file, edit)?, &kit, format, side),
+    }
+}
+/// Zapamiętuje folder na następny raz, a plik do „Pokaż”.
+pub fn saved(app: &App, to: PathBuf) {
     if let Some(dir) = to.parent() {
         let _ = app.store.save_file(WEB, &Web { dir: dir.into() }, false);
     }
-    let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
     *lock(&app.edits.web) = Some(to);
-    Ok(Some(Exported { name, bytes: ready.data.len(), size: ready.size }))
 }
 /// Dopisuje brakujące rozszerzenie. O zastąpienie takiego pliku okno zapisu nie pytało, więc musi go jeszcze nie być.
 pub fn with_ext(path: PathBuf, ext: &str) -> Result<PathBuf, String> {
@@ -199,7 +217,8 @@ pub fn edit_view(turn: u64, id: usize, edit: Edit, app: Shared) -> Result<tauri:
     let (root, file) = jpg(&app, turn, id)?;
     let (root, file, edit) = app.seen(root, file, Some(edit));
     let small = app.store.small(&root, &file)?;
-    Ok(tauri::ipc::Response::new(edit.map_or(Ok(small.clone()), |e| show(&app, &small, e, false))?))
+    let path = root.join(&file.rel);
+    Ok(tauri::ipc::Response::new(edit.map_or(Ok(small.clone()), |e| show(&app, (&path, &small), e, false))?))
 }
 
 fn measure(app: &App, (root, file, _): Source) -> Result<Arc<Measure>, String> {
@@ -483,7 +502,9 @@ mod tests {
             v
         };
         assert_eq!(waiting(&app), [0, 1, 2]);
-        let (small, _) = analyze::upright(&show(&app, &std::fs::read(place.join("1.jpg")).unwrap(), of(&app, turn, 1).unwrap(), false).unwrap()).unwrap();
+        let (small, _) =
+            analyze::upright(&show(&app, (&place.join("1.jpg"), &std::fs::read(place.join("1.jpg")).unwrap()), of(&app, turn, 1).unwrap(), false).unwrap())
+                .unwrap();
         assert_eq!(small.dimensions(), (150, 100));
         assert!(
             part("oview", of(&app, turn, 1)) == ("view", None)
@@ -611,6 +632,50 @@ mod tests {
             assert!(out[0].error.as_ref().unwrap().contains("a.jpg"), "{:?}", out[0].error);
         }
         assert_eq!(std::fs::read_dir(&place).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Znak dodany do zdjęcia jest w każdym następnym pliku: z Korekty i z dyskietki, w kopii i w zdjęciu nadpisanym.
+    #[test]
+    fn the_sign_stays_in_every_next_file() {
+        use crate::{clip, collage::Kind};
+        use photoselector_core::sign::Sign;
+        let dir = std::env::temp_dir().join(format!("photoselector-app-znak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let place = dir.join("Las");
+        std::fs::create_dir_all(&place).unwrap();
+        let flat = |w: u32, h: u32, p: [u8; 3]| analyze::encode_copy(&RgbImage::from_raw(w, h, p.repeat((w * h) as usize)).unwrap(), None, None).unwrap();
+        std::fs::write(dir.join("znak.jpg"), flat(80, 40, [250, 10, 10])).unwrap();
+        for n in ["a.jpg", "b.jpg"] {
+            std::fs::write(place.join(n), flat(300, 200, [40, 90, 60])).unwrap();
+        }
+        let app = App::new(Store::new(dir.join("dane")).unwrap(), 1, false).unwrap();
+        let png = Edit::default().export(&dir.join("znak.jpg"), &Kit::default(), Format::Png, 0).unwrap().data;
+        let name = app.signs.add("znak", &png).unwrap();
+        let turn = open(&app, &place);
+        let sign = Some(Sign { name, x: 1.0, y: 1.0, size: 0.3, power: 1.0, back: Default::default() });
+        let red = |data: &[u8]| {
+            let img = if data.starts_with(b"\x89PNG") { image::load_from_memory(data).unwrap().into_rgb8() } else { analyze::upright(data).unwrap().0 };
+            img.pixels().filter(|p| p.0[0] > 150 && p.0[1] < 90).count() * 100 / img.pixels().count()
+        };
+        let crop = Some(Crop { w: 0.8, h: 0.8, ..Crop::FULL });
+        for (id, over) in [(0, false), (1, true)] {
+            // najpierw kadr, a znak dopiero na gotowym pliku, tak jak przy zwykłej pracy
+            let cut = save(&app, turn, &[(id, Edit { crop, ..Edit::default() })], over).unwrap()[0].shot.clone().unwrap();
+            let done = save(&app, turn, &[(cut.id, Edit { sign: sign.clone(), ..Edit::default() })], over).unwrap()[0].shot.clone().unwrap();
+            let file = done.jpg.clone().unwrap();
+            let start = app.work(turn, done.id).unwrap().2.unwrap();
+            assert!(start.sign.is_some() && red(&std::fs::read(place.join(&file.rel)).unwrap()) >= 3, "{over}");
+            let lighter = Edit { light: Light { exposure: 0.3, ..Light::default() }, ..start };
+            for side in [0, 150] {
+                assert!(red(&web(&app, &place, &file, &lighter, Format::Png, side).unwrap().data) >= 3, "Korekta {over} {side}");
+                for kind in [Kind::Jpg, Kind::Png] {
+                    assert!(red(&clip::file_of(&app, place.clone(), file.clone(), kind, side).unwrap()) >= 3, "dyskietka {over} {side}");
+                }
+            }
+            keep(&app, turn, vec![(done.id, Some(lighter))]).unwrap();
+            assert!(red(&clip::file_of(&app, place.clone(), file, Kind::Png, 0).unwrap()) >= 3, "z poprawką {over}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

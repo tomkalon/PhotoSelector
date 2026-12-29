@@ -5,7 +5,7 @@
  */
 const flatLight = l => !l || Object.values(l).every(v => !v);
 /** Które rzeczy zmienia poprawka. */
-const hasCrop = e => !!e?.crop, hasLook = e => !!e && (!flatLight(e.light) || !!e.color && !dull(e.color) || anyFx(e.effects));
+const hasCrop = e => !!e?.crop, hasLook = e => !!e && (!flatLight(e.light) || !!e.color && !dull(e.color) || anyFx(e.effects) || !!e.raw);
 /** Ustawienia liczone od oryginału kopii są zmianą nawet wtedy, gdy wszystko jest na zero. */
 const emptyEdit = e => !e?.origin && !hasCrop(e) && !hasLook(e) && !e?.sign;
 /** Poprawka, którą widać na zdjęciu. Gdy oryginału kopii już nie ma, widać samą kopię. */
@@ -68,7 +68,7 @@ function lookWords({ light: l, color: c }) {
 function fixWords(e) {
   const names = effects => fxOf({ effects }).map(k => FX[k].name.toLowerCase()).join(', '), [low, high, page, back] = [names(e.effects), names(e.effects?.over), e.effects?.page, e.effects?.back];
   const c = e.color ?? {}, hue = !dull({ ...DULL, ...c, style: '', ...ONE });
-  return [hasCrop(e) && 'kadr', !flatLight(e.light) && 'światło' + (Math.abs(e.light.exposure) >= .05 ? ` ${sign(e.light.exposure)}${decimal(Math.abs(e.light.exposure))} EV` : ''),
+  return [e.raw && (e.raw.recipe === false ? 'czysty RAW' : 'z RAW-a'), hasCrop(e) && 'kadr', !flatLight(e.light) && 'światło' + (Math.abs(e.light.exposure) >= .05 ? ` ${sign(e.light.exposure)}${decimal(Math.abs(e.light.exposure))} EV` : ''),
     styled({ ...DULL, ...c }) && (lutsOf(c).length > 1 ? `LUT-y „${lookNames(c)}”` : `styl „${lookName(c.style)}”`), hue && 'kolor', low && `efekty: ${low}`, high && `${low ? 'na nich' : 'efekty'}: ${high}`, page && `papier: ${pageName(page).toLowerCase()}`, back && `tło: ${cardName(back).toLowerCase()}`, e.effects?.caption && (oneLine(e.effects.caption.title) ? `podpis „${oneLine(e.effects.caption.title)}”` : 'podpis'), e.sign && 'znak wodny'].filter(Boolean).join(', ').replace(/^./, x => x.toUpperCase());
 }
 
@@ -173,7 +173,7 @@ async function fixClick(what, id) {
 function renderFix(ids) {
   const on = new Set(chosen()), n = on.size;
   put($('page'), `${head(ids.length ? 'Zdjęcia z poprawkami' : 'Nie ma zdjęć z poprawkami', ids.length ? `<button class="soft" data-fix="none">Usuń wszystkie</button><button class="soft" data-fix="over"${n ? '' : ' disabled'} title="Oryginały zostaną w ukrytym folderze obok">Nadpisz oryginały</button><button class="soft" data-fix="copies"${n ? '' : ' disabled'} title="Nowe pliki obok oryginałów">Zapisz jako kopie (${n})</button><button class="main" data-fix="stay" title="Pliki zostają bez zmian, a program pamięta poprawki">Zostaw jako ustawienia</button>` : '')}
-  <p class="lead">${ids.length ? 'Poprawki są już zapisane w ustawieniach zdjęć, a pliki na dysku są bez zmian. Możesz tak zostawić. Gotowe pliki powstaną, gdy zapiszesz zaznaczone jako kopie albo nadpiszesz oryginały.' : 'Popraw światło, kolor albo kadr zdjęcia i wybierz „Zapisz ustawienia”. Tu znajdziesz wszystkie takie zdjęcia.'}</p>
+  <p class="lead">${ids.length ? 'Poprawki są już zapisane w ustawieniach zdjęć, a pliki na dysku są bez zmian. Możesz tak zostawić. Gotowe pliki powstaną, gdy zapiszesz zaznaczone jako kopie albo nadpiszesz oryginały.' : 'Popraw światło, kolor albo kadr zdjęcia i wybierz „Zapisz”. Tu znajdziesz wszystkie takie zdjęcia.'}</p>
   <div class="review fixes">${ids.map(id => `<div class="card${on.has(id) ? '' : ' off'}">
     <div class="duo2"><img loading="lazy" decoding="async" alt="${esc(S.shots[id].name)} z poprawką" src="${url('thumb', id)}"><img class="was" loading="lazy" decoding="async" alt="" src="${url('othumb', id)}"><span class="tag">Oryginał</span>
       <button class="tick" data-fix="tick" data-id="${id}" role="checkbox" aria-checked="${on.has(id)}" aria-label="Zatwierdź ${esc(S.shots[id].name)}" title="${on.has(id) ? 'Nie zapisuj tego zdjęcia' : 'Zapisz to zdjęcie razem z innymi'}">${icon('keep')}</button></div>

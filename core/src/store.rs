@@ -227,6 +227,10 @@ impl Store {
         })
     }
     /// Miejsce na pliki, które czekają w schowku.
+    /// Recipe z aparatu przy zdjęciach, które już otwarto.
+    pub fn films(&self) -> PathBuf {
+        self.dir.join("recipe.jsonl")
+    }
     pub fn clip(&self) -> PathBuf {
         self.dir.join("clip")
     }

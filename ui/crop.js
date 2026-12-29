@@ -88,7 +88,7 @@ function draw() {
   $('cropNote').textContent = whole() ? old ? 'Zdjęcie wróci do całego kadru.' : 'Zdjęcie się nie zmieni.' : C.note;
   $('cropSave').disabled = C.wait;
   $('cropCopy').disabled = C.wait || (C.recipe ? sameEdit(cropEdit(), C.recipe.edit) : whole());
-  $('cropSave').textContent = whole() ? old ? 'Usuń kadr' : 'Zostaw, jak jest' : 'Zapisz ustawienia';
+  $('cropSave').textContent = whole() ? old ? 'Usuń kadr' : 'Zostaw, jak jest' : 'Zapisz';
   $('cropSave').title = whole() ? 'Zamknij (Enter)' : 'Zapamiętaj kadr przy zdjęciu, bez zmiany pliku (Enter)';
   put($('cropIdeas'), strip());
   for (const b of $('cropIdeas').children) { b.setAttribute('aria-pressed', !!C.pick && b.dataset.idea === C.pick); b.disabled = !C.ideas; }
@@ -170,7 +170,7 @@ function startCrop(id, r) {
   $('cropPhoto').src = $('cropResult').firstElementChild.src = url(S.work ? 'rtview' : 'tview', id);
   $('cropName').textContent = x.name;
   const copies = S.shots.filter(s => !s.raw && s.time === x.time && s.name.startsWith(x.name + '_kadr') && /^\d*$/.test(s.name.slice(x.name.length + 5))).length;
-  C.note = r && copyNote(r, recipe) || '„Zapisz ustawienia” zapamiętuje kadr przy zdjęciu i nie zmienia pliku.' + (copies ? ` Zapisane wcześniej: ${pl(copies, 'kadr', 'kadry', 'kadrów')}.` : '');
+  C.note = r && copyNote(r, recipe) || (copies ? `Zapisane wcześniej: ${pl(copies, 'kadr', 'kadry', 'kadrów')}.` : '');
   $('crop').hidden = false;
   $('crop').focus();
   $('cropIdeas').scrollLeft = 0;

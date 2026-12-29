@@ -4,6 +4,7 @@
 //! plik wyglądają tak samo, a ten sam numer zawsze daje ten sam układ.
 use crate::analyze::shrink_rgb_fast;
 use crate::light::{Around, blur, luma, step};
+use crate::sign::Sign;
 use image::{RgbImage, RgbaImage};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -758,14 +759,17 @@ impl Effects {
     /// `tone` robi to samo z całym małym zdjęciem, bo z niego liczy się poświata drugiego poziomu.
     pub(crate) fn part(
         &self,
-        img: &RgbImage,
-        small: &RgbImage,
+        all: &Whole,
         area: [u32; 4],
         develop: impl FnOnce(&mut RgbImage, [u32; 2]),
         tone: impl FnOnce(RgbImage) -> RgbImage,
         card: Option<&RgbImage>,
+        sign: Option<(&Sign, &RgbaImage)>,
     ) -> RgbImage {
+        let Whole { img, small, .. } = *all;
         let size = img.dimensions();
+        let [left, top, ..] = self.margins(size.0, size.1);
+        let photo = [left, top, size.0, size.1];
         let (all, mid, over) = (self.sheet_size(size), self.first_size(size), self.top());
         let [page, back] = self.tables(all);
         // od wierzchu: wycinek tła, pod nim wycinek strony, a pod nim odbitki
@@ -783,10 +787,21 @@ impl Effects {
             faint(&if clear { first.lay(&first.sheet(&small, 1.0), None) } else { first.finish(small, 1.0, None) })
         });
         match page.or(back) {
-            None if over.is_none() && self.is_flat() => cut,
-            None => RgbImage::from_raw(want[2], want[3], self.levels::<3>(&cut, [x, y], size, want, 1.0, haze.as_ref())).unwrap_or_default(),
+            None => {
+                let flat = over.is_none() && self.is_flat();
+                let mut px = if flat { cut.into_raw() } else { self.levels::<3>(&cut, [x, y], size, want, 1.0, haze.as_ref()) };
+                if let Some((s, mark)) = sign {
+                    // to tylko podgląd, a o znaku, którego nie da się nałożyć, powie zapis
+                    let _ = s.draw_part::<3>(&mut px, want, photo, mark);
+                }
+                RgbImage::from_raw(want[2], want[3], px).unwrap_or_default()
+            }
             Some(_) => {
-                let sheet = RgbaImage::from_raw(want[2], want[3], self.levels::<4>(&cut, [x, y], size, want, 1.0, haze.as_ref())).unwrap_or_default();
+                let mut px = self.levels::<4>(&cut, [x, y], size, want, 1.0, haze.as_ref());
+                if let Some((s, mark)) = sign {
+                    let _ = s.draw_part::<4>(&mut px, want, photo, mark);
+                }
+                let sheet = RgbaImage::from_raw(want[2], want[3], px).unwrap_or_default();
                 self.lay_part(&sheet, [page, back], [want, on, area], card)
             }
         }

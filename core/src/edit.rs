@@ -6,6 +6,7 @@ use crate::effect::{self, Effects, Whole};
 use crate::kept;
 use crate::light::{self, Around, Light};
 use crate::meta;
+use crate::raw::{Find, Raw};
 use crate::recipe::Recipe;
 use crate::scan::{self, FileRef};
 use crate::sign::Sign;
@@ -13,7 +14,7 @@ use crate::store::{Store, write};
 use crate::transfer::rename_new;
 use crate::under::{Under, least, most};
 use crate::{lock, trashing};
-use image::{Pixel, RgbImage, RgbaImage};
+use image::{RgbImage, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -26,6 +27,9 @@ use std::sync::{Arc, Mutex};
 #[serde(default)]
 pub struct Edit {
     pub crop: Option<Crop>,
+    /// Obraz powstaje z RAW-a, a nie z JPG. Światło liczy się wtedy przy wywołaniu.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw: Option<Raw>,
     pub light: Light,
     pub color: Color,
     #[serde(skip_serializing_if = "Effects::is_none")]
@@ -46,6 +50,8 @@ pub struct Kit {
     pub sign: Option<Arc<RgbaImage>>,
     /// Obrazek użytkownika, na którym leży zdjęcie.
     pub card: Option<Arc<RgbImage>>,
+    /// Skąd wziąć RAW do pary z JPG, gdy poprawka go potrzebuje.
+    pub raw: Option<Find>,
 }
 
 impl Edit {
@@ -56,6 +62,7 @@ impl Edit {
     /// Czy po poprawce zdjęcie wygląda tak samo jak plik, z którego powstaje.
     pub fn is_plain(&self) -> bool {
         self.crop.is_none_or(|c| c == Crop::FULL)
+            && self.raw.is_none()
             && self.light == Light::default()
             && self.color.grade(None).is_none()
             && self.effects.is_none()
@@ -73,9 +80,27 @@ impl Edit {
         let fair = |c: &Crop| {
             [c.angle, c.x, c.y, c.w, c.h].iter().all(|v| v.is_finite()) && c.angle.abs() <= 45.0 && c.w > 0.0 && c.h > 0.0 && c.w <= 1.5 && c.h <= 1.5
         };
-        self.light.valid() && self.color.valid() && self.effects.valid() && self.crop.as_ref().is_none_or(fair) && self.sign.as_ref().is_none_or(Sign::valid)
+        self.raw.is_none_or(|r| r.valid())
+            && self.light.valid()
+            && self.color.valid()
+            && self.effects.valid()
+            && self.crop.as_ref().is_none_or(fair)
+            && self.sign.as_ref().is_none_or(Sign::valid)
     }
-    /// Zdjęcie po poprawce, w dowolnym rozmiarze.
+    /// Światło, które trzeba jeszcze nałożyć na obraz. Wywołany RAW już je ma.
+    fn lit(&self) -> Light {
+        if self.raw.is_some() { Light::default() } else { self.light }
+    }
+    /// Obraz, od którego zaczyna się poprawka: JPG z pliku `path` o treści `jpg` albo wywołany RAW z tej samej pary.
+    pub(crate) fn start(&self, jpg: &[u8], path: &Path, kit: &Kit) -> Result<(RgbImage, Option<Vec<u8>>), String> {
+        let Some(r) = &self.raw else { return analyze::upright(jpg) };
+        let n = kit.raw.as_ref().ok_or("Nie ma pliku RAW tego zdjęcia")?.of(path)?;
+        let img = n.full(r, &self.light);
+        // przy zapisie wielu zdjęć pełne obrazy RAW nie mogą zostać w pamięci
+        n.rest();
+        img.map(|i| (i, None))
+    }
+    /// Zdjęcie po poprawce, w dowolnym rozmiarze. Poprawka RAW-a potrzebuje obrazu już wywołanego.
     pub fn apply(&self, img: RgbImage, kit: &Kit) -> Result<RgbImage, String> {
         self.apply_with(img, kit, |_| ())
     }
@@ -85,23 +110,25 @@ impl Edit {
             Some(c) => crop::cut(&img, c)?,
             None => img,
         };
-        let size = img.dimensions();
         img = self.tone(img, Some(&kit.luts), None);
         see(&img);
+        self.print(img, kit)
+    }
+    /// Podgląd z gotowego kadru, ze znakiem wodnym. `map` to mapa okolicy tego kadru.
+    pub fn view(&self, img: RgbImage, kit: &Kit, map: Option<&Around>) -> Result<RgbImage, String> {
+        self.print(self.tone(img, Some(&kit.luts), map), kit)
+    }
+    /// Efekty i znak na zdjęciu, które ma już światło i kolor.
+    fn print(&self, mut img: RgbImage, kit: &Kit) -> Result<RgbImage, String> {
+        let size = img.dimensions();
         if self.effects.laid() {
             // znak jest na odbitce, więc obraca się i zmniejsza razem z nią
             return Ok(self.effects.lay(&self.signed(self.effects.sheet(&img, 1.0), size, kit)?, kit.card.as_deref()));
         }
         img = self.effects.finish(img, 1.0, None);
         let (Some(s), Some(m)) = (&self.sign, &kit.sign) else { return Ok(img) };
-        let [left, top, ..] = self.effects.margins(size.0, size.1);
-        if img.dimensions() == size {
-            s.draw(&mut img, m)?;
-        } else {
-            let mut photo = image::imageops::crop_imm(&img, left, top, size.0, size.1).to_image();
-            s.draw(&mut photo, m)?;
-            image::imageops::replace(&mut img, &photo, left.into(), top.into());
-        }
+        let ([left, top, ..], (w, h)) = (self.effects.margins(size.0, size.1), img.dimensions());
+        s.draw_part::<3>(img.as_flat_samples_mut().samples, [0, 0, w, h], [left, top, size.0, size.1], m)?;
         Ok(img)
     }
     /// Jak `apply` na gotowym kadrze, ale miejsca poza odbitką są przezroczyste.
@@ -118,11 +145,8 @@ impl Edit {
     fn signed(&self, mut out: RgbaImage, (w, h): (u32, u32), kit: &Kit) -> Result<RgbaImage, String> {
         let (Some(s), Some(m)) = (&self.sign, &kit.sign) else { return Ok(out) };
         let [left, top, ..] = self.effects.margins(w, h);
-        let mut photo = RgbImage::from_fn(w, h, |x, y| out.get_pixel(x + left, y + top).to_rgb());
-        s.draw(&mut photo, m)?;
-        for (x, y, p) in photo.enumerate_pixels() {
-            out.get_pixel_mut(x + left, y + top).0[..3].copy_from_slice(&p.0);
-        }
+        let (ow, oh) = out.dimensions();
+        s.draw_part::<4>(out.as_flat_samples_mut().samples, [0, 0, ow, oh], [left, top, w, h], m)?;
         Ok(out)
     }
     /// Światło, kolor i efekty na gotowym kadrze. `map` to mapa okolicy tego kadru, jeśli już jest,
@@ -134,26 +158,26 @@ impl Edit {
     fn tone(&self, mut img: RgbImage, luts: Option<&Cubes>, map: Option<&Around>) -> RgbImage {
         let grade = self.color.grade(luts);
         // poświata zmienia jasne miejsca, a światło ma być takie samo z nią i bez niej
-        let own = (self.effects.glow.is_some() && map.is_none() && (self.light != Light::default() || self.color.clarity != 0.0)).then(|| Around::new(&img));
+        let own = (self.effects.glow.is_some() && map.is_none() && (self.lit() != Light::default() || self.color.clarity != 0.0)).then(|| Around::new(&img));
         self.effects.glow(&mut img);
-        light::develop_with(&mut img, &self.light, &grade, map.or(own.as_ref()));
+        light::develop_with(&mut img, &self.lit(), &grade, map.or(own.as_ref()));
         img
     }
-    /// Wycinek `area` tego, co dałoby `look` na całym zdjęciu, punkt w punkt.
+    /// Wycinek `area` tego, co dałoby `view` na całym zdjęciu, punkt w punkt.
     pub fn look_part(&self, all: &Whole, kit: Option<&Kit>, area: [u32; 4]) -> RgbImage {
         let (grade, card) = (self.color.grade(kit.map(|k| &k.luts)), kit.and_then(|k| k.card.as_deref()));
         let tone = |mut small: RgbImage| {
             self.effects.glow(&mut small);
-            light::develop_with(&mut small, &self.light, &grade, None);
+            light::develop_with(&mut small, &self.lit(), &grade, None);
             small
         };
         self.effects.part(
-            all.img,
-            all.small,
+            all,
             area,
-            |img, from| light::develop_part(img, &self.light, &grade, Some(all.around), from, all.img.dimensions()),
+            |img, from| light::develop_part(img, &self.lit(), &grade, Some(all.around), from, all.img.dimensions()),
             tone,
             card,
+            self.sign.as_ref().zip(kit.and_then(|k| k.sign.as_deref())),
         )
     }
     /// Gotowy plik JPG w pełnej rozdzielczości.
@@ -165,8 +189,8 @@ impl Edit {
             return Err("Nieprawidłowe ustawienia korekty".into());
         }
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        let (img, icc) = analyze::upright(&bytes)?;
-        let old = Under::read(&bytes, img.dimensions());
+        let (img, icc) = self.start(&bytes, path, kit)?;
+        let old = Under::read(&bytes, img.dimensions()).filter(|_| self.raw.is_none());
         let (mut under, mut size) = (Under::default(), (0, 0));
         let img = self.apply_with(img, kit, |photo| {
             size = photo.dimensions();
@@ -427,6 +451,8 @@ mod tests {
             Some(Caption { title: word("Santa Croce"), author: word("fot. Jan"), form, ..Caption::default() })
         };
         let table = |turn| Some(Back { kind: BackKind::Notebook, turn, size: 0.7, old: Some(Default::default()), ..Back::default() });
+        let mark = RgbaImage::from_fn(90, 40, |x, y| image::Rgba([250, 40, 30, if (x / 7 + y / 5) % 2 == 0 { 255 } else { 90 }]));
+        let kit = Kit { sign: Some(Arc::new(mark)), ..Kit::default() };
         for e in [
             Edit::default(),
             Edit { light, color: color.clone(), ..Edit::default() },
@@ -462,6 +488,14 @@ mod tests {
             for area in [[100, 90, 120, 80], [0, 0, 60, 50], [w - 70, h - 40, 70, 40], [0, 0, w, 3], [w - 1, 0, 1, h], [0, 0, w, h]] {
                 let [x, y, aw, ah] = area;
                 assert!(e.look_part(&all, None, area) == image::imageops::crop_imm(&whole, x, y, aw, ah).to_image(), "{area:?} {e:?}");
+            }
+            // ze znakiem wodnym na środku, także gdy wycinek go przecina
+            let signed = Edit { sign: Some(Sign { name: "x".into(), x: 0.5, y: 0.5, size: 0.4, power: 0.7, back: Default::default() }), ..e };
+            let marked = signed.view(img.clone(), &kit, Some(&around)).unwrap();
+            assert!(marked != whole);
+            for area in [[w / 2, h / 2, 60, 50], [w / 2 - 50, h / 2 - 40, 55, 45], [0, 0, 20, 20], [0, 0, w, h]] {
+                let [x, y, aw, ah] = area;
+                assert!(signed.look_part(&all, Some(&kit), area) == image::imageops::crop_imm(&marked, x, y, aw, ah).to_image(), "znak {area:?} {signed:?}");
             }
         }
     }

@@ -78,6 +78,8 @@ pub struct Found {
     /// Nazwa pliku oryginału i jego rozmiar. Bez rozmiaru: oryginału już nie ma.
     name: String,
     size: Option<[u32; 2]>,
+    /// Czy obok oryginału jest jego RAW.
+    raw: bool,
     /// Zdjęcie jest nadpisane, a jego oryginał leży w ukrytym folderze.
     hidden: bool,
     edit: Edit,
@@ -95,6 +97,7 @@ pub fn recipe(turn: u64, id: usize, app: Shared) -> Result<Option<Found>, String
         Found {
             name: r.name.clone(),
             size: app.wide(&root, &file),
+            raw: app.original(&root, &file).is_some_and(|(root, f)| crate::raw::find(&app).path(&root.join(&f.rel)).is_some()),
             hidden: !kept::files(&root, &file.rel).is_empty(),
             cuts: r.cuts(),
             lacks: edits::kit(&app, &edit).err(),

@@ -132,7 +132,7 @@ mod tests {
     fn write(edit: &Edit, from: &Path, path: &Path) {
         let (root, rel) = (path.parent().unwrap(), path.file_name().unwrap().to_string_lossy().into_owned());
         let (size, mtime) = scan::stat(path).unwrap();
-        let kit = Kit { luts: Cubes::default(), sign: None, card: None };
+        let kit = Kit { luts: Cubes::default(), sign: None, card: None, raw: None };
         edit.overwrite_from(from, root, &scan::FileRef { rel, size, mtime }, &kit).unwrap();
     }
 

@@ -64,7 +64,7 @@ fn ground(app: &App, turn: u64, id: usize, work: bool) -> Result<Vec<u8>, String
     let (root, file, edit) = if work { app.work(turn, id)? } else { app.shown(turn, id)? };
     let mut bytes = app.store.small(&root, &file)?;
     if let Some(e) = edit.map(edits::unframed).filter(|e| !e.is_none()) {
-        bytes = edits::show(app, &bytes, e, false)?;
+        bytes = edits::show(app, (&root.join(&file.rel), &bytes), e, false)?;
     }
     let (img, _) = analyze::upright(&bytes)?;
     Ok(analyze::shrink_gray(&img, GRID, GRID).px.iter().map(|v| (v * 255.0) as u8).collect())

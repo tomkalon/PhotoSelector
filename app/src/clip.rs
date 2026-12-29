@@ -1,12 +1,19 @@
-//! Kopiowanie gotowych zdjęć do schowka. Do schowka trafiają pliki, więc da się je wkleić na Facebooku, w poczcie i w folderze.
-use crate::{App, Shared, edits, log, shell};
+//! Kopiowanie gotowych zdjęć do schowka i zapis jednego jako pliku. Do schowka trafiają pliki, więc da się je wkleić na Facebooku, w poczcie i w folderze.
+use crate::collage::Kind;
+use crate::{App, Shared, edits, jpg, library, log, shell};
 use photoselector_core::{
-    edit::Edit,
+    edit::{Edit, Kit},
     export::{self, Format},
+    meta,
+    recipe::Recipe,
+    scan::FileRef,
+    store,
 };
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tauri::Manager;
 
 /// Czego nie da się zapisać w JPG, bo ma przezroczyste miejsca.
 #[tauri::command(async)]
@@ -98,25 +105,100 @@ fn ready(app: &App, ids: &[u32], side: u32, format: Option<Format>) -> Result<(P
     Ok((dir, files, out))
 }
 
-/// Jedno zdjęcie tak, jak je widać w programie.
-fn one(app: &App, root: PathBuf, file: photoselector_core::scan::FileRef, side: u32, format: Option<Format>) -> Result<(Vec<u8>, &'static str), String> {
-    if !photoselector_core::meta::is_jpg(Path::new(&file.rel)) {
-        return Err(format!("{} to sam RAW. Do schowka można skopiować zdjęcia z JPG.", file.rel));
-    }
-    let edit = app.store.edit(&root, &file).filter(Edit::valid);
-    let recipe = app.recipe(&root, &file);
-    let (root, file, edit) = app.seen(root, file, edit);
-    let (path, edit) = (root.join(&file.rel), edit.unwrap_or_default());
-    let kit = edits::kit(app, &edit)?;
-    if let Some(f) = format {
-        if let Some(r) = recipe.filter(|r| !edit.origin && r.cuts()) {
-            return Ok((r.export(&edit, &path, &kit, f, side)?.data, f.ext()));
+/// Zdjęcie tak, jak je widać w programie: z czego powstaje i co na nie nałożyć.
+struct Work {
+    path: PathBuf,
+    edit: Edit,
+    kit: Kit,
+    /// Z czego powstała kopia, o ile nie wracamy do jej oryginału.
+    recipe: Option<Arc<Recipe>>,
+}
+impl Work {
+    fn new(app: &App, root: PathBuf, file: FileRef) -> Result<Self, String> {
+        if !meta::is_jpg(Path::new(&file.rel)) {
+            return Err(format!("{} to sam RAW. Potrzebne jest zdjęcie z JPG.", file.rel));
         }
-        if edit.effects.has_holes() {
-            return Ok((edit.export(&path, &kit, f, side)?.data, f.ext()));
-        }
+        let edit = app.store.edit(&root, &file).filter(Edit::valid);
+        let recipe = app.recipe(&root, &file);
+        let (root, file, edit) = app.seen(root, file, edit);
+        let edit = edit.unwrap_or_default();
+        Ok(Self { path: root.join(&file.rel), kit: edits::kit(app, &edit)?, recipe: recipe.filter(|_| !edit.origin), edit })
     }
-    Ok((export::jpg(&edit, &path, &kit, side)?, "jpg"))
+    /// Plik z przezroczystym tłem tam, gdzie jest co wyciąć.
+    fn clear(&self, format: Format, side: u32) -> Result<Vec<u8>, String> {
+        let ready = match &self.recipe {
+            Some(r) => r.export(&self.edit, &self.path, &self.kit, format, side)?,
+            None => self.edit.export(&self.path, &self.kit, format, side)?,
+        };
+        Ok(ready.data)
+    }
+}
+
+fn one(app: &App, root: PathBuf, file: FileRef, side: u32, format: Option<Format>) -> Result<(Vec<u8>, &'static str), String> {
+    let w = Work::new(app, root, file)?;
+    let holes = w.recipe.as_ref().is_some_and(|r| r.cuts()) || w.edit.effects.has_holes();
+    match format.filter(|_| holes) {
+        Some(f) => Ok((w.clear(f, side)?, f.ext())),
+        None => Ok((export::jpg(&w.edit, &w.path, &w.kit, side, 92)?, "jpg")),
+    }
+}
+
+/// Rozmiar zdjęcia razem z kadrem i ramką, czyli tyle punktów miałby plik w pełnym rozmiarze.
+#[tauri::command(async)]
+pub fn photo_size(turn: u64, id: usize, app: Shared) -> Result<(u32, u32), String> {
+    let (root, file, edit) = app.shown(turn, id)?;
+    let a = app.store.analysis(&root, &file)?;
+    let Some(e) = edit else { return Ok((a.width, a.height)) };
+    let part = |k: f32, v: u32| ((k * v as f32).round() as u32).clamp(1, v);
+    let (w, h) = e.crop.map_or((a.width, a.height), |c| (part(c.w, a.width), part(c.h, a.height)));
+    Ok(e.effects.size(w, h))
+}
+
+/// Zapisany plik.
+#[derive(Serialize)]
+pub struct Kept {
+    name: String,
+    /// Folder, w którym leży.
+    folder: String,
+    bytes: usize,
+}
+
+/// Zapisuje zdjęcie z podglądu jako osobny plik w najlepszej jakości, tam gdzie wskaże użytkownik w oknie Windows.
+/// Bez wskazanego miejsca nie dzieje się nic.
+#[tauri::command(async)]
+pub fn photo_save(turn: u64, id: usize, kind: Kind, side: u32, app: Shared, window: tauri::AppHandle) -> Result<Option<Kept>, String> {
+    let (root, file) = jpg(&app, turn, id)?;
+    let name = Path::new(&file.rel).file_stem().unwrap_or_default().to_string_lossy();
+    let Some(to) = edits::pick(&app, window.path().desktop_dir().ok(), "Zapisz zdjęcie", &name, kind.ext())? else { return Ok(None) };
+    guard(&app, &root, &to)?;
+    let data = file_of(&app, root, file, kind, side)?;
+    store::write(&to, &data).map_err(|e| format!("Nie udało się zapisać {}: {e}", to.display()))?;
+    log::write("ZAPIS", &format!("zdjęcie jako plik: {}", to.display()));
+    let part = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
+    let kept = Kept { name: part(to.file_name()), folder: part(to.parent().and_then(Path::file_name)), bytes: data.len() };
+    if to.parent().is_some_and(|d| library::has(&app, d)) {
+        library::refresh(app.inner());
+    }
+    edits::saved(&app, to);
+    Ok(Some(kept))
+}
+/// Okno Windows pyta o zastąpienie każdego pliku, ale tu mogłoby to być oryginalne zdjęcie.
+fn guard(app: &App, root: &Path, to: &Path) -> Result<(), String> {
+    let ours = to.parent().is_some_and(|d| d.starts_with(root) || library::has(app, d));
+    if ours && to.exists() {
+        Err("W tym miejscu jest już zdjęcie o takiej nazwie, a program nie zastępuje oryginałów. Podaj inną nazwę.".into())
+    } else {
+        Ok(())
+    }
+}
+pub fn file_of(app: &App, root: PathBuf, file: FileRef, kind: Kind, side: u32) -> Result<Vec<u8>, String> {
+    let _task = log::task(format!("zdjęcie {} jako plik", file.rel));
+    let w = Work::new(app, root, file)?;
+    match kind {
+        Kind::Jpg => export::jpg(&w.edit, &w.path, &w.kit, side, 100),
+        Kind::Png => w.clear(Format::Png, side),
+        Kind::Webp => w.clear(Format::Fine, side),
+    }
 }
 
 #[cfg(test)]
@@ -164,6 +246,17 @@ mod tests {
         // zdjęcie bez zmian w pełnym rozmiarze to dokładnie ten sam plik
         assert_eq!(std::fs::read(&files[1]).unwrap(), std::fs::read(place.join("c.jpg")).unwrap());
         assert!(ready(&app, &[9999], 0, None).unwrap().2.failed == 1);
+        // jeden plik: pełny rozmiar bez zmian to ten sam plik, a mniejszy ma wybrany dłuższy bok
+        let save = |rel: &str, kind, side| file_of(&app, place.clone(), file(of(rel)), kind, side).unwrap();
+        assert_eq!(save("c.jpg", Kind::Jpg, 0), std::fs::read(place.join("c.jpg")).unwrap());
+        let a = analyze::upright(&save("a.jpg", Kind::Jpg, 300)).unwrap().0;
+        assert!(a.dimensions() == (300, 200) && a.get_pixel(150, 100).0[0] > c.get_pixel(150, 100).0[0] + 20);
+        let png = save("a.jpg", Kind::Png, 300);
+        assert!(png.starts_with(b"\x89PNG") && png[16..24] == [0, 0, 1, 44, 0, 0, 0, 200]);
+        assert!(save("a.jpg", Kind::Webp, 0).starts_with(b"RIFF"));
+        // oryginału nie da się zastąpić, a obok może stanąć nowy plik
+        assert!(guard(&app, &place, &place.join("a.jpg")).is_err() && guard(&app, &place, &place.join("nowe.jpg")).is_ok());
+        assert!(guard(&app, &place, &dir.join("dane/inne.jpg")).is_ok());
         sweep(&app, Some(&second));
         assert!(second.is_dir() && !first.exists());
         std::fs::remove_dir_all(&dir).unwrap();

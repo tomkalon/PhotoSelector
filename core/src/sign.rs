@@ -113,17 +113,28 @@ impl Sign {
         [self.x * (w - mw), self.y * (h - mh), mw, mh]
     }
     pub fn draw(&self, img: &mut RgbImage, mark: &RgbaImage) -> Result<(), String> {
-        let [x, y, w, h] = self.place(img.dimensions(), mark.dimensions());
-        let (w, h) = ((w.round() as u32).clamp(1, img.width()), (h.round() as u32).clamp(1, img.height()));
-        let (x, y) = ((x.round() as u32).min(img.width() - w), (y.round() as u32).min(img.height() - h));
+        let (w, h) = img.dimensions();
+        self.draw_part::<3>(img.as_flat_samples_mut().samples, [0, 0, w, h], [0, 0, w, h], mark)
+    }
+    /// To samo na wycinku `area` odbitki, na której zdjęcie zajmuje `photo`. `px` to punkty wycinka, po `N` liczb; przezroczystość się nie zmienia.
+    pub(crate) fn draw_part<const N: usize>(&self, px: &mut [u8], area: [u32; 4], photo: [u32; 4], mark: &RgbaImage) -> Result<(), String> {
+        let [left, top, pw, ph] = photo;
+        let [x, y, w, h] = self.place((pw, ph), mark.dimensions());
+        let (w, h) = ((w.round() as u32).clamp(1, pw), (h.round() as u32).clamp(1, ph));
+        let (x, y) = (left + (x.round() as u32).min(pw - w), top + (y.round() as u32).min(ph - h));
+        let [ax, ay, aw, ah] = area;
+        let (x0, x1, y0, y1) = (x.max(ax), (x + w).min(ax + aw), y.max(ay), (y + h).min(ay + ah));
+        if x0 >= x1 || y0 >= y1 {
+            return Ok(());
+        }
         let src = fir::images::ImageRef::new(mark.width(), mark.height(), mark.as_raw(), fir::PixelType::U8x4).map_err(|e| e.to_string())?;
         let mut small = fir::images::Image::new(w, h, fir::PixelType::U8x4);
         // przezroczyste punkty nie wnoszą koloru, więc znak nie dostaje ciemnej obwódki
         fir::Resizer::new().resize(&src, &mut small, &fir::ResizeOptions::new()).map_err(|e| e.to_string())?;
-        let row = img.width() as usize * 3;
-        for (n, line) in small.buffer().chunks_exact(w as usize * 4).enumerate() {
-            let to = &mut img.as_flat_samples_mut().samples[(y as usize + n) * row + x as usize * 3..][..w as usize * 3];
-            for (p, m) in to.as_chunks_mut::<3>().0.iter_mut().zip(line.as_chunks::<4>().0) {
+        for row in y0..y1 {
+            let line = &small.buffer()[((row - y) * w + x0 - x) as usize * 4..][..(x1 - x0) as usize * 4];
+            let to = &mut px[((row - ay) as usize * aw as usize + (x0 - ax) as usize) * N..][..(x1 - x0) as usize * N];
+            for (p, m) in to.as_chunks_mut::<N>().0.iter_mut().zip(line.as_chunks::<4>().0) {
                 let a = f32::from(m[3]) / 255.0 * self.power;
                 for c in 0..3 {
                     p[c] = (f32::from(p[c]) * (1.0 - a) + f32::from(m[c]) * a).round() as u8;

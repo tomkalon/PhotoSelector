@@ -1,9 +1,10 @@
 //! Styl i kolor zdjęcia: pasek ze stylami, pliki LUT i dobór barwy. Podgląd i zapis są razem ze światłem w `main.rs`.
-use crate::{App, Shared, lit, log};
+use crate::{App, Shared, log, raw::seen};
 use photoselector_core::{
     RgbImage, analyze,
-    color::{self, Color, Grade, OWN, STYLES},
+    color::{self, Color, Grade, OWN, RAWS, STYLES},
     light::{self, Light},
+    raw::Raw,
 };
 use rayon::prelude::*;
 use serde::Serialize;
@@ -16,9 +17,9 @@ fn grade(app: &App, light: &Light, color: &Color) -> Result<Grade, String> {
     Ok(color.grade(Some(&app.luts.of(color)?)))
 }
 
-/// Style na pasku: najpierw zdjęcie bez stylu, potem wbudowane i na końcu wczytane.
+/// Style na pasku: najpierw zdjęcie bez stylu, potem wbudowane, te do RAW-ów i na końcu wczytane.
 fn ids(app: &App) -> Vec<String> {
-    std::iter::once("").chain(STYLES).map(String::from).chain(app.luts.list().into_iter().map(|n| format!("{OWN}{n}"))).collect()
+    std::iter::once("").chain(STYLES).chain(RAWS).map(String::from).chain(app.luts.list().into_iter().map(|n| format!("{OWN}{n}"))).collect()
 }
 
 #[tauri::command(async)]
@@ -35,8 +36,8 @@ pub fn tile(w: u32, h: u32) -> (u32, u32) {
 
 /// Zdjęcie w każdym z podanych stylów, jedno pod drugim w jednym JPG. Zepsuty styl zostaje bez zmian.
 #[tauri::command(async)]
-pub fn color_sheet(turn: u64, id: usize, light: Light, styles: Vec<String>, app: Shared) -> Result<tauri::ipc::Response, String> {
-    let l = lit(&app, turn, id)?;
+pub fn color_sheet(turn: u64, id: usize, raw: Option<Raw>, light: Light, styles: Vec<String>, app: Shared) -> Result<tauri::ipc::Response, String> {
+    let (l, light) = seen(&app, turn, id, raw, light)?;
     let (w, h) = tile(l.img.width(), l.img.height());
     // JPG ma najwyżej 65 535 punktów wysokości
     if !light.valid() || styles.is_empty() || styles.len() * h as usize > 65_000 {
@@ -63,11 +64,11 @@ pub fn color_sheet(turn: u64, id: usize, light: Light, styles: Vec<String>, app:
 
 /// Barwa i kontrast dobrane do zdjęcia po korekcie światła.
 #[tauri::command(async)]
-pub fn color_plan(turn: u64, id: usize, light: Light, app: Shared) -> Result<Color, String> {
+pub fn color_plan(turn: u64, id: usize, raw: Option<Raw>, light: Light, app: Shared) -> Result<Color, String> {
     if !light.valid() {
         return Err("Nieprawidłowe ustawienia korekty".into());
     }
-    let l = lit(&app, turn, id)?;
+    let (l, light) = seen(&app, turn, id, raw, light)?;
     let (w, h) = tile(l.img.width(), l.img.height());
     let mut small = analyze::shrink_rgb(&l.img, w.min(l.img.width()), h.min(l.img.height()));
     light::apply(&mut small, &light);

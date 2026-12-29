@@ -9,7 +9,7 @@ const PAST = 60;
 const TONE_NAMES = { highlights: 'Światła', shadows: 'Cienie' };
 
 /** Wygląd w jednej postaci, niezależnie od tego, czy przyszedł z okna, czy z zapisu. */
-function canon({ light, color, effects }) {
+function canon({ light, color, effects, raw = null }) {
   const l = { ...FLAT, ...light }, c = { ...DULL, ...color }, near5 = v => typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v;
   if (!c.style) c.power = 1;
   if (!c.second) Object.assign(c, ONE);
@@ -17,16 +17,16 @@ function canon({ light, color, effects }) {
   const level = e => Object.keys(FX).filter(k => e?.[k]).map(k => [k, ...flat(e[k], FX[k].start)]), { back, page } = effects ?? {}, cap = effects?.caption;
   return JSON.stringify([Object.keys(FLAT).map(k => near5(l[k])), Object.keys(DULL).map(k => k === 'more' ? c.more.map(m => [m.style, near5(m.power)]) : near5(c[k])), level(effects), level(effects?.over),
     back ? [...flat({ ...back, old: 0 }, { kind: 'cream', shape: 'photo', size: .75, turn: 0, shade: .55 }), back.old ? flat(back.old, FX.paper.start) : 0] : 0,
-    page ? [...flat({ ...page, old: 0 }, { kind: 'plain', shape: 'photo', size: .75 }), page.old ? flat(page.old, FX.paper.start) : 0] : 0, cap ? [cap.title ?? '', cap.author ?? '', cap.form ?? NOTE.form, near5(cap.size ?? NOTE.size), near5(cap.gap ?? NOTE.gap), near5(cap.lead ?? NOTE.lead), ...Object.values(leafOf(cap))] : 0]);
+    page ? [...flat({ ...page, old: 0 }, { kind: 'plain', shape: 'photo', size: .75 }), page.old ? flat(page.old, FX.paper.start) : 0] : 0, cap ? [cap.title ?? '', cap.author ?? '', cap.form ?? NOTE.form, near5(cap.size ?? NOTE.size), near5(cap.gap ?? NOTE.gap), near5(cap.lead ?? NOTE.lead), ...Object.values(leafOf(cap))] : 0, raw ? Object.keys(RAW).map(k => near5(raw[k] ?? RAW[k])) : 0]);
 }
-const STATE = ['v', 'ev', 'tones', 'hand', 'c', 'fx', 'rest', 'level', 'card', 'page', 'note', 'strength', 'preset', 'clean', 'under', 'pick'];
+const STATE = ['v', 'ev', 'tones', 'hand', 'c', 'fx', 'rest', 'level', 'card', 'page', 'note', 'strength', 'preset', 'clean', 'under', 'pick', 'raw'];
 /** Obecny stan okna jako krok. */
-const takeStep = () => ({ at: Date.now(), what: '', how: '', light: { ...L.v }, ...looked(), state: JSON.stringify(Object.fromEntries(STATE.map(k => [k, L[k]]))) });
+const takeStep = () => ({ at: Date.now(), what: '', how: '', light: { ...L.v }, ...looked(), ...(L.raw && { raw: { ...L.raw } }), state: JSON.stringify(Object.fromEntries(STATE.map(k => [k, L[k]]))) });
 /** Stan okna z kroku. Krok wczytany z dysku ma sam wygląd, więc resztę odtwarzamy. */
 function stepState(step) {
   if (step.state) return JSON.parse(step.state);
   const v = { ...FLAT, ...step.light }, own = k => v[k] ? 'own' : 'plain';
-  return { v, ev: v.exposure, tones: { highlights: own('highlights'), shadows: own('shadows') }, hand: { highlights: v.highlights, shadows: v.shadows }, c: { ...DULL, ...step.color }, ...lookState(step.effects), strength: 1, preset: null, clean: null, under: null, pick: null };
+  return { v, ev: v.exposure, tones: { highlights: own('highlights'), shadows: own('shadows') }, hand: { highlights: v.highlights, shadows: v.shadows }, c: { ...DULL, ...step.color }, ...lookState(step.effects), strength: 1, preset: null, clean: null, under: null, pick: null, raw: step.raw ? { ...RAW, ...step.raw } : null };
 }
 
 const evText = v => `${sign(near(v))}${Math.abs(v).toFixed(2).replace('.', ',')}`;
@@ -35,7 +35,7 @@ function describe(a, b) {
   if (b.preset && a.preset !== b.preset) return ['Preset: ' + (presetOf(b.preset)?.name ?? ''), 'gotowy styl i efekty'];
   // zmiana czegoś w środku presetu wpisuje jego siłę w ustawienia, a to nie jest osobna zmiana
   if (a.strength !== 1 && b.strength === 1 && JSON.stringify([a.c, levelsOf(a)]) !== JSON.stringify([b.c, levelsOf(b)])) a = weaken(a);
-  const out = [], pct = v => Math.round(v * 100) + '%', add = (what, how = '') => out.push([what, how]);
+  const out = rawSteps(a.raw, b.raw), pct = v => Math.round(v * 100) + '%', add = (what, how = '') => out.push([what, how]);
   for (const k in TONE_NAMES) {
     if (a.tones[k] !== b.tones[k]) add(TONE_NAMES[k], TONES[k][b.tones[k]][0].toLowerCase());
     else if (b.tones[k] === 'own' && a.hand[k] !== b.hand[k]) add(TONE_NAMES[k], `${percent(a.hand[k])} → ${percent(b.hand[k])}`);
@@ -67,10 +67,10 @@ function describe(a, b) {
 
 /** Zaczyna historię otwartego zdjęcia i dokłada do niej to, co zapisano wcześniej. */
 function startPast(old) {
-  const mine = L, now = { at: Date.now(), light: { ...L.v }, ...looked() };
+  const mine = L, now = { at: Date.now(), light: { ...L.v }, ...looked(), ...(L.raw && { raw: { ...L.raw } }) };
   L.steps = [{ at: 0, what: 'Oryginał', how: 'zdjęcie bez korekty', light: { ...FLAT }, color: { ...DULL } }];
-  if (L.recipe) { const { light, color, effects } = L.recipe.edit, look = { light: { ...FLAT, ...light }, color: { ...DULL, ...color }, ...(effects && { effects }) }; L.steps.push({ at: 0, what: 'Zapisana kopia', how: fixWords(look) || 'bez korekty', ...look }); }
-  if (old && !S.work) L.steps.push({ ...now, what: 'Zapisane ustawienia', how: fixWords({ light: now.light, color: now.color, effects: now.effects }) });
+  if (L.recipe) { const { light, color, effects, raw } = L.recipe.edit, look = { ...(raw && { raw }), light: { ...FLAT, ...light }, color: { ...DULL, ...color }, ...(effects && { effects }) }; L.steps.push({ at: 0, what: 'Zapisana kopia', how: fixWords(look) || 'bez korekty', ...look }); }
+  if (old && !S.work) L.steps.push({ ...now, what: 'Zapisane ustawienia', how: fixWords({ light: now.light, color: now.color, effects: now.effects, raw: now.raw }) });
   const first = L.steps.length;
   L.step = first - 1;
   invoke('steps', { turn: S.turn, id: L.id }).then(got => {
@@ -113,8 +113,11 @@ const settleStep = () => { if (L.noting) addStep(); };
 function goStep(i, said = '') {
   settleStep();
   if (!L.steps[i] || i === L.step) return;
+  const to = stepState(L.steps[i]);
+  if (to.raw && !L.canRaw) { L.said = 'Nie ma już pliku RAW tego zdjęcia, więc nie da się wrócić do tego kroku.'; return drawLight(); }
   L.step = i;
-  Object.assign(L, stepState(L.steps[i]), { said, back: null, why: '', arm: '' });
+  takeState(to); Object.assign(L, { said, why: '' });
+  if (to.raw) readRaw();
   L.seq++; L.hues++;
   drawLight(); previewLight();
   if (L.tab === 'color') drawSheet();
@@ -123,7 +126,7 @@ const undoStep = () => { settleStep(); const s = L.steps[L.step]; if (L.step) go
 const redoStep = () => { settleStep(); const s = L.steps[L.step + 1]; if (s) goStep(L.step + 1, `Ponowiono: ${s.what}.`); };
 /** Historia zostaje przy zdjęciu razem z ustawieniami. */
 async function keepPast(mine) {
-  const all = mine.steps.slice(0, mine.step + 1).map(({ at, what, how, light, color, effects }) => ({ at, what: what.slice(0, 200), how: how.slice(0, 200), light, color, ...(effects && { effects }) }));
+  const all = mine.steps.slice(0, mine.step + 1).map(({ at, what, how, light, color, effects, raw }) => ({ at, what: what.slice(0, 200), how: how.slice(0, 200), light, color, ...(effects && { effects }), ...(raw && { raw }) }));
   try { await invoke('keep_steps', { turn: S.turn, id: mine.id, steps: all.length > PAST ? [all[0], ...all.slice(1 - PAST)] : all }); } catch (e) { report('zapis historii: ' + e); }
 }
 
@@ -155,9 +158,10 @@ async function shootPast() {
     for (;;) {
       const need = new Map(mine.steps.map(s => [canon(s), s]).reverse());
       for (const k of mine.shots.keys()) need.delete(k);
-      const part = [...need].slice(0, SHEET);
+      // na jednym arkuszu są kroki z tego samego pliku
+      const raw = need.values().next().value?.raw ?? null, part = [...need].filter(([, s]) => JSON.stringify(s.raw ?? null) === JSON.stringify(raw)).slice(0, SHEET);
       if (!part.length || !$('past').open) break;
-      const b = await invoke('look_sheet', { turn: S.turn, id: mine.id, light: { ...FLAT }, tiles: part.map(([, s]) => ({ preset: null, light: s.light, color: s.color, effects: s.effects ?? { seed: 0 }, zoom: 1 })) });
+      const b = await invoke('look_sheet', { turn: S.turn, id: mine.id, raw: mine.canRaw ? raw : null, light: { ...FLAT }, tiles: part.map(([, s]) => ({ preset: null, light: s.light, color: s.color, effects: s.effects ?? { seed: 0 }, zoom: 1 })) });
       if (L !== mine) return;
       const src = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' }));
       part.forEach(([k], i) => mine.shots.set(k, { src, i, n: part.length }));

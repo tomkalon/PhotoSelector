@@ -94,7 +94,7 @@ function ordered(all, saved) {
 /** Kafelki tego, co jest wybrane po prawej, w kolejności użytkownika. „Bez stylu”, „Bez papieru” i „Bez tła” zawsze są pierwsze. */
 function lookTiles() {
   const [first, ...rest] = rawTiles();
-  return first.id ? ordered([first, ...rest], S.order[L.kind]) : [first, ...ordered(rest, S.order[L.kind])];
+  return first.id ? ordered([first, ...rest], S.order[shelfKey()]) : [first, ...ordered(rest, S.order[shelfKey()])];
 }
 function rawTiles() {
   if (L.kind === 'lut') return lutTiles();
@@ -119,7 +119,7 @@ function drawTiles() {
   strip.style.setProperty('--q', photoAspect(L.id).toFixed(4));
   put(strip, stripHtml(all));
   const n = active().length, luts = lutsOf(L.c).length, count = { lut: luts && [luts, luts > 1 ? 'Włączone LUT-y: ' + luts : 'Styl jest włączony'], fx: n && [n, 'Włączone efekty: ' + n], page: L.page.on && [1, 'Papier: ' + pageName(L.page)], back: L.card.on && [1, 'Tło: ' + cardName(L.card)], note: L.note.on && [1, 'Podpis: ' + FORMS[L.note.form][0]] };
-  put($('lookKinds'), Object.entries(SHELVES).map(([k, [t, i, tip]]) => `<button data-kind="${k}" title="${tip}">${icon(i)}<span>${t}</span>${count[k] ? `<i title="${count[k][1]}">${count[k][0]}</i>` : ''}</button>`).join(''));
+  put($('lookKinds'), Object.entries(SHELVES).map(([k, [t, i, tip]]) => `<button data-kind="${k}" title="${L.raw && k !== 'lut' ? 'Działa na JPG. Na RAW-ie są LUT-y i suwaki' : tip}"${L.raw && k !== 'lut' ? ' disabled' : ''}>${icon(i)}<span>${t}</span>${count[k] ? `<i title="${count[k][1]}">${count[k][0]}</i>` : ''}</button>`).join(''));
   for (const b of $('lookKinds').querySelectorAll('[data-kind]')) b.setAttribute('aria-pressed', b.dataset.kind === L.kind);
   const by = new Map(all.map(t => [t.id, t]));
   for (const el of strip.querySelectorAll('.cell')) {
@@ -132,6 +132,7 @@ function drawTiles() {
   }
   // nowe kafelki dostają obrazek dopiero z następnym arkuszem
   for (const s of strip.querySelectorAll('[data-at]')) { const p = L.tiles.get(s.dataset.at); s.style.background = p ? shotOf(p) : ''; }
+  aimStrip();
 }
 
 const fxSlider = (id, name, tip = '') => `<div class="slide" title="${tip}${tip && '. '}Dwa kliknięcia wracają do początku."><label for="${id}"><span>${name}</span><b id="${id}-text"></b></label><input id="${id}" class="zero" type="range" min="0" max="1" step="0.01"></div>`;
@@ -174,9 +175,9 @@ const presetOf = id => !id ? null : id.startsWith('preset:') ? PRESETS[id.slice(
 
 /** Pokazuje to, co zmienił klik, razem z miniaturami, które od tego zależą. */
 function relook(said = '') { L.hues++; L.said = said; drawLight(); previewLight(); drawSheet(); }
-function pickKind(kind) { showKind(kind); L.said = ''; L.gone && hideGone(); drawLight(); drawSheet(); showPicked(); }
+function pickKind(kind) { showKind(kind); L.said = ''; L.gone && hideGone(); drawLight(); drawSheet(); openStrip(); }
 /** Następne zdjęcie otworzy się na tej samej półce. */
-function showKind(kind) { L.kind = kind; if (S.shelf !== kind) { S.shelf = kind; remember(); } }
+function showKind(kind) { keepStrip(); L.kind = kind; if (!L.raw && S.shelf !== kind) { S.shelf = kind; remember(); } }
 /** Klik włącza efekt albo pokazuje suwaki włączonego, a klik w podświetlony go wyłącza. */
 function pickFx(id) {
   bake();
@@ -335,9 +336,9 @@ $('copyBox').addEventListener('click', e => {
 $('copyBox').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); if (L && !L.wait) copyPreset(false); } });
 /** Małe menu obok paska: wczytanie plików i zapis tego, co widać. */
 function drawAdd() {
-  const any = !dull(L.c) || active().length || L.page.on || L.card.on || L.note.on, one = L.kind === 'fx' && L.fx[L.pick]?.on;
+  const any = !L.raw && (!dull(L.c) || active().length || L.page.on || L.card.on || L.note.on), one = L.kind === 'fx' && L.fx[L.pick]?.on;
   $('addMenu').hidden = !L.add;
-  put($('addMenu'), [['lookLoad', 'Wczytaj z plików', 'LUT-y, presety i efekty'], ['presetSave', 'Zapisz preset', any ? 'Wszystko, co teraz widać: style, efekty, papier i tło, a z podpisu sam układ' : 'Najpierw wybierz styl albo efekt', !any], ...(one ? [['fxSave', 'Zapisz efekt', `Tylko „${FX[L.pick].name}”, z tymi suwakami`]] : [])]
+  put($('addMenu'), [['lookLoad', 'Wczytaj z plików', 'LUT-y, presety i efekty'], ['presetSave', 'Zapisz preset', any ? 'Wszystko, co teraz widać: style, efekty, papier i tło, a z podpisu sam układ' : L.raw ? 'Presety działają na JPG' : 'Najpierw wybierz styl albo efekt', !any], ...(one ? [['fxSave', 'Zapisz efekt', `Tylko „${FX[L.pick].name}”, z tymi suwakami`]] : [])]
     .map(([id, name, tip, off]) => `<button id="${id}" class="kind"${off ? ' disabled' : ''}><b>${name}</b><small>${tip}</small></button>`).join(''));
 }
 function openAdd(on) { L.add = on; L.zero = L.web = false; drawLight(); if (on) $('addMenu').firstElementChild.focus(); }
@@ -352,8 +353,9 @@ async function loadLook() {
     const said = r.errors.join(' ');
     if (r.effects.length || r.presets.length) await readOwn(mine);
     if (L !== mine) return;
-    if (r.presets.length) { showKind('preset'); await pickPreset('own-preset:' + r.presets.at(-1)); }
-    else if (r.effects.length) { showKind('fx'); pickFx('own-fx:' + r.effects.at(-1)); }
+    if (L.raw && !r.styles.length) { if (r.effects.length || r.presets.length) L.said = 'Wczytane. Presety i efekty działają na JPG.'; }
+    else if (r.presets.length && !L.raw) { showKind('preset'); await pickPreset('own-preset:' + r.presets.at(-1)); }
+    else if (r.effects.length && !L.raw) { showKind('fx'); pickFx('own-fx:' + r.effects.at(-1)); }
     else if (r.styles.length) { showKind('lut'); const list = lutsWith(r.styles.at(-1)), mix = lutMix(); L.slot = lutSlot(); L.arm = ''; setLuts(list, mix); relook(); }
     if (L === mine) { L.said ||= said; drawLight(); showPicked(); }
   } catch (e) { if (L !== mine) return; L.wait = false; L.said = String(e); drawLight(); }

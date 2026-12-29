@@ -7,10 +7,13 @@ const decimal = n => n.toFixed(1).replace('.', ',');
 const mb = n => n >= 1e9 ? decimal(n / 1e9) + ' GB' : n >= 1e6 ? decimal(n / 1e6) + ' MB' : Math.ceil(n / 1e3) + ' kB';
 const pl = (n, a, b, c) => n + ' ' + (n === 1 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? b : c);
 
+/** Dłuższy bok zapisywanego pliku, gdy nie ma to być pełny rozmiar. */
+const FILE_SIDES = [3840, 2560, 1920, 1280];
 /** Zapamiętywane między uruchomieniami. Pojedyncza wartość spoza listy nie psuje pozostałych. */
 /** Foldery na start, w kolejności kafelków. Użytkownik może je zmienić albo usunąć. */
 const FOLDERS = {
   lut: { list: [{ name: 'Ciepłe', ids: ['warm', 'retro'] }, { name: 'Na co dzień', ids: ['film', 'negative', 'portrait', 'bold'] }, { name: 'Natura', ids: ['forest', 'meadow', 'golden'] }, { name: 'Street', ids: ['rust', 'noon'] }, { name: 'Stonowane', ids: ['cool', 'faded', 'mono', 'plain', 'silver'] }], rest: false },
+  raw: { list: [{ name: 'Street', ids: ['raw:asphalt', 'raw:plaster'] }], rest: false },
   fx: { list: [{ name: 'Klisza', ids: ['fx:grain', 'fx:leak', 'fx:glow', 'fx:dust'] }, { name: 'Papier i brzegi', ids: ['fx:paper', 'fx:stain', 'fx:chips', 'fx:frame'] }], rest: false },
   page: { list: [], rest: false },
   back: { list: [], rest: false },
@@ -19,9 +22,9 @@ const FOLDERS = {
 };
 /** Kolejność zdjęć w oknie listy. Jest tutaj, bo ustawienia wczytują się przed resztą okna. */
 const RACK = { kin: 'wersje razem', best: 'najlepsza ocena', orig: 'najpierw oryginały', made: 'najpierw korekty', time: 'czas wykonania', name: 'nazwa' };
-const DEFAULTS = { folders: FOLDERS, side: 0, share: 2048, holes: 'jpg', met: 4, grouped: true, low: false, shelf: 'lut', author: '', order: { lut: [], fx: [], page: [], note: [], back: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, rack: { open: false, x: null, y: null, w: 460, h: 600, cols: null, sort: 'kin' }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+const DEFAULTS = { folders: FOLDERS, side: 0, share: 2048, holes: 'jpg', fileKind: 'jpg', fileSide: 0, met: 4, grouped: true, low: false, tucked: false, strips: {}, shelf: 'lut', author: '', order: { lut: [], raw: [], fx: [], page: [], note: [], back: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', file: 'd', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, rack: { open: false, x: null, y: null, w: 460, h: 600, cols: null, sort: 'kin' }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
 /** @type {SelectionState} */
-const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', kind: '', menu: false, ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map() };
+const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', kind: '', menu: false, ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map(), films: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
 const key = id => (S.shots[id].jpg || S.shots[id].raw).rel;
 const markOf = id => S.marks[key(id)];
@@ -118,7 +121,7 @@ const ICONS = {
   crop: 'M7 3v11.500a2.500 2.500 0 0 0 2.500 2.500H21M3 7h11.500A2.500 2.500 0 0 1 17 9.500V21', swap: 'M4 9h14M14 5l4 4-4 4M20 16H6M10 12l-4 4 4 4',
   solo: 'M14 5h5v5M10 19H5v-5M19 5l-6 6M5 19l6-6',
   zoom: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16.500 16.500 21 21M11 8v6M8 11h6', map: 'M4 8.500V6.500A2.500 2.500 0 0 1 6.500 4h2M15.500 4h2A2.500 2.500 0 0 1 20 6.500v2M20 15.500v2a2.500 2.500 0 0 1-2.500 2.500h-2M8.500 20h-2A2.500 2.500 0 0 1 4 17.500v-2M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
-  grid: 'M9 4v16M15 4v16M4 9h16M4 15h16', info: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 11.500V16M12 8v.010',
+  grid: 'M9 4v16M15 4v16M4 9h16M4 15h16', file: 'M5 4h11l4 4v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8 4v5h7V4M7.500 20v-6h9v6', info: 'M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 11.500V16M12 8v.010',
 };
 ICONS.sign = 'M6 20h12M12 4a3 3 0 0 0-3 3c0 2 1 3 1 5H7.500A2.500 2.500 0 0 0 5 14.500V16h14v-1.500a2.500 2.500 0 0 0-2.500-2.500H14c0-2 1-3 1-5a3 3 0 0 0-3-3z';
 ICONS.photo = 'M4 8.500h3.500L9 6h6l1.500 2.500H20V18.500H4zM12 10.500a3 3 0 1 0 0 6 3 3 0 0 0 0-6z';
@@ -336,7 +339,7 @@ function guides(id) {
 const toolButton = ([k, label, on], id) => `<button class="h" data-tool="${k}"${id == null ? '' : ` data-id="${id}"`}${on == null ? '' : ` aria-pressed="${on}"`} aria-label="${label}" title="${label}">${icon(k)}</button>`;
 const viewTools = two => [['solo', `${S.solo ? 'Wróć do okna' : two ? 'Same zdjęcia na całym ekranie' : 'Samo zdjęcie na całym ekranie'} (${hint('solo')})`, !!S.solo], ['zoom', `Powiększ 100% (${hint('zoom')})`, !!S.zoom], ['map', `Mapa ostrości: im większa kropka, tym ostrzej (${hint('map')})`, S.over === 'map'], ['grid', `Linie kompozycji (${hint('grid')})`, S.over === 'grid'], ['info', `${two ? 'Nazwy zdjęć' : 'Napisy na zdjęciach'} (${hint('info')})`, S.caps]];
 /** `l`: litera zdjęcia w porównaniu. Klawisze działają na A, więc przy B ich nie podajemy. */
-const fixTools = (id, l = '') => S.shots[id].jpg ? [['crop', 'Kadruj JPG'], ['light', 'Popraw światło JPG'], ['color', 'Styl i kolor JPG'], ['sign', 'Znak wodny']].map(([k, t]) => [k, t + (l && `, zdjęcie ${l}`) + (l === 'B' ? '' : ` (${hint(k)})`)]) : [];
+const fixTools = (id, l = '') => S.shots[id].jpg ? [['crop', 'Kadruj JPG'], ['light', 'Popraw światło JPG'], ['color', 'Styl i kolor JPG'], ['sign', 'Znak wodny'], ['file', 'Zapisz jako plik']].map(([k, t]) => [k, t + (l && `, zdjęcie ${l}`) + (l === 'B' ? '' : ` (${hint(k)})`)]) : [];
 
 /** Napisy, narzędzia i nakładki na dużych zdjęciach. W porównaniu zdjęcia są czyste, a wszystko leży obok nich. */
 function dress(stage, list) {
@@ -583,7 +586,7 @@ function renderWork(s) {
   // sąsiedzi dopiero po zdjęciu na ekranie, żeby go nie wyprzedzili w kolejce
   const cur = S.cur, zoom = S.zoom;
   Promise.allSettled([...$('stage').querySelectorAll('.full')].map(i => i.decode())).then(() => {
-    if (S.cur === cur && !!S.zoom === !!zoom && $('stage')) preload(list, s, stage);
+    if (S.cur === cur && !!S.zoom === !!zoom && $('stage')) { needFilms(stage); preload(list, s, stage); }
   });
 }
 /** Dopasowuje pole dużego zdjęcia do jego proporcji, żeby całe było widać i nie zostawało puste miejsce. */
@@ -845,6 +848,7 @@ function toggle(tool, id = S.cur) {
   if (tool === 'crop') return openCrop(id);
   if (tool === 'light' || tool === 'color') return openLight(id, tool);
   if (tool === 'sign') return openMany('sign', id);
+  if (tool === 'file') return openFile(id);
   if (tool === 'title') return setFront(id);
   if (tool === 'solo') { solo(!S.solo); return render(); }
   if (tool === 'zoom') S.zoom = S.zoom ? null : { x: .5, y: .5 };
@@ -875,10 +879,11 @@ function recall() {
   let old;
   try { old = JSON.parse(localStorage.getItem('settings')); } catch { /* zostają domyślne */ }
   if (!old) return;
-  const allowed = { show: ['jpg', 'raw', 'all'], pattern: Object.keys(PATTERNS), sort: Object.keys(labels), level: [0, 1, 2], over: ['', 'map', 'grid'], shelf: Object.keys(FOLDERS), side: [0, 2560, 1600], share: [2048, 0], holes: ['jpg', 'webp', 'png'] };
-  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && k !== 'win' && k !== 'rack' && k !== 'order' && k !== 'folders' && k !== 'met' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
+  const allowed = { show: ['jpg', 'raw', 'all'], pattern: Object.keys(PATTERNS), sort: Object.keys(labels), level: [0, 1, 2], over: ['', 'map', 'grid'], shelf: Object.keys(FOLDERS).filter(k => k !== 'raw'), side: [0, 2560, 1600], share: [2048, 0], fileKind: ['jpg', 'png', 'webp'], fileSide: [0, ...FILE_SIDES], holes: ['jpg', 'webp', 'png'] };
+  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && k !== 'win' && k !== 'rack' && k !== 'order' && k !== 'folders' && k !== 'met' && k !== 'strips' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
   for (const k in USES) if (typeof old.use?.[k] === 'boolean') S.use[k] = old.use[k];
   for (const k in DEFAULTS.order) if (Array.isArray(old.order?.[k])) S.order = { ...S.order, [k]: old.order[k].filter(id => typeof id === 'string') };
+  S.strips = Object.fromEntries(Object.entries(old.strips ?? {}).filter(([k, x]) => k in FOLDERS && x >= 0));
   for (const k in FOLDERS) if (Array.isArray(old.folders?.[k]?.list)) {
     // kafelek należy tylko do jednego folderu
     const seen = new Set(), ids = f => (Array.isArray(f.ids) ? f.ids : []).filter(id => typeof id === 'string' && !seen.has(id) && seen.add(id));
@@ -915,7 +920,7 @@ function reset() {
   showOnly(S.show);
   refresh().catch(showError);
 }
-const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', next: 'następne bez decyzji', zoom: 'powiększ', info: 'napisy na zdjęciach', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło', color: 'styl i kolor', sign: 'znak wodny', title: 'okładka sesji', solo: 'samo zdjęcie', right: 'następne w serii', left: 'poprzednie w serii', down: 'następna seria', up: 'poprzednia seria' };
+const ACTIONS = { drop: 'odrzuć', edit: 'do edycji', keep: 'zostaw', best: 'najlepsze i dalej', weaker: 'odrzuć słabsze', all: 'odrzuć wszystkie', undo: 'cofnij', next: 'następne bez decyzji', zoom: 'powiększ', info: 'napisy na zdjęciach', map: 'mapa ostrości', grid: 'linie', crop: 'kadruj JPG', light: 'popraw światło', color: 'styl i kolor', sign: 'znak wodny', file: 'zapisz jako plik', title: 'okładka sesji', solo: 'samo zdjęcie', right: 'następne w serii', left: 'poprzednie w serii', down: 'następna seria', up: 'poprzednia seria' };
 const FIXED = { F11: 'całe okno' };
 const NAMES = { ' ': 'Spacja', delete: 'Del', enter: 'Enter', backspace: 'Backspace', insert: 'Ins', pageup: 'PgUp', pagedown: 'PgDn', home: 'Home', end: 'End', arrowright: '→', arrowleft: '←', arrowdown: '↓', arrowup: '↑' };
 const hint = action => NAMES[S.keys[action]] ?? S.keys[action].toUpperCase();
@@ -1080,7 +1085,7 @@ async function load(path, note = '', { session = S.session, focus = null } = {})
       if (S.root !== r.root) { S.view = 'one'; S.kind = ''; }
       S.menu = false;
       Object.assign(S, { session, front: r.cover ?? null, root: r.root, turn: r.turn, shots: r.shots, info: [], failed: {}, series: [], marks: r.marks, edits: r.edits ?? {}, from: {}, recipes: new Map(), work: null, skip: new Set(),
-        legacy: new Set(r.legacy), gone: new Set(r.gone), restorable: r.restorable, hist: [], cur: null, other: null, zoom: null, dirty: true, ratio: {}, charts: new Map() });
+        legacy: new Set(r.legacy), gone: new Set(r.gone), restorable: r.restorable, hist: [], cur: null, other: null, zoom: null, dirty: true, ratio: {}, charts: new Map(), films: new Map() });
       S.note = [r.crashed && 'Poprzednio program nie zamknął się normalnie. Szczegóły są w dzienniku, w ustawieniach po prawej u góry.',
         note, S.pairs && r.gone?.length && `Są RAW-y do usuniętych wcześniej JPG: ${r.gone.length}. Znajdziesz je u góry okna, w „RAW bez JPG”.`,
         r.grown && `Do ${pl(r.grown, 'odrzuconego JPG', 'odrzuconych JPG', 'odrzuconych JPG')} doszedł RAW. Teraz oznaczenie obejmuje oba pliki.`,
@@ -1227,7 +1232,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'F11') { e.preventDefault(); if (!e.repeat) fullscreen(!S.full); return; }
   if (S.lib) { if ($('busy').hidden) (KO ? collageKey : AI.page ? aiKey : IM.open ? camKey : libKey)(e); return; }
-  if (!$('crop').hidden || !$('light').hidden || !$('many').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open || $('ask').open || $('tell').open) return;
+  if (!$('crop').hidden || !$('light').hidden || !$('many').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open || $('ask').open || $('tell').open || $('fileBox').open) return;
   const k = e.key.toLowerCase();
   if (e.target.type === 'range' && /^(arrow|home|end|page)/.test(k)) return;
   wake();

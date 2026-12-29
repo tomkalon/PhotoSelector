@@ -1,5 +1,5 @@
 'use strict';
-/** Korekta JPG: światło i kolor w jednym oknie. „Zapisz ustawienia” zapamiętuje poprawkę przy zdjęciu, a plik zostaje bez zmian. Obraz liczy silnik, więc podgląd jest taki jak zapisany plik. */
+/** Korekta JPG: światło i kolor w jednym oknie. „Zapisz” zapamiętuje poprawkę przy zdjęciu, a plik zostaje bez zmian. Obraz liczy silnik, więc podgląd jest taki jak zapisany plik. */
 /** Co zrobić ze światłami i cieniami przy zmianie ekspozycji: [nazwa, opis]. */
 const TONES = {
   highlights: { plain: ['Zwykłe', 'Zmieniają się razem z ekspozycją'], keep: ['Zostaw', 'Jasne miejsca zostają takie, jak były'], auto: ['Auto', 'Program chroni jasne miejsca przed przepaleniem'], own: ['Ręcznie', 'Pokaż suwak'] },
@@ -27,6 +27,8 @@ const LOOKS = {
   mono: ['Czarno-biały', 'Bez koloru, z jasną skórą i wyraźnym światłem.'],
   plain: ['Monochrom', 'Czysta szarość bez dodatków, dobra do dalszej obróbki.'],
   silver: ['Srebrny', 'Głęboka czerń, twardy środek i miękkie światła, jak z drobnoziarnistej kliszy.'],
+  'raw:asphalt': ['Asfalt', 'Do RAW-ów: chłodne cienie, mocny kontrast, a z kolorów zostaje pomarańcz.'],
+  'raw:plaster': ['Tynk', 'Do RAW-ów: twarde słońce, ciepłe światła i pełne kolory ulicy.'],
 };
 /** Suwaki koloru: [nazwa, podpowiedź, czy pod „Więcej”]. */
 const HUES = {
@@ -35,9 +37,9 @@ const HUES = {
   contrast: ['Kontrast', 'Różnica między jasnymi i ciemnymi miejscami'], saturation: ['Nasycenie', 'Mocne kolory zmieniają się słabiej'],
   clarity: ['Klarowność', 'W prawo wyraźniejsze szczegóły, w lewo miękkie zdjęcie', true], vignette: ['Winieta', 'W prawo ciemniejsze rogi, w lewo jaśniejsze', true],
 };
-Object.assign(ICONS, { chevron: 'M6 9.500l6 6 6-6', plus: 'M12 5v14M5 12h14' });
+Object.assign(ICONS, { wand: 'M5 19 15 9M13 7.500l3.500 3.500M18.500 3.500v4M16.500 5.500h4M19.500 14v3M18 15.500h3M9 4v3M7.500 5.500h3', eye: 'M3 12s3.300-6 9-6 9 6 9 6-3.300 6-9 6-9-6-9-6zM12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z', mark: 'M7 4.500h10v15l-5-4-5 4z', over: 'M12 4v9.500M8 9.500l4 4 4-4M5 16v3.500h14V16', chevron: 'M6 9.500l6 6 6-6', plus: 'M12 5v14M5 12h14' });
 let L = null;
-const LIGHT_NOTE = $('lightNote').textContent;
+for (const [id, i] of [['lightAuto', 'wand'], ['lightKeep', 'mark'], ['lightOver', 'over']]) $(id).insertAdjacentHTML('afterbegin', icon(i));
 
 const sign = v => v > 0 ? '+' : v < 0 ? '−' : '';
 const percent = v => sign(v) + Math.round(Math.abs(v) * 100);
@@ -49,12 +51,15 @@ const hueText = (k, v) => isPart(k) ? Math.round(v * 100) + '%' : isShift(k) ? s
 const lookName = id => LOOKS[id]?.[0] ?? id.slice(4);
 /** Styl z siłą zero i zerowe suwaki to zdjęcie bez zmian. */
 const dull = c => !styled(c) && Object.keys(DULL).every(k => k === 'style' || k === 'power' || k in ONE || !c[k]);
-const untouched = () => { const { color, effects } = looked(); return Object.values(L.v).every(v => !v) && dull(color) && !effects; };
+const untouched = () => { const { color, effects } = looked(); return !L.raw && Object.values(L.v).every(v => !v) && dull(color) && !effects; };
+/** Znak wodny zdjęcia. Tu się go nie zmienia, ale podgląd ma wyglądać jak zapisany plik. */
+const signNow = () => L.base?.sign ?? null;
 const tones = () => Object.fromEntries(Object.keys(TONES).map(k => [k, L.tones[k] === 'own' ? { own: L.hand[k] } : L.tones[k]]));
+const allNow = () => JSON.stringify([L.v, looked(), L.raw]);
 /** Poprawka z tym, co jest teraz w oknie. Kadr i znak wodny zdjęcia zostają. */
 function lightEdit() {
-  const { effects: _, ...old } = L.base ?? {}, now = looked(), same = JSON.stringify([L.v, now]) === L.start;
-  return { ...old, light: { ...L.v }, color: now.color, ...(now.effects && { effects: now.effects }), auto_look: same ? !!old.auto_look : false };
+  const { effects: _, raw: _r, ...old } = L.base ?? {}, now = looked(), same = allNow() === L.start;
+  return { ...old, light: { ...L.v }, color: now.color, ...(now.effects && { effects: now.effects }), ...(L.raw && { raw: { ...L.raw } }), auto_look: same ? !!old.auto_look : false };
 }
 function drawLight() {
   $('light-exposure').value = L.ev;
@@ -72,7 +77,7 @@ function drawLight() {
   // przy powiększeniu oryginał pokazuje sam wycinek
   $('lightPhoto').src = L.hold && !L.zoom || !L.src ? L.original : L.src;
   $('lightTag').hidden = !L.hold;
-  $('lightSaid').textContent = L.said;
+  $('lightSaid').textContent = L.said || (L.raw && L.pair ? 'Suwaki zmieniają teraz RAW, po prawej stronie granicy.' : '');
   const m = patternOf(), mine = m && key(L.id) === m.key;
   // kopia bez zmian byłaby drugim takim samym plikiem
   const edit = lightEdit(), same = !!L.recipe && sameEdit(edit, L.recipe.edit);
@@ -88,12 +93,13 @@ function drawLight() {
   $('lightMatch').title = m ? (L.back ? 'Wróć do ustawień sprzed dopasowania' : `Niech wygląda podobnie do ${m.name}`) : '';
   drawPast();
   drawZoom();
+  drawRaw();
 }
 
 function drawColor() {
   $('colorPick').textContent = lookNames(L.c);
   // komunikat zastępuje opis stylu, żeby suwaki nie skakały
-  $('colorAbout').textContent = L.said || lutAbout();
+  $('colorAbout').textContent = L.said || (L.raw && !L.arm && !lutsOf(L.c).length ? rawAbout() : lutAbout());
   $('colorAbout').classList.toggle('dim', !L.said);
   for (const k in HUES) {
     $('color-' + k).value = L.c[k];
@@ -111,7 +117,7 @@ function drawColor() {
 const SHEET = 24;
 /** Miniatury stylów, efektów albo presetów na tym zdjęciu, z obecnym światłem. */
 async function drawSheet() {
-  const mine = L, light = { ...L.v }, seq = ++L.sheets, now = t => JSON.stringify([light, t.tile]);
+  const mine = L, light = { ...L.v }, { raw } = L, seq = ++L.sheets, now = t => JSON.stringify([light, raw, t.tile]);
   try {
     if (L.kind === 'lut') {
       const styles = await invoke('color_styles');
@@ -122,7 +128,7 @@ async function drawSheet() {
     // miniatury z tym samym światłem są nadal dobre
     const need = [...lookTiles(), ...layerTiles()].filter(t => L.tiles.get(t.id)?.now !== now(t));
     for (let at = 0; at < need.length; at += SHEET) {
-      const part = need.slice(at, at + SHEET), b = await (part[0].tile ? invoke('look_sheet', { turn: S.turn, id: mine.id, light, tiles: part.map(t => ({ preset: null, ...t.tile })) }) : invoke('color_sheet', { turn: S.turn, id: mine.id, light, styles: part.map(t => t.id) }));
+      const part = need.slice(at, at + SHEET), b = await (part[0].tile ? invoke('look_sheet', { turn: S.turn, id: mine.id, raw, light, tiles: part.map(t => ({ preset: null, ...t.tile })) }) : invoke('color_sheet', { turn: S.turn, id: mine.id, raw, light, styles: part.map(t => t.id) }));
       if (L !== mine || seq !== L.sheets) return;
       const src = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' })), img = new Image();
       img.src = src; await img.decode().catch(() => {});
@@ -150,7 +156,7 @@ async function planColor() {
   const mine = L, seq = ++L.hues;
   L.said = 'Sprawdzam kolory…'; drawLight();
   try {
-    const { warm, tint: hue, contrast } = await invoke('color_plan', { turn: S.turn, id: L.id, light: { ...L.v } });
+    const { warm, tint: hue, contrast } = await invoke('color_plan', { turn: S.turn, id: L.id, raw: L.raw, light: { ...L.v } });
     if (L !== mine || seq !== L.hues) return;
     const now = [warm && (warm > 0 ? 'cieplejsze' : 'chłodniejsze'), hue && (hue > 0 ? 'mniej zielone' : 'mniej różowe'), contrast && 'bardziej kontrastowe'].filter(Boolean);
     L.why = 'Auto: kolory';
@@ -221,9 +227,10 @@ async function undoLut() {
 }
 function showTab(tab) {
   if (L.tab === tab) return;
+  keepStrip();
   L.tab = tab; L.said = '';
   drawLight();
-  if (tab === 'color') { drawSheet(); showPicked(); }
+  if (tab === 'color') { drawSheet(); openStrip(); }
 }
 
 /** Po każdej zmianie. Przy powiększeniu najpierw liczy się wycinek, a cały podgląd dopiero po chwili. */
@@ -246,8 +253,8 @@ async function viewAll() {
     try {
       mine.again = false;
       const quick = !!mine.quick; mine.quick = false;
-      const flat = untouched(), { color, effects } = looked();
-      const b = flat ? null : await invoke('light_view', { turn: S.turn, id: mine.id, light: { ...mine.v }, color, effects: effects ?? null, quick });
+      const flat = untouched() && !signNow(), { color, effects } = looked();
+      const b = flat ? null : await invoke('light_view', { turn: S.turn, id: mine.id, raw: mine.raw, light: { ...mine.v }, color, effects: effects ?? null, sign: signNow(), quick });
       if (L !== mine) return;
       if (quick && !mine.again) mine.full = setTimeout(() => { if (L === mine) viewAll(); }, 150);
       const old = mine.src;
@@ -274,7 +281,7 @@ async function findLight(ev) {
   if (ev !== null) L.ev = ev;
   drawLight();
   try {
-    const r = await invoke('light_plan', { turn: S.turn, id: L.id, exposure: ev, tones: tones() });
+    const r = await invoke('light_plan', { turn: S.turn, id: L.id, raw: L.raw, exposure: ev, tones: tones() });
     if (L !== mine || seq !== L.seq) return;
     L.ev = r.exposure;
     L.v = r.light;
@@ -307,31 +314,36 @@ function startLight(id, tab, look, r) {
   // zdjęcie, które ma już poprawkę, otwiera się z jej ustawieniami
   const old = hasLook(look) ? look : null, v = { ...FLAT, ...old?.light }, c = { ...DULL, ...old?.color };
   const own = k => v[k] ? 'own' : 'plain';
-  L = { id, tab, v, c, base, recipe, found: r, zero: false, add: false, web: false, webSaid: '', webDone: false, ...lookState(old?.effects), seed: old?.effects?.seed ?? seedOf(id), kind: S.shelf, pick: null, arm: '', slot: 0, preset: null, clean: null, under: null, strength: 1, own: { effects: [], presets: [], cards: [] }, start: '', tones: old ? { highlights: own('highlights'), shadows: own('shadows') } : { ...S.tones }, hues: 0, sheets: 0, tiles: new Map(), ev: v.exposure, hand: { highlights: v.highlights, shadows: v.shadows }, said: '', seq: 0, src: null, original: url(S.work ? 'rcview' : 'cview', id), zoom: null, parts: {}, steps: [], step: 0, shots: new Map(), why: '' };
-  L.start = JSON.stringify([v, looked()]);
+  const canRaw = hasRaw(id, recipe), raw = canRaw && old?.raw ? { ...RAW, ...old.raw } : null;
+  L = { id, tab, v, c, base, recipe, raw, aim: null, canRaw, pair: false, border: .5, parked: null, about: null, opening: false, note0: r && copyNote(r, recipe) || '', found: r, zero: false, add: false, web: false, webSaid: '', webDone: false, ...lookState(old?.effects), seed: old?.effects?.seed ?? seedOf(id), kind: raw ? 'lut' : S.shelf, pick: null, arm: '', slot: 0, preset: null, clean: null, under: null, strength: 1, own: { effects: [], presets: [], cards: [] }, start: '', tones: old ? { highlights: own('highlights'), shadows: own('shadows') } : { ...S.tones }, hues: 0, sheets: 0, tiles: new Map(), ev: v.exposure, hand: { highlights: v.highlights, shadows: v.shadows }, said: '', seq: 0, src: null, original: url(S.work ? 'rcview' : 'cview', id), zoom: null, parts: {}, steps: [], step: 0, shots: new Map(), why: '' };
+  L.start = allNow();
   startPast(old);
   readOwn().then(() => L?.id === id && L.kind !== 'lut' && drawSheet());
   S.zoom = null;
   $('lightName').textContent = x.name;
-  $('lightNote').textContent = r && copyNote(r, recipe) || LIGHT_NOTE;
   $('light').hidden = false;
   $('light').focus();
   if (tab === 'light' && !old && !recipe) planLight(null);
-  else { drawLight(); if (old) previewLight(); if (tab === 'color') { drawSheet(); showPicked(); } }
+  else { drawLight(); if (old || signNow()) previewLight(); if (tab === 'color') { drawSheet(); openStrip(true); } }
+  const mine = L;
+  if (raw) readRaw().then(ok => { if (ok) drawLight(); else loseRaw(mine); });
+  else if (old?.raw) { L.said = 'Nie ma już pliku RAW tego zdjęcia, więc zmieniasz JPG.'; drawLight(); }
 }
 function closeLight() {
+  keepStrip();
   clearTimeout(L.full); clearTimeout(L.noting);
   for (const d of ['past', 'folderBox', 'overBox', 'backBox', 'copyBox']) if ($(d).open) $(d).close();
   if (L.zoom) { L.zoom = null; drawZoom(); }
   dropParts();
   // pełne zdjęcie zajmuje dużo pamięci, a przy następnym powiększeniu i tak wczyta się od nowa
-  if (L.zoomed) invoke('light_end').catch(e => report('zwolnienie zdjęcia: ' + e));
+  if (L.zoomed || L.about) invoke('light_end').catch(e => report('zwolnienie zdjęcia: ' + e));
   new Set([...L.shots.values()].map(t => t.src)).forEach(u => URL.revokeObjectURL(u));
   hideGone();
   if (L.src) URL.revokeObjectURL(L.src);
   new Set([...L.tiles.values()].map(t => t.src)).forEach(u => URL.revokeObjectURL(u));
   L = S.work = null;
   $('light').hidden = true;
+  $('lightPair').hidden = true;
   $('lightPhoto').removeAttribute('src');
   render();
 }
@@ -443,9 +455,10 @@ function zero(what) {
   L.zero = false;
   if (what === 'light' || what === 'color') { if (what !== L.tab) showTab(what); }
   if (what === 'color') { Object.assign(L, { ...lookState(), pick: null, preset: null, strength: 1, arm: '', why: 'Wyzerowany kolor' }); L.hues++; tint({ ...DULL }); return drawSheet(); }
-  if (what === 'light') { L.seq++; Object.assign(L, { why: 'Wyzerowane światło', v: { ...FLAT }, hand: { highlights: 0, shadows: 0 } }); L.tones = { highlights: 'plain', shadows: 'plain' }; S.tones = { ...L.tones }; remember(); return planLight(0); }
+  if (what === 'light') { L.seq++; Object.assign(L, { why: 'Wyzerowane światło', v: { ...FLAT }, hand: { highlights: 0, shadows: 0 } }); L.tones = { highlights: 'plain', shadows: 'plain' }; if (L.raw) L.raw = { ...RAW, recipe: L.raw.recipe }; else { S.tones = { ...L.tones }; remember(); } return planLight(0); }
   settleStep();
-  Object.assign(L, stepState(what === 'copy' ? L.recipe.edit : {}), { said: '', back: null, arm: '', why: what === 'copy' ? 'Powrót do zapisanej kopii' : 'Powrót do oryginału' });
+  takeState(stepState(what === 'copy' ? { ...L.recipe.edit, ...(!L.canRaw && { raw: null }) } : {}));
+  L.why = what === 'copy' ? 'Powrót do zapisanej kopii' : 'Powrót do oryginału';
   L.seq++; L.hues++;
   drawLight(); previewLight();
   if (L.tab === 'color') drawSheet();
@@ -465,6 +478,7 @@ $('light').addEventListener('input', e => {
   else if (part in LAYERS) slideCard(k, +e.target.value);
   else if (part === 'note') changeNote({ [k]: k in NOTE_SLIDES ? +e.target.value : k === 'number' ? Math.min(9999, parseInt(e.target.value.replace(/\D/g, ''), 10) || 0) : isRich(e.target) ? readRich(e.target) : e.target.value });
   else if (part === 'fx') changeFx({ [k]: +e.target.value });
+  else if (part === 'raw') changeRaw({ [k]: +e.target.value });
   else if (part === 'preset') { L.strength = +e.target.value; drawLight(); previewLight(); }
   else if (e.target.id === 'fxOn') tickFx(L.pick, e.target.checked);
   else if (k === 'exposure') planLight(+e.target.value);
@@ -475,7 +489,7 @@ $('light').addEventListener('change', e => { if (L && !L.wait && (e.target.id.st
 $('light').addEventListener('dblclick', e => {
   if (!L || L.wait || e.target.type !== 'range') return;
   const [part, k] = e.target.id.split('-');
-  e.target.value = part === 'fx' ? FX[L.pick].start[k] : part in LAYERS ? cardStart(k) : part === 'note' ? NOTE[k] : part === 'preset' || k === 'power' ? 1 : k === 'share' ? L.c.mix ? .5 : 1 : 0;
+  e.target.value = part === 'fx' ? FX[L.pick].start[k] : part === 'raw' ? RAW[k] : part in LAYERS ? cardStart(k) : part === 'note' ? NOTE[k] : part === 'preset' || k === 'power' ? 1 : k === 'share' ? L.c.mix ? .5 : 1 : 0;
   e.target.dispatchEvent(new Event('input', { bubbles: true }));
 });
 $('light').addEventListener('click', e => {
@@ -494,10 +508,11 @@ $('light').addEventListener('click', e => {
     // suwak zaczyna od tego, co widać, więc przejście na „Ręcznie” nie zmienia zdjęcia
     if (b.dataset.mode === 'own' && L.tones[k] !== 'own') L.hand[k] = L.v[k];
     L.tones = { ...L.tones, [k]: b.dataset.mode };
-    S.tones = { ...S.tones, [k]: b.dataset.mode };
-    remember(); planLight(L.ev);
+    if (!L.raw) { S.tones = { ...S.tones, [k]: b.dataset.mode }; remember(); }
+    planLight(L.ev);
   }
   else if (b.dataset.tab) showTab(b.dataset.tab);
+  else if (clickRaw(b)) return;
   else if (clickLook(b)) return;
   else if (clickLuts(b)) return;
   else if (b.dataset.forget) forgetOwn(b.dataset.what, b.dataset.forget);

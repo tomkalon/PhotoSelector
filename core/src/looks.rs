@@ -74,6 +74,32 @@ fn look(id: &str) -> Option<Look> {
             light: [0.002, 0.022],
             dense: 0.25,
         },
+        // to samo co „rust”, ale na szarym RAW-ie: mocniejszy kontrast i kolor od podstaw, a żółty zostaje ciepły
+        "raw:asphalt" => Look {
+            hues: [
+                [10.0, 1.6, -0.01],
+                [-6.0, 1.7, -0.02],
+                [-22.0, 0.95, -0.03],
+                [6.0, 0.4, -0.05],
+                [8.0, 0.55, -0.04],
+                [-16.0, 0.55, -0.05],
+                [30.0, 0.25, -0.02],
+            ],
+            contrast: [1.0, 0.48],
+            ends: [0.045, 0.975],
+            dark: [-0.02, -0.016],
+            light: [0.008, 0.012],
+            dense: 0.22,
+        },
+        // twarde słońce na tynku: czyste, ciepłe kolory i głębokie cienie
+        "raw:plaster" => Look {
+            hues: [[8.0, 1.75, 0.0], [2.0, 1.9, 0.01], [-14.0, 1.8, 0.0], [2.0, 1.6, -0.02], [4.0, 1.45, -0.01], [-8.0, 1.5, -0.01], [26.0, 0.6, 0.0]],
+            contrast: [0.95, 0.4],
+            ends: [0.012, 0.985],
+            dark: [0.005, 0.009],
+            light: [0.002, 0.024],
+            dense: 0.24,
+        },
         _ => return None,
     })
 }

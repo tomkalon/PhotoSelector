@@ -12,12 +12,12 @@ const LOOSE = 'Bez folderu';
 
 /** Kafelki w folderach: [{ n, name, shut, tiles }]. `n` -1 to te, które do żadnego nie należą. */
 function folded(tiles) {
-  const { list, rest } = S.folders[L.kind], by = new Map(tiles.map(t => [t.id, t]));
+  const { list, rest } = S.folders[shelfKey()], by = new Map(tiles.map(t => [t.id, t]));
   const all = list.map((f, n) => ({ n, name: f.name, shut: !!f.shut, tiles: f.ids.map(id => by.get(id)).filter(Boolean) }));
   const taken = new Set(all.flatMap(f => f.tiles)), loose = tiles.filter(t => !taken.has(t));
   return loose.length ? [...all, { n: -1, name: LOOSE, shut: rest, tiles: loose }] : all;
 }
-const folderOf = id => S.folders[L.kind].list.find(f => f.ids.includes(id))?.name;
+const folderOf = id => S.folders[shelfKey()].list.find(f => f.ids.includes(id))?.name;
 const lit = t => t.tick ? !!L.fx[t.tick]?.on : t.on;
 
 /** Miniatura z arkusza. Na wysokość mieści się cała, a z boków może być przycięta. */
@@ -44,9 +44,27 @@ function drawView() {
 }
 /** Wybrany kafelek ma być widoczny po otwarciu paska i po zmianie widoku. */
 function showPicked() { $('lookTiles').querySelector('[aria-pressed=true],.pile.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
-function changeFolders(list, rest = S.folders[L.kind].rest) { S.folders = { ...S.folders, [L.kind]: { list, rest } }; remember(); drawLight(); }
+/** Zapamiętuje, jak daleko przewinięto pasek. Każda półka ma własne miejsce, także po ponownym uruchomieniu. */
+function keepStrip() {
+  const strip = $('lookTiles'), kind = shelfKey();
+  if (!strip.clientWidth) return;
+  const x = L.aim?.kind === kind ? L.aim.x : Math.round(strip.scrollLeft);
+  if ((S.strips[kind] ?? 0) !== x) { S.strips = { ...S.strips, [kind]: x }; remember(); }
+}
+/** Wraca do zapamiętanego miejsca. `show`: styl otwartego zdjęcia ma być widoczny, nawet gdy leży dalej. */
+function openStrip(show = false) { L.aim = { kind: shelfKey(), x: S.strips[shelfKey()] ?? 0, show }; aimStrip(); }
+/** Własne kafelki dochodzą chwilę później, więc pasek może jeszcze być za krótki. */
+function aimStrip() {
+  const { aim } = L, strip = $('lookTiles');
+  if (!aim || aim.kind !== shelfKey() || !strip.clientWidth) return;
+  strip.scrollLeft = aim.x;
+  const there = Math.abs(strip.scrollLeft - aim.x) < 2;
+  if (aim.show && strip.querySelector('.cell:not([data-cell=""]) [aria-pressed=true],.pile.on')) { showPicked(); L.aim = null; } else if (there) L.aim = null;
+}
+for (const t of ['wheel', 'pointerdown', 'keydown']) $('lookTiles').addEventListener(t, () => { if (L) L.aim = null; }, { passive: true });
+function changeFolders(list, rest = S.folders[shelfKey()].rest) { S.folders = { ...S.folders, [shelfKey()]: { list, rest } }; remember(); drawLight(); }
 function toggleFold(n) {
-  const { list, rest } = S.folders[L.kind];
+  const { list, rest } = S.folders[shelfKey()];
   if (n < 0) changeFolders(list, !rest); else changeFolders(list.map((f, i) => i === n ? { ...f, shut: !f.shut } : f));
   $('lookTiles').querySelector(`.fold[data-n="${n}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
@@ -63,7 +81,7 @@ function clickStrip(b) {
 /* Okno folderu: nazwa i zaznaczanie zawartości. To samo tworzy nowy folder. */
 let FD = null;
 function openFolder(n) {
-  const f = S.folders[L.kind].list[n];
+  const f = S.folders[shelfKey()].list[n];
   FD = { n, picked: new Set(f?.ids ?? []) };
   $('folderTitle').textContent = f ? 'Folder' : 'Nowy folder';
   $('folderName').value = f?.name ?? '';
@@ -73,7 +91,7 @@ function openFolder(n) {
 }
 const allTiles = () => lookTiles().filter(t => t.id);
 function drawFolder() {
-  const all = allTiles(), loose = all.filter(t => !folderOf(t.id)), own = S.folders[L.kind].list[FD.n];
+  const all = allTiles(), loose = all.filter(t => !folderOf(t.id)), own = S.folders[shelfKey()].list[FD.n];
   put($('folderAll'), all.map(t => { const at = folderOf(t.id); return `<button role="checkbox" data-pick="${esc(t.id)}" style="--q:${photoAspect(L.id).toFixed(4)}"><span class="shot"><i>${icon('keep')}</i></span><b>${esc(t.name)}</b><small>${at && at !== own?.name ? 'teraz: ' + esc(at) : ''}</small></button>`; }).join(''));
   for (const b of $('folderAll').children) {
     const p = L.tiles.get(b.dataset.pick);
@@ -85,7 +103,7 @@ function drawFolder() {
   $('folderCount').textContent = FD.picked.size ? `Zaznaczone: ${all.filter(t => FD.picked.has(t.id)).length}` : 'Kliknij kafelki, które mają w nim być.';
 }
 function saveFolder() {
-  const { n, picked } = FD, list = S.folders[L.kind].list, was = list[n], name = $('folderName').value.trim().slice(0, 40) || was?.name || 'Nowy folder';
+  const { n, picked } = FD, list = S.folders[shelfKey()].list, was = list[n], name = $('folderName').value.trim().slice(0, 40) || was?.name || 'Nowy folder';
   // kafelki, których teraz nie ma, zostają na swoim miejscu, bo usunięty styl można jeszcze przywrócić
   const kept = (was?.ids ?? []).filter(id => picked.has(id)), ids = [...kept, ...allTiles().map(t => t.id).filter(id => picked.has(id) && !kept.includes(id))];
   const others = list.map((f, i) => i === n ? { ...f, name, ids } : { ...f, ids: f.ids.filter(id => !picked.has(id)) });
@@ -96,9 +114,9 @@ function saveFolder() {
 }
 /** Usuwa sam folder. Kafelki zostają w pasku. */
 function dropFolder() {
-  const { list } = S.folders[L.kind], n = FD.n;
+  const { list } = S.folders[shelfKey()], n = FD.n;
   $('folderBox').close();
-  L.gone = { what: 'folder', name: list[n].name, kind: L.kind, was: list };
+  L.gone = { what: 'folder', name: list[n].name, kind: shelfKey(), was: list };
   changeFolders(list.filter((_, i) => i !== n));
   drawGone(); keepGone();
 }
@@ -121,14 +139,14 @@ function placeIn(ids, id, next) {
   return out;
 }
 function moveTile(id, n, next) {
-  const { list } = S.folders[L.kind], all = allTiles().map(t => t.id);
-  if (!S.grouped || n < 0) S.order = { ...S.order, [L.kind]: placeIn(all, id, next) };
+  const { list } = S.folders[shelfKey()], all = allTiles().map(t => t.id);
+  if (!S.grouped || n < 0) S.order = { ...S.order, [shelfKey()]: placeIn(all, id, next) };
   if (!S.grouped) { remember(); return drawLight(); }
   changeFolders(list.map((f, i) => i === n ? { ...f, ids: placeIn(f.ids, id, next) } : { ...f, ids: f.ids.filter(x => x !== id) }));
 }
 /** `to`: przed którym folderem stanie, licząc bez niego. */
 function moveFolder(n, to) {
-  const list = [...S.folders[L.kind].list], [f] = list.splice(n, 1);
+  const list = [...S.folders[shelfKey()].list], [f] = list.splice(n, 1);
   list.splice(to, 0, f);
   changeFolders(list);
 }

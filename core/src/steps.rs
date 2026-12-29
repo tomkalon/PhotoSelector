@@ -5,6 +5,7 @@ use crate::color::Color;
 use crate::effect::Effects;
 use crate::light::Light;
 use crate::lock;
+use crate::raw::Raw;
 use crate::scan::FileRef;
 use crate::store::{Store, write};
 use serde::{Deserialize, Serialize};
@@ -23,11 +24,18 @@ pub struct Step {
     pub color: Color,
     #[serde(skip_serializing_if = "Effects::is_none")]
     pub effects: Effects,
+    /// Krok na RAW-ie. Bez tego dotyczy JPG.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw: Option<Raw>,
 }
 
 impl Step {
     pub fn valid(&self) -> bool {
-        self.light.valid() && self.color.valid() && self.effects.valid() && [&self.what, &self.how].iter().all(|t| t.chars().count() <= 200)
+        self.light.valid()
+            && self.color.valid()
+            && self.effects.valid()
+            && self.raw.is_none_or(|r| r.valid())
+            && [&self.what, &self.how].iter().all(|t| t.chars().count() <= 200)
     }
 }
 

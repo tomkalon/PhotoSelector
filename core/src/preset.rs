@@ -2,7 +2,7 @@
 //!
 //! Efekt to jedno ustawienie, na przykład własne ziarno. Preset łączy kolor z efektami, a gdy używa stylu z pliku LUT,
 //! niesie go w sobie, więc działa też na innym komputerze.
-use crate::color::{Color, Cube, Cubes, Luts, OWN, STYLES};
+use crate::color::{Color, Cube, Cubes, Luts, OWN, built_in};
 use crate::effect::{EXTRA, Effects, NAMES};
 use crate::lock;
 use crate::shelf::Shelf;
@@ -171,7 +171,7 @@ impl Look {
         for (style, lut) in look.color.styles().zip(&mut look.luts) {
             if style.starts_with(OWN) {
                 lut.as_deref().map(Cube::parse).transpose()?;
-            } else if style.is_empty() || STYLES.contains(&style.as_str()) {
+            } else if style.is_empty() || built_in(style) {
                 *lut = None;
             } else {
                 return Err("Ten program nie zna stylu z tego pliku.".into());

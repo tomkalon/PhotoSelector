@@ -30,7 +30,7 @@ function lutsWith(id, slot = lutSlot()) {
 /** Kafelki paska. Przy kilku LUT-ach każdy pokazuje zdjęcie ze wszystkimi. */
 function lutTiles() {
   const rows = lutRows(), slot = lutSlot(), list = lutsOf(L.c), mix = lutMix();
-  return (L.looks ?? Object.keys(LOOKS)).map(id => ({
+  return (L.looks ?? Object.keys(LOOKS)).filter(fitsMode).map(id => ({
     id, data: 'look', name: rows && !id ? `Bez numeru ${slot + 1}` : lookName(id), on: id === (list[slot]?.style ?? ''), own: id in LOOKS ? null : ['lut', id],
     nth: !rows || !id ? '' : list.map((l, i) => l.style === id && i + 1).filter(Boolean).join(' i '),
     ...(rows && { tile: lutTile(lutsWith(id), mix) }),

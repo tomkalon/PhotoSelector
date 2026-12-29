@@ -14,6 +14,7 @@ mod log;
 mod originals;
 mod phone;
 mod preset;
+mod raw;
 mod recipe;
 mod shell;
 mod sign;
@@ -29,9 +30,10 @@ use photoselector_core::{
     light::{self, Light, Scene, Tones},
     lock,
     preset::Presets,
+    raw::Raw,
     scan::{self, FileRef, Shot},
     series,
-    sign::Signs,
+    sign::{Sign, Signs},
     store::{self, Fate, Mark, Marks, Resolved, SavedMark, Store},
     trashing::{self, Report},
 };
@@ -80,14 +82,21 @@ struct App {
     crashed: AtomicBool,
     /// Zdjęcie otwarte w poprawianiu światła, już zdekodowane.
     lit: Mutex<Option<Arc<Lit>>>,
-    /// To samo zdjęcie w pełnej rozdzielczości, tylko na czas powiększenia.
-    big: Mutex<Option<Arc<Big>>>,
+    /// RAW otwarty w Korekcie i ostatni obraz wywołany z niego.
+    raw: photoselector_core::raw::Slot,
+    /// Osobno bez zmian w świetle, bo z niego program mierzy zdjęcie.
+    grown: [Mutex<Option<Arc<Lit>>>; 2],
+    /// Gotowe podglądy zdjęć, których poprawka zaczyna od RAW-a.
+    baked: Mutex<raw::Baked>,
+    /// To samo zdjęcie w pełnej rozdzielczości, tylko na czas powiększenia: JPG i RAW.
+    big: [Mutex<Option<Arc<Big>>>; 2],
     luts: Luts,
     presets: Presets,
     signs: Signs,
     cards: Cards,
     edits: edits::Edits,
     recipes: recipe::Recipes,
+    films: Mutex<photoselector_core::film::Films>,
     desk: collage::Desk,
     /// Zapis danych AI, jeden naraz.
     ai: Mutex<()>,
@@ -121,6 +130,7 @@ impl App {
             cards: Cards::new(&store),
             edits: Default::default(),
             recipes: Default::default(),
+            films: Mutex::new(photoselector_core::film::Films::new(store.films())),
             desk: Default::default(),
             ai: Mutex::default(),
             camera: Default::default(),
@@ -133,7 +143,10 @@ impl App {
             crashed: AtomicBool::new(crashed),
             release: Mutex::new(None),
             lit: Mutex::new(None),
-            big: Mutex::new(None),
+            raw: Default::default(),
+            grown: Default::default(),
+            baked: Default::default(),
+            big: Default::default(),
             backup: Mutex::new(None),
         })
     }
@@ -151,8 +164,16 @@ struct Lit {
     /// Mniejszy obraz na czas przesuwania suwaka.
     small: photoselector_core::RgbImage,
     icc: Option<Vec<u8>>,
-    scene: Scene,
+    noise: Option<f32>,
+    /// Pomiar szuka twarzy, więc robimy go tylko wtedy, gdy program ma sam dobrać światło.
+    scene: std::sync::OnceLock<Scene>,
     around: light::Around,
+    raw: Option<raw::Grown>,
+}
+impl Lit {
+    fn scene(&self) -> &Scene {
+        self.scene.get_or_init(|| Scene::new(&self.img, self.noise))
+    }
 }
 
 struct Big {
@@ -163,6 +184,7 @@ struct Big {
     small: photoselector_core::RgbImage,
     icc: Option<Vec<u8>>,
     around: light::Around,
+    raw: Option<raw::Grown>,
 }
 
 struct Moved {
@@ -621,7 +643,7 @@ fn lit(app: &App, turn: u64, id: usize) -> Result<Arc<Lit>, String> {
     let img = analyze::screen(&img)?.unwrap_or(img);
     let img = if let Some(c) = &crop { crop::cut(&img, c)? } else { img };
     let small = analyze::shrink_to(&img, QUICK)?.unwrap_or_else(|| img.clone());
-    let l = Arc::new(Lit { scene: Scene::new(&img, noise), around: light::Around::new(&img), file, crop, root, img, small, icc });
+    let l = Arc::new(Lit { scene: Default::default(), noise, around: light::Around::new(&img), file, crop, root, img, small, icc, raw: None });
     *last = Some(l.clone());
     Ok(l)
 }
@@ -635,22 +657,37 @@ struct Plan {
 
 /// Ustawienia dla podanej ekspozycji. Bez niej program sam ocenia, ile potrzeba.
 #[tauri::command(async)]
-fn light_plan(turn: u64, id: usize, exposure: Option<f32>, tones: Tones, app: Shared) -> Result<Plan, String> {
-    let l = lit(&app, turn, id)?;
-    let exposure = exposure.unwrap_or_else(|| (l.scene.wanted() * 20.0).round() / 20.0);
-    let light = l.scene.link(exposure, tones);
-    if light.valid() { Ok(Plan { exposure, light, faces: l.scene.faces }) } else { Err("Nieprawidłowe ustawienia światła".into()) }
+fn light_plan(turn: u64, id: usize, raw: Option<Raw>, exposure: Option<f32>, tones: Tones, app: Shared) -> Result<Plan, String> {
+    let (l, _) = raw::seen(&app, turn, id, raw, Light::default())?;
+    let scene = l.scene();
+    let exposure = exposure.unwrap_or_else(|| (scene.wanted() * 20.0).round() / 20.0);
+    let light = scene.link(exposure, tones);
+    if light.valid() { Ok(Plan { exposure, light, faces: scene.faces }) } else { Err("Nieprawidłowe ustawienia światła".into()) }
 }
 
 #[tauri::command(async)]
-fn light_view(turn: u64, id: usize, light: Light, color: Color, effects: Option<Effects>, quick: bool, app: Shared) -> Result<tauri::ipc::Response, String> {
-    let e = Edit { light, color, effects: effects.unwrap_or_default(), ..Edit::default() };
+#[allow(clippy::too_many_arguments)] // to pola wysyłane z okna
+fn light_view(
+    turn: u64,
+    id: usize,
+    raw: Option<Raw>,
+    light: Light,
+    color: Color,
+    effects: Option<Effects>,
+    sign: Option<Sign>,
+    quick: bool,
+    app: Shared,
+) -> Result<tauri::ipc::Response, String> {
+    let e = Edit { raw, light, color, effects: effects.unwrap_or_default(), sign, ..Edit::default() };
     if !e.valid() {
         return Err("Nieprawidłowe ustawienia korekty".into());
     }
-    let kit = edits::kit(&app, &e)?;
-    let l = lit(&app, turn, id)?;
-    let img = e.look(if quick { &l.small } else { &l.img }.clone(), Some(&kit), Some(&l.around), 1.0);
+    let kit = edits::live_kit(&app, &e)?;
+    let l = match raw {
+        Some(r) => raw::grown(&app, turn, id, (r, light), quick)?,
+        None => lit(&app, turn, id)?,
+    };
+    let img = e.view(if quick { &l.small } else { &l.img }.clone(), &kit, Some(&l.around))?;
     Ok(tauri::ipc::Response::new(analyze::encode_live(&img, l.icc.as_deref())?))
 }
 
@@ -661,18 +698,22 @@ fn page_cut(effects: Effects, ratio: f32) -> Option<String> {
 }
 
 /// Pełne zdjęcie do powiększenia, dekodowane raz.
-fn big(app: &App, turn: u64, id: usize) -> Result<Arc<Big>, String> {
+fn big(app: &App, turn: u64, id: usize, raw: Option<raw::Grown>) -> Result<Arc<Big>, String> {
     let (root, file, edit) = app.work(turn, id)?;
     let crop = edit.and_then(|e| e.crop);
-    let mut last = lock(&app.big);
-    if let Some(b) = last.as_ref().filter(|b| b.root == root && b.file == file && b.crop == crop) {
+    let mut last = lock(&app.big[usize::from(raw.is_some())]);
+    if let Some(b) = last.as_ref().filter(|b| b.root == root && b.file == file && b.crop == crop && b.raw == raw) {
         return Ok(b.clone());
     }
     // najpierw zwalniamy pamięć po poprzednim
     *last = None;
-    let (img, icc) = analyze::upright(&std::fs::read(root.join(&file.rel)).map_err(|e| e.to_string())?)?;
+    let path = root.join(&file.rel);
+    let (img, icc) = match &raw {
+        Some((r, light)) => (raw::find(app).of(&path)?.full(r, light)?, None),
+        None => analyze::upright(&std::fs::read(&path).map_err(|e| e.to_string())?)?,
+    };
     let img = if let Some(c) = &crop { crop::cut(&img, c)? } else { img };
-    let b = Arc::new(Big { small: effect::faint(&img), around: light::Around::new(&img), file, crop, root, img, icc });
+    let b = Arc::new(Big { small: effect::faint(&img), around: light::Around::new(&img), file, crop, root, img, icc, raw });
     *last = Some(b.clone());
     Ok(b)
 }
@@ -687,21 +728,24 @@ const PART: u32 = 8192;
 fn light_part(
     turn: u64,
     id: usize,
+    raw: Option<Raw>,
     light: Light,
     color: Color,
     effects: Option<Effects>,
+    sign: Option<Sign>,
     at: [f32; 2],
     size: [u32; 2],
     bare: bool,
     quick: bool,
     app: Shared,
 ) -> Result<tauri::ipc::Response, String> {
-    let e = Edit { light, color, effects: effects.unwrap_or_default(), ..Edit::default() };
+    let e = Edit { raw, light, color, effects: effects.unwrap_or_default(), sign, ..Edit::default() };
     if !e.valid() || !at.iter().all(|v| v.is_finite()) || size.iter().any(|v| !(1..=PART).contains(v)) {
         return Err("Nieprawidłowe ustawienia korekty".into());
     }
-    let kit = if bare { None } else { Some(edits::kit(&app, &e)?) };
-    let b = big(&app, turn, id)?;
+    let kit = if bare { None } else { Some(edits::live_kit(&app, &e)?) };
+    // RAW porównuje się z JPG z aparatu
+    let b = big(&app, turn, id, raw.filter(|_| !bare).map(|r| (r, light)))?;
     let (w, h) = b.img.dimensions();
     let all: [u32; 2] = e.effects.size(w, h).into();
     let long: [u32; 2] = std::array::from_fn(|i| size[i].min(all[i]));
@@ -728,7 +772,11 @@ fn light_part(
 /// Pełne zdjęcie zajmuje dużo pamięci, więc po zamknięciu korekty znika.
 #[tauri::command(async)]
 fn light_end(app: Shared) {
-    *lock(&app.big) = None;
+    app.big.iter().for_each(|b| *lock(b) = None);
+    app.grown.iter().for_each(|g| *lock(g) = None);
+    if let Some(n) = lock(&app.raw).as_ref() {
+        n.rest();
+    }
 }
 
 #[tauri::command(async)]
@@ -862,7 +910,7 @@ fn image(app: &App, path: &str) -> Option<Vec<u8>> {
         _ => return None,
     };
     let r = r.and_then(|b| match edit {
-        Some(e) => edits::show(app, &b, e, kind == "full"),
+        Some(e) => edits::show(app, (&path, &b), e, kind == "full"),
         None => Ok(b),
     });
     r.map_err(|e| log::write("BŁĄD", &format!("obraz {kind} {}: {e}", path.display()))).ok()
@@ -993,12 +1041,16 @@ fn main() {
             light_part,
             page_cut,
             light_end,
+            raw::raw_open,
+            raw::film,
             edits::steps,
             edits::keep_steps,
             edits::set_edits,
             edits::edit_view,
             clip::clip_holes,
             clip::clip_copy,
+            clip::photo_size,
+            clip::photo_save,
             recipe::recipe,
             collage::collage_sheet,
             collage::collage_ground,

@@ -45,7 +45,7 @@ fn photo(app: &App, id: u32, most: u32, fine: bool) -> Result<RgbaImage, String>
     // brzegi wycina się tylko z całego pliku kopii
     let whole = fine || recipe.as_ref().is_some_and(|r| !edit.origin && r.cuts());
     let bytes = if whole { analyze::full(&home.join(&from.rel)) } else { app.store.view(&home, &from).map(|v| v.0) }.map_err(bad)?;
-    collage::photo(&bytes, &edit, recipe.as_deref(), &edits::kit(app, &edit)?, most).map_err(bad)
+    collage::photo((&home.join(&from.rel), &bytes), &edit, recipe.as_deref(), &edits::kit(app, &edit)?, most).map_err(bad)
 }
 
 /// To samo z pamięci: suwak i przeciąganie nie mogą za każdym razem dekodować zdjęcia od nowa.
@@ -99,7 +99,7 @@ pub enum Kind {
     Webp,
 }
 impl Kind {
-    fn ext(self) -> &'static str {
+    pub fn ext(self) -> &'static str {
         match self {
             Self::Jpg => "jpg",
             Self::Png => "png",

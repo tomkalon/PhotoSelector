@@ -66,6 +66,21 @@ const facts = id => {
   const x = S.shots[id], a = S.info[id];
   return [['Data', x.time == null ? '' : `${day(x.time)}, ${hour(x.time)}`], ['Aparat', x.camera], ['Obiektyw', x.lens], ['Ustawienia', settings(x.settings)], ['Wymiary', a ? `${a.width} × ${a.height}` : '']];
 };
+/** Recipe z aparatu Fujifilm, odczytane dopiero po otwarciu zdjęcia. Inne zdjęcia mają pustą listę. */
+const filmOf = id => S.films.get(id) ?? [];
+/** Dociąga recipe zdjęć z ekranu. Wołane, gdy obraz już widać, więc niczego nie opóźnia. */
+function needFilms(ids) {
+  const { films, turn } = S;
+  for (const id of ids) {
+    if (films.has(id)) continue;
+    films.set(id, []);
+    invoke('film', { turn, id }).then(rows => {
+      if (!rows?.length || films !== S.films) return;
+      films.set(id, rows);
+      if ($('stage') && (S.cur === id || S.other === id)) render();
+    }).catch(e => report('recipe z aparatu: ' + e));
+  }
+}
 const showButton = (id, t) => `<button class="soft" data-show="${id}" title="Otwórz ten folder w Eksploratorze z zaznaczonym zdjęciem">${t}</button>`;
 
 /** Jedno zdjęcie: ocena, a niżej dane, pliki i pozostałe pomiary. */
@@ -74,6 +89,7 @@ function sheetOne(id, list) {
   return `<div class="rate"><div class="top">${total(id)}<div class="bars">${scales([id]).map(([t, by]) => `<div>${what(by, t)}${well(id, by)}<b>${metric(id, by)}</b></div>`).join('')}</div></div>
     <div class="why"><p title="${esc(why(id, list))}">${esc(why(id, list))}</p>${h?.length ? `<svg role="img" aria-label="Histogram jasności" viewBox="0 0 252 100" preserveAspectRatio="none"><defs><linearGradient id="hist"><stop stop-color="#7d8490"/><stop offset="1" stop-color="#fff"/></linearGradient></defs><path fill="url(#hist)" d="M0 100${h.map((v, i) => `L${i * 4} ${100 - v}`).join('')}L252 100Z"/></svg>` : ''}</div></div>
   <div class="extra"><div class="facts"><h2>Zdjęcie</h2>${lines(facts(id).filter(r => r[1]).map(([t, v]) => [t, esc(v)]))}</div>
+    ${filmOf(id).length ? `<div class="facts film"><h2>Recipe z aparatu</h2>${lines(filmOf(id).map(([t, v]) => [t, esc(v)]))}</div>` : ''}
     <div class="files"><h2>Pliki</h2>${placesOf(id).map(([dir, all]) => `<p class="where">${esc(dir)}</p>${lines(all.map(f => [esc(f.name), mb(f.size)]))}`).join('')}${showButton(id, 'Pokaż w folderze')}
       <p class="dim">${x.jpg && x.raw ? 'Oznaczenie obejmuje oba pliki.' : x.jpg ? 'Bez pliku RAW.' : 'Podgląd z RAW-a, bez JPG.'}</p>${x.warning ? `<p class="note">${esc(x.warning)}</p>` : ''}
       ${x.copies.length ? `<p class="where">Inne wersje, zostaną na dysku</p>${x.copies.map(c => `<div class="row"><span>${esc(c)}</span></div>`).join('')}` : ''}</div>
@@ -82,7 +98,8 @@ function sheetOne(id, list) {
 /** Dwa zdjęcia: to, co wspólne, raz, a różnice w dwóch kolumnach. */
 function sheetTwo(ids, list) {
   const [a, b] = ids, size = (id, k) => S.shots[id][k] ? mb(S.shots[id][k].size) : '', where = id => placesOf(id).map(p => p[0]).join('\n');
-  const all = [...facts(a).map(([t, v], i) => [t, v, facts(b)[i][1]]), ['Folder', where(a), where(b)], ['JPG', size(a, 'jpg'), size(b, 'jpg')], ['RAW', size(a, 'raw'), size(b, 'raw')], ...readings(ids).map(([t, v]) => [t, v(a), v(b)])];
+  const film = [a, b].map(id => Object.fromEntries(filmOf(id)));
+  const all = [...facts(a).map(([t, v], i) => [t, v, facts(b)[i][1]]), ...Object.keys({ ...film[0], ...film[1] }).map(t => [t, film[0][t] ?? '', film[1][t] ?? '']), ['Folder', where(a), where(b)], ['JPG', size(a, 'jpg'), size(b, 'jpg')], ['RAW', size(a, 'raw'), size(b, 'raw')], ...readings(ids).map(([t, v]) => [t, v(a), v(b)])];
   const same = all.filter(r => r[1] && r[1] === r[2] && r[1] !== '–'), diff = all.filter(r => r[1] !== r[2]);
   const pic = (id, l) => `<div class="duo">${total(id)}<span>${l}</span></div>`;
   return `<div class="versus">${pic(a, 'A')}${pic(b, 'B')}<div class="bars">${scales(ids).map(([t, by]) => `<div><b>${metric(a, by)}</b>${well(a, by)}${what(by, t)}${well(b, by)}<b>${metric(b, by)}</b></div>`).join('')}</div><div class="both"><p><b>A.</b> ${esc(why(a, list))}</p><p><b>B.</b> ${esc(why(b, list))}</p></div></div>

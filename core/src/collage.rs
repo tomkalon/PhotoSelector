@@ -2,7 +2,7 @@
 //!
 //! Miejsca i rozmiary są względne, więc podgląd i pełny plik wyglądają tak samo. Układ jest zapisany w samym JPG, bez
 //! żadnych ścieżek, dzięki czemu kolaż można potem otworzyć i poprawić.
-use crate::analyze::{encode_fast, resized, upright};
+use crate::analyze::{encode_fast, resized};
 use crate::edit::{Edit, Kit};
 use crate::effect::{Back, BackKind, Effects, Frame, Paper, paper::Card, solid};
 use crate::export::{Format, Ready};
@@ -183,11 +183,11 @@ fn on_white(img: &RgbaImage) -> RgbImage {
 
 /// Zdjęcie tak, jak je widać w programie, najwyżej tak duże jak `most`, w kolorach sRGB: na jednej kartce mogą leżeć
 /// zdjęcia z różnymi profilami. `recipe` to przepis kopii, której ustawienia nie zaczynają od oryginału.
-pub fn photo(jpg: &[u8], edit: &Edit, recipe: Option<&Recipe>, kit: &Kit, most: u32) -> Result<RgbaImage, String> {
+pub fn photo((path, jpg): (&Path, &[u8]), edit: &Edit, recipe: Option<&Recipe>, kit: &Kit, most: u32) -> Result<RgbaImage, String> {
     let cut = recipe.filter(|r| !edit.origin && r.cuts()).map(|r| r.clear(edit, jpg, kit, most)).transpose()?.flatten();
     let (img, icc) = match cut {
         Some(v) => v,
-        None => edit.clear(upright(jpg)?, kit, most)?,
+        None => edit.clear(edit.start(jpg, path, kit)?, kit, most)?,
     };
     Ok(match icc.and_then(|p| to_srgb(&img, &p)) {
         Some(img) => img,
@@ -625,7 +625,7 @@ mod tests {
             let m = meta::read(&path).unwrap();
             assert_eq!((m.time, m.camera.as_str(), m.collage, m.signed, m.recipe, m.dims), (time, "", true, signed, false, Some((300, 200))));
             assert_eq!(Collage::read(&r.data).as_ref(), Some(&c));
-            assert_eq!(upright(&r.data).unwrap().0.dimensions(), (300, 200));
+            assert_eq!(crate::analyze::upright(&r.data).unwrap().0.dimensions(), (300, 200));
         }
         // inny program zmienił obraz, więc układ do niego nie pasuje
         let mut other = c.jpg(&img, None, false).unwrap().data;
@@ -679,12 +679,12 @@ mod tests {
         let img = RgbImage::from_pixel(400, 300, image::Rgb([180, 90, 60]));
         let adobe = moxcms::ColorProfile::new_adobe_rgb().encode().unwrap();
         let jpg = crate::analyze::encode_copy(&img, Some(&adobe), None).unwrap();
-        let p = photo(&jpg, &Edit::default(), None, &Kit::default(), 200).unwrap();
+        let p = photo((Path::new(""), &jpg), &Edit::default(), None, &Kit::default(), 200).unwrap();
         // w Adobe RGB ta sama liczba oznacza mocniejszą czerwień
         assert!(p.dimensions() == (200, 150) && p.get_pixel(100, 75).0[0] > 190, "{:?}", p.get_pixel(100, 75));
         let plain = crate::analyze::encode_copy(&img, Some(b"to nie profil"), None).unwrap();
-        assert!(photo(&plain, &Edit::default(), None, &Kit::default(), 200).unwrap().get_pixel(100, 75).0[0].abs_diff(180) < 3);
+        assert!(photo((Path::new(""), &plain), &Edit::default(), None, &Kit::default(), 200).unwrap().get_pixel(100, 75).0[0].abs_diff(180) < 3);
         let torn = Edit { effects: Effects { seed: 4, chips: Some(Chips::default()), ..Effects::default() }, ..Edit::default() };
-        assert!(photo(&plain, &torn, None, &Kit::default(), 400).unwrap().pixels().any(|p| p.0[3] == 0));
+        assert!(photo((Path::new(""), &plain), &torn, None, &Kit::default(), 400).unwrap().pixels().any(|p| p.0[3] == 0));
     }
 }

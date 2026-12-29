@@ -13,7 +13,7 @@ unmaintained = "workspace"
 [licenses]
 version = 2
 confidence-threshold = 0.9
-allow = ["MIT", "Apache-2.0", "GPL-3.0-only", "Unicode-3.0", "BSD-3-Clause", "Zlib", "MPL-2.0", "IJG", "CDLA-Permissive-2.0"]
+allow = ["MIT", "Apache-2.0", "GPL-3.0-only", "Unicode-3.0", "BSD-3-Clause", "Zlib", "MPL-2.0", "IJG", "CDLA-Permissive-2.0", "LGPL-2.1"]
 
 [bans]
 multiple-versions = "allow"

@@ -1,5 +1,5 @@
 //! Efekty i presety: lista, miniatury, wczytywanie, zapis do pliku i usuwanie. Podgląd jest razem ze światłem w `main.rs`.
-use crate::{App, Shared, color::Loaded, color::tile, lit, log};
+use crate::{App, Shared, color::Loaded, color::tile, log, raw::seen};
 use photoselector_core::{
     Rgb, RgbImage, analyze,
     color::{Color, OWN},
@@ -8,6 +8,7 @@ use photoselector_core::{
     imageops,
     light::{self, Light},
     preset::{Kind, Look},
+    raw::Raw,
 };
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -49,8 +50,8 @@ pub struct Tile {
 
 /// Zdjęcie w każdym z podanych wyglądów, jedno pod drugim w jednym JPG. Ramka mieści się w miniaturze.
 #[tauri::command(async)]
-pub fn look_sheet(turn: u64, id: usize, light: Light, tiles: Vec<Tile>, app: Shared) -> Result<tauri::ipc::Response, String> {
-    let l = lit(&app, turn, id)?;
+pub fn look_sheet(turn: u64, id: usize, raw: Option<Raw>, light: Light, tiles: Vec<Tile>, app: Shared) -> Result<tauri::ipc::Response, String> {
+    let (l, light) = seen(&app, turn, id, raw, light)?;
     let (w, h) = tile(l.img.width(), l.img.height());
     let (w, h) = (w.min(l.img.width()), h.min(l.img.height()));
     let bad = |t: &Tile| t.light.is_some_and(|l| !l.valid()) || !t.color.valid() || !t.effects.valid() || !(1.0..=8.0).contains(&t.zoom);
@@ -64,7 +65,7 @@ pub fn look_sheet(turn: u64, id: usize, light: Light, tiles: Vec<Tile>, app: Sha
         let own = t.preset.as_ref().map(|n| app.presets.get(Kind::Preset, n)).transpose()?;
         let luts = own.as_ref().map_or_else(|| app.luts.of(&t.color), |p| p.cubes(&app.luts))?;
         let e = Edit { color: t.color.clone(), effects: t.effects, ..Edit::default() };
-        fit(&e.look(img, Some(&Kit { luts, card: t.effects.card().and_then(|id| app.cards.get(id).ok()), sign: None }), None, t.zoom), w, h)
+        fit(&e.look(img, Some(&Kit { luts, card: t.effects.card().and_then(|id| app.cards.get(id).ok()), ..Kit::default() }), None, t.zoom), w, h)
     };
     let all: Vec<Vec<u8>> = tiles
         .par_iter()

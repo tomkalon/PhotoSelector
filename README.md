@@ -118,7 +118,8 @@ Sprawdzone na Androidzie. iPhone powinien działać tak samo, ale nie był jeszc
 W widoku **Seria** wybrane zdjęcie jest duże i widoczne w całości, a reszta serii układa się obok.
 Małe zdjęcia mogą mieć lekko przycięte brzegi. Kliknięcie małego zdjęcia zamienia je na duże.
 Panel oceny pokazuje punkty, uzasadnienie i histogram, a po przewinięciu także datę, obiektyw, pliki
-ze ścieżką folderu i pomiary, których nie ma w ocenie. **Pokaż w folderze** otwiera folder w Eksploratorze
+ze ścieżką folderu i pomiary, których nie ma w ocenie. Przy zdjęciach z aparatów Fujifilm jest też **Recipe z aparatu**: symulacja filmu,
+balans bieli, ziarno i reszta ustawień. Program czyta je dopiero po otwarciu zdjęcia i zapamiętuje. **Pokaż w folderze** otwiera folder w Eksploratorze
 z zaznaczonym zdjęciem.
 
 Gdy panel jest mały, widać w nim sam skrót. Okrągły przycisk w jego rogu otwiera wszystko **w oknie**, które
@@ -142,6 +143,11 @@ Strzałki idą po zdjęciach w tej samej kolejności. Program pamięta wielkoś�
 Narzędzia na dużym zdjęciu: powiększenie, mapa ostrości (im większa kropka, tym ostrzejszy fragment),
 linie kompozycji, kadrowanie, światło, kolor i znak wodny. Przycisk **i** (klawisz **I**) chowa i pokazuje
 napisy na zdjęciach. Bez nich decyzja zostaje jako małe kółko.
+
+Przy liniach kompozycji białe kółko pokazuje, gdzie program widzi temat zdjęcia.
+
+**Dyskietka** (klawisz **D**) zapisuje zdjęcie razem z poprawkami jako osobny plik JPG, PNG albo WebP.
+Miejsce wybiera się w oknie Windows, które zaczyna od ostatnio użytego folderu. Do wyboru są tylko rozmiary mniejsze od zdjęcia. Oryginał się nie zmienia.
 
 Nad listą serii są ikony składowych oceny, sposób łączenia zdjęć w serie (ścisłe, zwykłe, luźne)
 i kolejność. Nazwa ikony pojawia się po najechaniu. Skróty klawiszowe, filtr serii i dziennik są
@@ -268,7 +274,7 @@ się miejscem, w którym jest najwięcej szczegółów, więc może źle wskaza�
 
 Każdy kadr możesz poprawić: przesunąć ramkę, zmienić proporcje i obrót (strzałki ← → co 0,1°).
 
-**Zapisz ustawienia** (Enter) zapamiętuje kadr przy zdjęciu i [nie zmienia pliku](#zapisane-ustawienia).
+**Zapisz** (Enter) zapamiętuje kadr przy zdjęciu i [nie zmienia pliku](#zapisane-ustawienia).
 **Zapisz od razu kopię** tworzy plik obok oryginału.
 
 Prostowanie działa ostrożnie: bez wyraźnych pionów lub horyzontu program zostawia zdjęcie bez obrotu.
@@ -302,7 +308,7 @@ Kafelki leżą w **folderach**: belka z nazwą jest nad tym, co do folderu nale�
 kafelka, a przeciągnięcie przestawia go. Kafelek przeciągnięty do innego folderu zmienia miejsce. Ołówek przy nazwie
 i przycisk **Nowy folder** otwierają okno, w którym zaznacza się zawartość. Usunięcie folderu zostawia kafelki w pasku.
 Przyciski z prawej włączają i wyłączają widok folderów oraz zmieniają wysokość paska. Program pamięta cały ten układ
-i ostatnio otwartą półkę, a **Przywróć domyślne** nie rusza folderów.
+i ostatnio otwartą półkę, a na każdej półce także miejsce, do którego przewinięto pasek. **Przywróć domyślne** nie rusza folderów.
 
 Gotowe style to Ciepły, Retro, Klisza, Negatyw 90 (szmaragdowa zieleń i twardy kontrast), Portret, Wyrazisty, trzy do przyrody: Las (głęboka zieleń), Łąka (jasna, soczysta zieleń) i Złota godzina (bursztyn), dwa na ulicę: Rdza i stal oraz Południe, Chłodny, Wyblakły i trzy czarno-białe: Czarno-biały (jasna skóra), Monochrom (czysta szarość) i Srebrny (głęboka czerń i miękkie światła). **Wczytaj z plików** pod plusem dodaje własne style z plików `.cube`, takich jak w DaVinci Resolve, Photoshopie
 czy LightCraft. Program kopiuje je do swoich danych, więc plik źródłowy nie musi zostać na miejscu, a kopia danych
@@ -328,6 +334,24 @@ w wierszu zdejmuje jeden LUT. Wszystkie zapisują się też w presecie, razem z 
 - Pod **Więcej** są jeszcze **Klarowność** (wyraźniejsze albo miększe szczegóły) i **Winieta** (ciemniejsze albo
   jaśniejsze rogi). Winieta układa się do gotowego kadru.
 
+### RAW zamiast JPG
+
+Gdy zdjęcie ma też RAW, na dole podglądu są przyciski **JPG**, **RAW** i **Obok siebie**. W bibliotece i w serii nadal widać JPG,
+a RAW przydaje się wtedy, gdy w JPG brakuje szczegółów w światłach albo cieniach.
+
+- **Recipe z aparatu** zaczyna od kolorów takich jak w JPG, a w opisie widać ustawienia odczytane z pliku, na przykład symulację filmu.
+  Program odtwarza te kolory z podglądu zapisanego w RAW-ie, więc wynik jest bardzo podobny, ale nie identyczny.
+- **Czysty RAW** nie ma stylu z aparatu. Jest spokojniejszy i bardziej szary, więc to dobry początek dla LUT-ów.
+- **Obok siebie** pokazuje JPG po lewej i RAW po prawej. Granicę można przeciągać.
+
+Na RAW-ie działają LUT-y i suwaki, bez presetów, efektów, papieru i tła. LUT-y do RAW-ów mają osobną listę: **Asfalt** i **Tynk**,
+a wczytane pliki `.cube` są na obu. **Ekspozycja** ma większy zakres niż w JPG, a w zakładce **Światło** dochodzą **Odszumianie** i **Ostrość**.
+JPG i RAW mają osobne ustawienia, więc przełączanie niczego nie gubi.
+
+**Zapisz** zapamiętuje suwaki, a **Zapisz jako JPG** tworzy nowy plik obok oryginału. Plik RAW nigdy się nie zmienia.
+Strzałka obok przycisków chowa je pod zdjęcie. Program nie poprawia zniekształceń obiektywu, które aparat usuwa w JPG,
+więc przy szerokich kątach brzegi mogą się trochę różnić. Sprawdzone na plikach RAF z Fujifilm X-S20.
+
 ### Powiększenie i historia
 
 Kliknięcie w zdjęcie (albo **P**) powiększa je w tym miejscu do 100%, a kółko myszy lub przyciski w rogu do 200% i 400%.
@@ -335,9 +359,11 @@ Przeciąganie przesuwa, a drugie kliknięcie albo Esc wraca do całego zdjęcia.
 i efektami, a nie rozciągnięty podgląd. Przytrzymanie spacji pokazuje oryginał w tym samym miejscu.
 
 **Historia** u góry panelu zapisuje każdą zmianę z miniaturą, nazwą i wartością. Kliknięty krok od razu widać na zdjęciu.
-**Ctrl+Z** cofa, a **Ctrl+Y** ponawia. **Zapisz ustawienia** i **Zapisz kopię** zapamiętują historię przy zdjęciu (do 60 kroków,
+**Ctrl+Z** cofa, a **Ctrl+Y** ponawia. **Zapisz** i **Zapisz kopię** zapamiętują historię przy zdjęciu (do 60 kroków,
 dla 1000 ostatnich zdjęć). **Nadpisz JPG** ją kasuje, bo to już nowe zdjęcie, a historia zapisanej kopii zaczyna się od **Oryginału** i **Zapisanej kopii**.
 Kadr i znak wodny nie są częścią tej historii, a kopia danych jej nie obejmuje.
+Jeśli zdjęcie ma znak wodny, widać go w podglądzie Korekty, także w powiększeniu, tak jak będzie w zapisanym pliku.
+Przytrzymany przycisk oryginału pokazuje zdjęcie bez znaku.
 
 ### Efekty i presety
 
@@ -434,7 +460,7 @@ wysłać komuś innemu. Własnego obrazka z tła w presecie nie ma, więc u inne
 
 **Auto** cofa tylko wyraźne zabarwienie i dodaje kontrastu mglistym zdjęciom. Dobrych zdjęć nie zmienia.
 
-**Zapisz ustawienia** (Enter) zapamiętuje korektę przy zdjęciu i nie zmienia pliku. **Zapisz kopię** i **Nadpisz JPG**
+**Zapisz** (Enter) zapamiętuje korektę przy zdjęciu i nie zmienia pliku. **Zapisz kopię** i **Nadpisz JPG**
 zapisują ją od razu.
 
 Strzałka obok **Wyzeruj światło** albo **Wyzeruj kolor** otwiera listę: oba zerowania, **Wróć do oryginału**, a w kopii też
@@ -487,7 +513,7 @@ albo nadpisaniem oryginału, który ma takie kopie, program ostrzega; nie dotycz
 poprawiasz sam plik kopii.
 
 Pliki są zapisywane w najwyższej jakości JPG, więc bywają około dwa razy większe od oryginału. Bieli bez
-szczegółów nie da się odzyskać z JPG. Do dużych zmian lepszy jest RAW.
+szczegółów nie da się odzyskać z JPG. Do dużych zmian lepszy jest [RAW](#raw-zamiast-jpg).
 
 ## Kolaż
 

@@ -115,12 +115,13 @@
     <div id="cropRatios" role="group" aria-label="Proporcje kadru"></div>
     <button id="cropSwap" class="soft"></button>
     <div class="last"><p id="cropNote" class="dim"></p>
-      <div class="twin"><button id="cropCancel" class="soft" title="Zamknij bez zmian (Esc)">Anuluj</button><button id="cropSave" class="main"></button></div>
+      <div class="twin"><button id="cropCancel" class="soft" title="Zamknij bez zmian (Esc)">Anuluj</button><button id="cropSave" class="main"></button><i data-tip="saveCrop"></i></div>
       <button id="cropCopy" class="soft" title="Zapisz od razu osobny plik obok oryginału">Zapisz od razu kopię</button></div>
   </aside>
 </div>
 <div id="light" role="dialog" tabindex="-1" aria-modal="true" aria-label="Korekta" hidden>
-  <div id="lightLeft"><div id="lightArea"><img id="lightPhoto" alt="Podgląd poprawionego zdjęcia" draggable="false"><img id="lightExact" alt="" draggable="false" hidden><span id="lightTag" class="tag" hidden>Oryginał</span>
+  <div id="lightLeft"><div id="lightArea"><img id="lightPhoto" alt="Podgląd poprawionego zdjęcia" draggable="false"><img id="lightExact" alt="" draggable="false" hidden><div id="lightPair" hidden><img id="pairPhoto" alt="JPG z aparatu" draggable="false"><span class="tag">JPG z aparatu</span><span class="tag">RAW</span><button id="pairGrip" role="slider" aria-label="Granica między JPG i RAW" aria-valuemin="0" aria-valuemax="100" title="Przeciągnij, żeby porównać"></button></div><span id="lightTag" class="tag" hidden>Oryginał</span>
+    <span id="rawWait" class="tag" role="status" hidden>Wczytuję RAW…</span><div id="rawBar" hidden><div id="rawModes" class="seg" role="group" aria-label="Który plik edytujesz"><button data-rawmode="jpg" title="Edytuj JPG z aparatu">JPG</button><button data-rawmode="raw" title="Edytuj RAW: więcej szczegółów w światłach i cieniach">RAW</button><button data-rawmode="pair" title="JPG i RAW na jednym zdjęciu, z granicą do przesuwania"><span>Obok siebie</span></button></div><div id="rawStyle" class="seg" role="group" aria-label="Od czego zaczyna RAW" hidden><button data-rawstyle="clean" title="Kolory prosto z matrycy, bez stylu z aparatu">Czysty RAW</button><button data-rawstyle="recipe" title="Kolory jak w JPG z aparatu">Recipe z aparatu</button></div><button id="rawTuck" aria-controls="rawModes rawStyle"></button></div>
     <div id="lutGone" role="status"><div class="panel" hidden><span></span><button id="lutUndo" class="soft" title="Ctrl+Z">Cofnij</button></div></div>
     <div id="lightZoom" class="seg" role="group" aria-label="Powiększenie"><button data-scale="0" title="Całe zdjęcie">Całe</button><button data-scale="1" title="Prawdziwe punkty zdjęcia. To samo daje kliknięcie w zdjęcie"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16.500 16.500 21 21M11 8v6M8 11h6"/></svg><span>100%</span></button><button data-scale="2" title="Dwa razy większe">200%</button><button data-scale="4" title="Cztery razy większe, na ekran o dużej rozdzielczości">400%</button></div></div>
   <div id="looks" class="panel" role="group" aria-label="Style, efekty, papier, tło i presety" hidden><div id="lookTiles"></div><div id="lookKinds" role="group" aria-label="Co wybierasz"></div><div id="lookView" role="group" aria-label="Układ paska"></div><div id="addMenu" class="panel" role="group" aria-label="Wczytaj albo zapisz" hidden></div><input id="cardFile" type="file" accept="image/*" hidden></div></div>
@@ -134,20 +135,20 @@
     <div data-part="light">
     <div class="slide lead"><label for="light-exposure"><span>Ekspozycja</span><b id="light-exposure-text"></b></label>
       <input id="light-exposure" type="range" min="-1.5" max="1.5" step="0.05" title="Dwa kliknięcia wracają do zera"></div>
-    <div class="tone"><h3 id="tone-highlights">Światła</h3>
+    <div class="tone"><div class="asked"><h3 id="tone-highlights">Światła</h3><i data-tip="highlights"></i></div>
       <div class="modes" role="group" aria-labelledby="tone-highlights" data-tone="highlights"></div>
       <div class="slide"><label for="light-highlights"><span>Światła, siła</span><b id="light-highlights-text"></b></label>
         <input id="light-highlights" type="range" min="-1" max="1" step="0.01" title="Dwa kliknięcia wracają do zera"></div></div>
-    <div class="tone"><h3 id="tone-shadows">Cienie</h3>
+    <div class="tone"><div class="asked"><h3 id="tone-shadows">Cienie</h3><i data-tip="shadows"></i></div>
       <div class="modes" role="group" aria-labelledby="tone-shadows" data-tone="shadows"></div>
       <div class="slide"><label for="light-shadows"><span>Cienie, siła</span><b id="light-shadows-text"></b></label>
-        <input id="light-shadows" type="range" min="-1" max="1" step="0.01" title="Dwa kliknięcia wracają do zera"></div></div></div>
+        <input id="light-shadows" type="range" min="-1" max="1" step="0.01" title="Dwa kliknięcia wracają do zera"></div></div><div id="rawSlides" hidden></div></div>
     <div data-part="color"><div id="lookPanel" hidden></div><div id="colorLut"><div id="lutJoin" class="twin" role="group" aria-label="Kilka LUT-ów naraz"></div><div id="colorSlides"></div>
       <button id="colorMore" class="soft" aria-controls="colorRest"></button><div id="colorRest"></div></div></div>
     <div class="twin"><button id="lightPattern" class="soft" title="Inne zdjęcia sesji dopasujesz potem do tego">Ustaw jako wzór</button><button id="lightMatch" class="soft"></button></div>
     <button id="lightHold" class="soft" title="Przytrzymaj przycisk albo spację">Przytrzymaj, aby zobaczyć oryginał</button>
-    <div class="last"><p id="lightNote" class="dim">„Zapisz ustawienia” zapamiętuje korektę przy zdjęciu i nie zmienia pliku. Kopię lub nadpisanie możesz zrobić później w „Poprawki”.</p>
-      <div class="twin lead2"><button id="lightCancel" class="soft" title="Zamknij bez zmian (Esc)">Anuluj</button><button id="lightKeep" class="main" title="Zapamiętaj korektę przy zdjęciu, bez zmiany pliku (Enter)">Zapisz ustawienia</button></div>
+    <div class="last"><p id="lightNote" class="dim" hidden></p>
+      <div class="twin lead2"><button id="lightCancel" class="soft" title="Zamknij bez zmian (Esc)">Anuluj</button><button id="lightKeep" class="main" title="Zapamiętaj korektę przy zdjęciu, bez zmiany pliku (Enter)">Zapisz</button><i data-tip="save"></i></div>
       <div class="twin"><span class="split"><button id="lightCopy" title="Zapisz od razu osobny plik obok oryginału">Zapisz kopię</button><button id="webOpen" class="arrow" aria-expanded="false" aria-controls="webMenu" aria-label="Zapisz jako WebP albo PNG" title="Zapisz jako WebP albo PNG z przezroczystym tłem"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 14l5-5 5 5"/></svg></button></span><button id="lightOver" class="soft" title="Oryginał zostanie w ukrytym folderze. RAW się nie zmieni.">Nadpisz JPG</button></div>
       <div id="webSaid" role="status" hidden><span></span><button id="webShow" class="soft">Pokaż plik</button></div>
       <div id="webMenu" class="panel" role="group" aria-label="Plik na stronę internetową" hidden><h3>Plik na stronę internetową</h3><p id="webNote" class="dim"></p>
@@ -239,6 +240,13 @@
     <div id="takeHoles"><b>Zdjęcia z ramką</b><div class="lseg" role="group" aria-label="Zdjęcia z ramką"><button data-holes="jpg" title="Jeden zwykły obraz z białym tłem">JPG</button><button data-holes="webp" title="Przezroczyste tło, mały plik">WebP</button><button data-holes="png" title="Przezroczyste tło, duży plik">PNG</button></div></div>
     <div class="go"><button id="takeInto" class="soft" title="Całe pliki, JPG razem z RAW">Do folderu…</button><button id="takeClip" class="main" title="Potem wkleisz je klawiszami Ctrl+V"></button></div></div>
 </dialog>
+<dialog id="fileBox" aria-labelledby="fileTitle">
+  <h2 id="fileTitle">Zapisz zdjęcie jako plik</h2>
+  <p id="fileOf" class="dim"></p>
+  <div class="fld"><b>Rodzaj pliku</b><div id="fileKind" class="lseg" role="group" aria-label="Rodzaj pliku"><button data-kind="jpg">JPG</button><button data-kind="png">PNG</button><button data-kind="webp">WebP</button></div><p id="fileNote" class="dim"></p></div>
+  <div class="fld"><b>Rozmiar</b><div id="fileSide" class="lseg" role="group" aria-label="Rozmiar"></div><p id="fileSize" class="dim" role="status"></p></div>
+  <div class="actions"><button id="fileNo" class="soft">Anuluj</button><button id="fileGo" class="main" title="Wybierzesz miejsce i nazwę">Zapisz…</button></div>
+</dialog>
 <dialog id="kolPick" aria-labelledby="kolPickTitle">
   <div class="ends"><div><h2 id="kolPickTitle"></h2><p id="kolPickOf" class="dim" role="status"></p></div><select id="kolPickFrom" aria-label="Sesja"></select><button id="kolPickClose" class="soft">Anuluj</button><button id="kolPickGo" class="main"></button></div>
   <div id="kolPickList" class="shots" role="group" aria-label="Zdjęcia sesji"></div>
@@ -293,7 +301,7 @@
 <script src="effects.js"></script>
 <script src="folders.js"></script>
 <script src="zoom.js"></script>
-<script src="past.js"></script>
+<script src="past.js"></script><script src="raw.js"></script><script src="file.js"></script>
 <script src="originals.js"></script>
 <script src="edits.js"></script>
 <script src="tips.js"></script><script src="many.js"></script>

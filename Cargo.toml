@@ -13,6 +13,9 @@ opt-level = 3
 [profile.dev.package.zune-core]
 opt-level = 3
 
+[profile.dev.package.rawler]
+opt-level = 3
+
 [profile.dev.package.tract-linalg]
 opt-level = 3
 [profile.dev.package.tract-core]
