@@ -2,6 +2,36 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.14.1
+
+### Stara ramka
+
+Efekt „Ramka” ma dwa nowe suwaki: „Starość” i „Pożółkłe brzegi”. Starzeje się tylko papier ramki, a zdjęcie zostaje bez zmian.
+
+| Nowa | Stara |
+| --- | --- |
+| ![Nowa](upgrades/0.14.1/ramka-nowa.webp) | ![Stara](upgrades/0.14.1/ramka-stara.webp) |
+
+### Lekki obrót na papierze
+
+W „Papierze” zdjęcie można przekręcić do 5° w każdą stronę, a kartka pod nim leży prosto.
+
+| Prosto | Obrót 3° |
+| --- | --- |
+| ![Prosto](upgrades/0.14.1/papier-prosto.webp) | ![Obrót 3°](upgrades/0.14.1/papier-obrot.webp) |
+
+### Zdejmij papier
+
+Gdy zdjęcie ma pod sobą i papier, i tło, w „Tle” zdejmiesz sam papier jednym przyciskiem.
+
+![Zdejmij papier](upgrades/0.14.1/zdejmij-papier.webp)
+
+### Większy wybór z AI
+
+„Wybierz na sociale z AI” wybiera teraz do 200 zdjęć, a liczbę możesz wpisać. Powyżej 20 zdjęć AI układa album, a nie jeden wpis.
+
+![Większy wybór z AI](upgrades/0.14.1/ai-ile.webp)
+
 ## 0.14.0
 
 ### Korekta na RAW-ie

@@ -4,16 +4,13 @@
  * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
-  version: '0.14.0',
+  version: '0.14.1',
   items: [
-    { title: 'Korekta na RAW-ie', text: 'Gdy w JPG brakuje szczegółów, a obok jest RAW, przełącz się na niego pod zdjęciem. Zaczynasz od czystego RAW-a albo od kolorów z aparatu, a „Obok siebie” porównuje go z JPG. RAW ma własne LUT-y, a jego plik się nie zmienia.', pics: [['raw', '']] },
-    { title: 'Nowe presety: Natura', text: 'Trzy presety na zieleń i ciepłe światło: „Po deszczu”, „Letnia łąka” i „Ostatnie słońce”.', pics: [['natura-przed', 'Przed'], ['natura-las', 'Po deszczu']] },
-    { title: 'Nowe presety: Street', text: 'Dwa presety na miasto. Wcześniejsze presety są teraz w folderze „Retro”.', pics: [['street-rdza', 'Dworzec'], ['street-poludnie', 'Targ w słońcu']] },
-    { title: 'Zapis jako plik', text: 'Przycisk z dyskietką nad zdjęciem (klawisz D) zapisuje je jako JPG, PNG albo WebP, z poprawkami i znakiem wodnym. Program pamięta ostatni folder.', pics: [['dyskietka', '']] },
-    { title: 'Recipe z aparatu', text: 'Panel informacji pokazuje ustawienia zdjęcia z Fuji, na przykład symulację filmu i ziarno.', pics: [['recipe', '']] },
-    { title: 'Znak wodny w Korekcie', text: 'Podgląd Światła, Koloru i Efektów pokazuje teraz znak wodny, tak jak zapisany plik.', pics: [] },
+    { title: 'Stara ramka', text: 'Efekt „Ramka” ma dwa nowe suwaki: „Starość” i „Pożółkłe brzegi”. Starzeje się tylko papier ramki, a zdjęcie zostaje bez zmian.', pics: [['ramka-nowa', 'Nowa'], ['ramka-stara', 'Stara']] },
+    { title: 'Lekki obrót na papierze', text: 'W „Papierze” zdjęcie można przekręcić do 5° w każdą stronę, a kartka pod nim leży prosto.', pics: [['papier-prosto', 'Prosto'], ['papier-obrot', 'Obrót 3°']] },
+    { title: 'Zdejmij papier', text: 'Gdy zdjęcie ma pod sobą i papier, i tło, w „Tle” zdejmiesz sam papier jednym przyciskiem.', pics: [['zdejmij-papier', '']] },
+    { title: 'Większy wybór z AI', text: '„Wybierz na sociale z AI” wybiera teraz do 200 zdjęć, a liczbę możesz wpisać. Powyżej 20 zdjęć AI układa album, a nie jeden wpis.', pics: [['ai-ile', '']] },
   ],
-
 };
 /** Po aktualizacji z wersji `old`. Nowy użytkownik nie potrzebuje listy zmian. */
 function showNews(old) {
