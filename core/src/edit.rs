@@ -461,6 +461,15 @@ mod tests {
             Edit { light, color, effects: effects(Some(FrameKind::Instant)), ..Edit::default() },
             Edit { effects: effects(Some(FrameKind::Deckle)), ..Edit::default() },
             Edit { effects: effects(Some(FrameKind::Film)), ..Edit::default() },
+            Edit {
+                effects: Effects {
+                    frame: Some(Frame { yellow: 0.8, rim: 0.7, ..Frame::default() }),
+                    page: Some(crate::effect::Page { turn: -2.4, ..Default::default() }),
+                    ..Effects::default()
+                },
+                ..Edit::default()
+            },
+            Edit { effects: Effects { page: Some(crate::effect::Page { turn: 5.0, ..Default::default() }), ..Effects::default() }, ..Edit::default() },
             Edit { light, effects: two(Some(FrameKind::Instant), None), ..Edit::default() },
             Edit { effects: two(None, Some(FrameKind::Deckle)), ..Edit::default() },
             Edit { effects: Effects { back: table(0.0), ..Effects::default() }, ..Edit::default() },

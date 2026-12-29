@@ -13,11 +13,13 @@ const PAGES = { white: ['Kredowy', 'Papier kredowy'], plain: ['Zwykły', 'Zwykł
 const CARD_SHAPES = { photo: 'Jak zdjęcie', square: 'Kwadrat', portrait: '4:5' };
 /** Suwaki: [nazwa, od, do, krok, na start]. */
 const CARD_SLIDES = { size: ['Wielkość zdjęcia', .4, .95, .01, .75], turn: ['Obrót', -15, 15, .5, 0], shade: ['Cień', 0, 1, .01, .55] };
+/** Na papierze zdjęcie może leżeć tylko trochę krzywo. */
+const PAGE_TURN = [-5, 5, .1];
 const CARD_FLAWS = { yellow: ['Starość', 0], rim: ['Pożółkłe brzegi', 0], texture: ['Brud', 0], wear: ['Zagięcia', 0] };
 const FLAW_TIPS = { yellow: 'Cały papier żółknie, a na starszym pojawiają się rdzawe plamki', rim: 'Brzegi ciemnieją, a środek zostaje jasny, jak w starej książce', texture: 'Nalot, smugi, pyłki i zacieki', wear: 'Zagięty róg, a od połowy suwaka także zgięcie w poprzek' };
 /** Obie warstwy: pole w stanie okna, wybór, suwaki, nazwa w historii i napis, gdy jest wyłączona. */
 const LAYERS = {
-  page: { at: 'page', slides: ['size'], name: 'Papier', off: 'Bez papieru' },
+  page: { at: 'page', slides: ['size', 'turn'], name: 'Papier', off: 'Bez papieru' },
   back: { at: 'card', slides: Object.keys(CARD_SLIDES), name: 'Tło', off: 'Bez tła' },
 };
 /** Czy kartka nie jest nowa. */
@@ -26,9 +28,9 @@ Object.assign(ICONS, { page: 'M6 4h12v11l-5 5H6zM18 15h-5v5', lies: 'M8 4h12v12H
 
 /** Tło z zapisu jako stan okna. Wyłączone pamięta swoje ustawienia, tak jak efekty. */
 const cardState = b => ({ on: !!b, own: 0, kind: 'white', shape: 'photo', size: .75, turn: 0, shade: .55, ...b, old: { yellow: 0, rim: 0, texture: 0, wear: 0, layout: 0, ...b?.old } });
-/** Papier to ta sama kartka, tylko bez obrotu, cienia i własnego obrazka. */
+/** Papier to ta sama kartka, tylko bez cienia i własnego obrazka. */
 const pageState = p => ({ ...cardState(p), ...(!p && { kind: 'plain' }) });
-const pageJson = ({ kind, shape, size, old }) => ({ kind, shape, size, ...(isWorn({ old }) && { old }) });
+const pageJson = ({ kind, shape, size, turn, old }) => ({ kind, shape, size, turn, ...(isWorn({ old }) && { old }) });
 /** Tło tak, jak rozumie je silnik. */
 const cardJson = ({ on: _, own, old, ...c }) => ({ ...c, ...(c.kind === 'own' && { own }), ...(isWorn({ old }) && { old }) });
 const cardName = c => cardNames(c.kind)?.[0] ?? L?.own.cards.find(x => x.id === c.own)?.name ?? 'Moja kartka';
@@ -45,6 +47,11 @@ function pickPage(kind) {
   const p = L.page;
   L.page = !kind || p.on && p.kind === kind ? { ...p, on: false } : { ...p, on: true, kind };
   relook();
+}
+/** Zdejmuje papier spod zdjęcia, które leży na tle. */
+function dropPage() {
+  L.page = { ...L.page, on: false };
+  relook(L.note.on && !noteFrame(looked().effects) ? 'Papier zdjęty. Podpis potrzebuje papieru albo ramki, więc teraz go nie widać.' : '');
 }
 function backTiles() {
   const { color, effects } = looked(), { back: _, ...rest } = /** @type {any} */ (effects ?? { seed: L.seed });
@@ -100,9 +107,9 @@ function backPanel(box) {
   const seg = (data, all, label) => `<div class="seg" role="group" aria-label="${label}">${Object.entries(all).map(([k, t]) => `<button data-${data}="${k}">${t}</button>`).join('')}</div>`;
   $('colorPick').textContent = !c.on ? layer : (paper ? PAGES[c.kind] : cardNames(c.kind))?.[1] ?? cardName(c);
   $('colorAbout').textContent = L.said || (paper ? c.on ? 'Zdjęcie jest wydrukowane na tej stronie, więc faktura i plamy papieru przechodzą przez farbę.' : 'Wydrukuj zdjęcie na papierze, jak w książce. Wybierz papier na pasku.'
-    : c.on ? `${L.page.on ? 'Cała strona' : 'Zdjęcie'} leży na tle i rzuca na nie cień.` : 'Połóż na czymś zdjęcie albo całą zadrukowaną stronę. Wybierz tło na pasku.');
+    : c.on ? L.page.on ? `Cała strona leży na tle i rzuca na nie cień. Zdjęcie ma pod sobą ${PAGES[L.page.kind][1].toLowerCase()}.` : 'Zdjęcie leży na tle i rzuca na nie cień.' : 'Połóż na czymś zdjęcie albo całą zadrukowaną stronę. Wybierz tło na pasku.');
   if (!c.on) return put(box, '');
-  put(box, `${seg('backshape', shapes, 'Kształt kartki')}${slides.map(k => { const [t, a, b, s] = CARD_SLIDES[k]; return slide(k, leaf ? 'Szerokość druku' : t, a, b, s); }).join('')}<hr>
+  put(box, `${!paper && L.page.on ? '<div class="only"><button id="pageOff" class="soft" title="Zostanie samo tło, a na nim zdjęcie">Zdejmij papier</button></div>' : ''}${seg('backshape', shapes, 'Kształt kartki')}${slides.filter(k => k !== 'turn' || !leaf).map(k => { const [t] = CARD_SLIDES[k], [a, b, s] = k === 'turn' && paper ? PAGE_TURN : CARD_SLIDES[k].slice(1); return slide(k, leaf ? 'Szerokość druku' : t, a, b, s); }).join('')}<hr>
     <div><h3>Niedoskonałości ${paper ? 'papieru' : 'tła'}</h3><p class="dim">${paper ? 'Widać je także na zdjęciu, bo jest częścią strony.' : 'Dotyczą tylko tła. Efekty zdjęcia ustawiasz osobno.'}</p></div>${Object.entries(CARD_FLAWS).map(([k, [t]]) => slide(k, t, 0, 1, .01, FLAW_TIPS[k])).join('')}<button id="backRandom" class="soft" title="Wylosuj inne plamy i zagięcia">${icon('again')}Inny układ</button>`);
   $('backRandom').disabled = !isWorn(c);
   for (const i of box.querySelectorAll('input')) { const k = i.id.slice(at.length + 1), v = c[k] ?? c.old[k]; i.value = v; $(i.id + '-text').textContent = cardText(k, v); }
@@ -113,6 +120,7 @@ function clickBack(b) {
   const d = b.dataset;
   if ('back' in d) pickBack(d.back);
   else if ('page' in d) pickPage(d.page);
+  else if (b.id === 'pageOff') dropPage();
   else if (b.id === 'cardNew') $('cardFile').click();
   else if (d.backshape) changeCard({ shape: d.backshape });
   else if (b.id === 'backRandom') { const { old } = L[LAYERS[L.kind].at]; changeCard({ old: { ...old, layout: old.layout + 1 } }); }

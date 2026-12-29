@@ -1429,7 +1429,21 @@ async function ai(browser) {
 
   // wybór na sociale: temat, liczba, kolejność i dalsza droga zdjęć
   await at(() => { B.sent = null; B.menu = 'stage'; renderLib(); });
-  await page.click('[data-a^="aipick"]'); await page.fill('#aiWords', 'Spokojny poranek nad wodą'); await page.click('#aiTask [data-count="3"]');
+  await page.click('[data-a^="aipick"]'); await page.fill('#aiWords', 'Spokojny poranek nad wodą');
+  // jeden wpis mieści 20 zdjęć, a większy wybór to już album
+  const counts = page.locator('#aiTask [data-count]'); assert.deepEqual(await counts.allTextContents(), ['1', '3', '5', '10', '20', '50', '100']);
+  assert.ok(await counts.evaluateAll(a => a.every(b => b.scrollWidth <= b.clientWidth)));
+  await page.click('#aiTask [data-count="20"]'); assert.ok(!(await text('#aiLeft')).includes('na album'));
+  // własna liczba z klawiatury: bez liter, najwyżej 200, a puste pole nic nie zmienia
+  const own = page.locator('#aiCount'), counted = () => at(() => [AI.task.count, [...document.querySelectorAll('#aiTask [data-count][aria-pressed=true]')].map(b => b.textContent).join(), $('aiCount').value]);
+  await own.click(); await page.keyboard.type('1x50'); assert.deepEqual(await counted(), [150, '', '150']); assert.ok((await text('#aiLeft')).includes('na album'));
+  await page.keyboard.press('Tab'); await shot('ai-album-zadanie');
+  await own.fill('999'); assert.deepEqual(await counted(), [200, '', '200']);
+  await own.fill(''); await page.keyboard.press('Tab'); assert.deepEqual(await counted(), [200, '', '200']);
+  await own.fill('0'); await page.keyboard.press('Tab'); assert.deepEqual(await counted(), [200, '', '200']);
+  await page.click('#aiTask [data-eye=street]'); assert.deepEqual(await counted(), [200, '', '200']); await page.click('#aiTask [data-eye=world]');
+  await page.click('#aiTask [data-count="20"]'); assert.deepEqual(await counted(), [20, '20', '']);
+  await page.click('#aiTask [data-count="3"]');
   assert.equal(await page.locator('#aiTask [data-eye=world]').getAttribute('aria-pressed'), 'true'); await shot('ai-sociale-zadanie');
   await page.click('#aiGo'); await page.locator('#aiDone').waitFor(); assert.ok((await text('#aiDone')).includes('/wybierz-zdjecia')); await page.click('#aiGo');
   const c = (await last('ai_prepare')).order; assert.deepEqual([c.kind, c.words, c.count, c.eye], ['wybor', 'Spokojny poranek nad wodą', 3, 'world']);

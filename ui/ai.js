@@ -117,7 +117,11 @@ const AI_TASKS = { style: ['Jednolity styl', 'Ten sam wygląd w całej serii'], 
 const AI_MODELS = { haiku: 'Haiku', sonnet: 'Sonnet' }, AI_EFFORTS = { low: 'Mało', medium: 'Średnio', high: 'Dużo' };
 /** Okiem jakiego fotografa. Pełne opisy są w zasadach oceniania, pod tymi samymi nazwami. */
 const AI_EYES = { world: ['Świat i natura', 'W duchu National Geographic: prawda, światło, opowieść o miejscu, ludziach i przyrodzie.'], street: ['Ulica', 'Ułamek sekundy, gest i humor. Ziarno i poruszenie to nie wada.'], family: ['Rodzina', 'Szczere miny, bliskość i drobiazgi ważne po latach.'], gallery: ['Galeria', 'Pomysł, forma, cisza i nastrój. Zdjęcie nie musi się tłumaczyć.'] };
-const AI_COUNTS = { 1: '1', 3: '3', 5: '5', 10: '10', 20: '20' };
+const AI_COUNTS = { 1: '1', 3: '3', 5: '5', 10: '10', 20: '20', 50: '50', 100: '100' };
+/** Najwięcej, ile można wpisać. Tyle samo przyjmuje program. */
+const MOST_PICKS = 200;
+/** Tyle zdjęć mieści jeden wpis na Instagramie. */
+const ONE_POST = 20;
 const AI_WORDS = { przerobka: ['Własnymi słowami, jeśli chcesz', 'Np. jednolite retro, jak ze starego filmu'], wybor: ['Temat wpisu', 'Np. spokojny poranek nad wodą. Bez tematu AI wybierze najmocniejsze zdjęcia.'] };
 /** Przerobić da się tylko JPG, a kolaży nie ruszamy. */
 const forAi = (t, k = t.scope) => t.s.photos.filter(p => !p.collage && (t.kind !== 'przerobka' || p.jpg) && AI_SCOPES[k][1](p));
@@ -140,6 +144,7 @@ async function loadRules() {
 const plainRules = text => text.split('\n').map(x => x.trim()).filter(x => x && !x.startsWith('# ')).map(x => x.startsWith('#') ? `<b>${esc(x.replace(/^#+\s*/, ''))}</b>` : `<p>${esc(x.replace(/[*`]/g, ''))}</p>`).join('');
 const segAi = (key, all, now, off = k => !k) => `<div class="lseg" role="group" aria-label="${key}">${Object.entries(all).map(([k, t]) => `<button data-${key}="${k}" aria-pressed="${k === now}"${off(k) ? ' disabled' : ''}>${Array.isArray(t) ? t[0] : t}</button>`).join('')}</div>`;
 const copyRow = (text, under, what) => `<div class="cmd">${icon('next')}<span><b>${esc(text)}</b><small>${under}</small></span><button class="soft" data-copy="${what}">Kopiuj</button></div>`;
+const countWords = n => `Najwyżej tyle. Gdy pasuje mniej, AI wybierze mniej.${n > ONE_POST ? ` To wybór na album: jeden wpis na Instagramie mieści ${ONE_POST}.` : ''}`;
 function drawTask() {
   const t = AI.task; if (!t) return;
   const rate = t.kind === 'ocena', pick = t.kind === 'wybor', n = forAi(t).length, name = esc(t.s.name), own = AI.state.own, cmd = KINDS_AI[t.kind].cmd, many = n > 1000;
@@ -153,7 +158,7 @@ function drawTask() {
     const file = (title, under, act, label) => `<div class="file">${icon('note3')}<span><b>${title}</b><small>${under}</small></span><button class="soft" data-do="${act}">${label}</button></div>`;
     const how = `<div class="fld"><b>Model${about('model')}</b>${segAi('model', AI_MODELS, t.model)}<small>Haiku zużywa najmniej limitu. Sonnet jest dokładniejszy.</small></div><div class="fld"><b>Ile ma myśleć${about('effort')}</b>${segAi('effort', AI_EFFORTS, t.effort)}<small>Więcej myślenia to dłuższe czekanie i więcej limitu.</small></div>`;
     const eye = `<div class="fld"><b>Okiem jakiego fotografa${about('eye')}</b>${segAi('eye', AI_EYES, t.eye)}<small>${AI_EYES[t.eye][1]}</small></div>`;
-    put($('aiLeft'), scopes + (pick ? `<div class="fld"><b>Ile zdjęć we wpisie</b>${segAi('count', AI_COUNTS, String(t.count))}<small>Najwyżej tyle. Gdy pasuje mniej, AI wybierze mniej.</small></div>${eye}` : rate ? eye + how + `<div class="fld"><b>Zapis w plikach${about('log')}</b>${file('Dziennik AI', AI.state.log === AI.state.dir ? 'W folderze wymiany' : esc(parts2(AI.state.log).slice(-2).join('\\')), 'log', 'Zmień…')}<small>Oceny i opisy, liczby programu, rady i Twoje kciuki.</small></div>`
+    put($('aiLeft'), scopes + (pick ? `<div class="fld"><b>Ile zdjęć wybrać</b><div class="many1">${segAi('count', AI_COUNTS, String(t.count))}<input id="aiCount" type="text" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="Inna" aria-label="Inna liczba, od 1 do ${MOST_PICKS}" title="Wpisz liczbę od 1 do ${MOST_PICKS}" value="${AI_COUNTS[t.count] ? '' : t.count}"></div><small id="aiCountSaid">${countWords(t.count)}</small></div>${eye}` : rate ? eye + how + `<div class="fld"><b>Zapis w plikach${about('log')}</b>${file('Dziennik AI', AI.state.log === AI.state.dir ? 'W folderze wymiany' : esc(parts2(AI.state.log).slice(-2).join('\\')), 'log', 'Zmień…')}<small>Oceny i opisy, liczby programu, rady i Twoje kciuki.</small></div>`
       : `<div class="fld"><b>Co ma zrobić</b><div class="todo">${Object.entries(AI_TASKS).map(([k, [a, b]]) => `<button data-todo="${k}" aria-pressed="${t.tasks[k]}"><i>${icon('keep')}</i><span><b>${a}</b><small>${b}</small></span></button>`).join('')}</div></div>`));
     const face = [...forAi(t)].slice(0, 3).map(p => `<img alt="" src="${pic(p)}">`).join('');
     put($('aiRight'), rate ? `<div class="fld"><b>Umiejętność${about('rules')}</b>${file('Ocena zdjęć.md', own ? 'Twoja wersja' : 'Domyślna, dołączona do programu', 'rules', 'Edytuj')}</div><div class="rules">${plainRules(t.rules)}</div>`
@@ -182,6 +187,18 @@ async function sendTask() {
 async function copyText(b, text) {
   try { await navigator.clipboard.writeText(text); b.textContent = 'Skopiowano'; setTimeout(() => { if (b.isConnected) b.textContent = 'Kopiuj'; }, 1500); } catch (e) { AI.task.said = 'Nie udało się skopiować. ' + aiFail('schowek', e); drawTask(); }
 }
+/** Wpisana liczba. Pole zostaje to samo, żeby nie uciekł z niego kursor. */
+$('aiTask').addEventListener('input', e => {
+  const i = e.target; if (i.id !== 'aiCount' || !AI.task) return;
+  const n = Math.min(MOST_PICKS, +i.value.replace(/\D/g, ''));
+  i.value = n || '';
+  if (n) AI.task.count = n;
+  for (const b of $('aiLeft').querySelectorAll('[data-count]')) b.setAttribute('aria-pressed', +b.dataset.count === AI.task.count);
+  $('aiCountSaid').textContent = countWords(AI.task.count);
+  $('aiLeft')._html = null;
+});
+// puste pole wraca do liczby, która obowiązuje
+$('aiTask').addEventListener('change', e => { if (e.target.id === 'aiCount' && AI.task) e.target.value = AI_COUNTS[AI.task.count] ? '' : AI.task.count; });
 $('aiTask').addEventListener('click', e => {
   const b = e.target.closest('button'), t = AI.task; if (!b || !t || b.disabled || b.id === 'busyStop') return;
   if (b.id === 'aiNo') { if (t.done) invoke('ai_open', { what: 'dir' }).catch(x => { t.said = aiFail('folder AI', x); drawTask(); }); else $('aiTask').close(); return; }
@@ -288,7 +305,7 @@ function scoresPage(p) {
 /** Zdjęcia wybrane do wpisu, w kolejności publikacji. */
 function picksPage(p) {
   const j = jobNow(), n = p.rows.filter(r => !p.off.has(r.nr)).length, wait = j && j.ready < j.total, no = n ? '' : ' disabled';
-  return `<main>${top2('Wybór na sociale', `${esc(j?.session)}${j?.words ? `, temat: „${esc(j.words)}”` : ''}. ${wait ? `AI obejrzało ${j.ready} z ${j.total}, wybór pojawi się na końcu.` : p.rows.length ? 'Kolejność jest taka, jak we wpisie. Odznacz te, których nie chcesz.' : ''}`, closer)}
+  return `<main>${top2('Wybór na sociale', `${esc(j?.session)}${j?.words ? `, temat: „${esc(j.words)}”` : ''}. ${wait ? `AI obejrzało ${j.ready} z ${j.total}, wybór pojawi się na końcu.` : p.rows.length ? `${p.rows.length > ONE_POST ? 'Kolejność jest taka, jak w albumie.' : 'Kolejność jest taka, jak we wpisie.'} Odznacz te, których nie chcesz.` : ''}`, closer)}
     <div class="deals">${p.rows.map((r, i) => `<button class="deal" data-p="pick:${r.nr}" aria-pressed="${!p.off.has(r.nr)}" title="${esc(r.name)}"><span class="pair"><span><img alt="" data-view="${r.nr}:0"><i>${i + 1}</i></span></span><span class="why2"><span>${esc(r.reason)}</span><i>${icon('keep')}</i></span></button>`).join('') || (wait ? '' : '<p class="dim none">AI nie znalazło zdjęć, które pasują do tego tematu.</p>')}</div></main>
   <div class="saveBar">${icon('shield')}<p>${p.said ? `<b class="note" role="status">${esc(p.said)}</b>` : 'Program niczego nie publikuje. Skopiowane zdjęcia wkleisz do wpisu klawiszami Ctrl+V.'}</p><button class="soft" data-p="select"${no}>Zaznacz w bibliotece</button><button class="soft" data-p="collage"${no}>Zrób kolaż…</button><button class="main" data-p="copy"${no}>Kopiuj ${photosWord(n)}…</button></div>`;
 }

@@ -272,7 +272,7 @@ fn prepare(app: &App, o: Order) -> Result<String, String> {
         return Err("Zaznacz, co AI ma zrobić.".into());
     }
     if o.kind == Kind::Wybor && !(1..=ai::MOST_PICKS).contains(&o.count) {
-        return Err(format!("Do wpisu można wybrać od 1 do {} zdjęć.", ai::MOST_PICKS));
+        return Err(format!("Można wybrać od 1 do {} zdjęć.", ai::MOST_PICKS));
     }
     let mut spots = app.library.spots(&o.ids);
     let (root, shots, on) = spots.pop().filter(|_| spots.is_empty()).ok_or("Lista zdjęć zmieniła się w międzyczasie. Otwórz okienko jeszcze raz.")?;
@@ -858,7 +858,9 @@ mod tests {
         assert_eq!(ready(&dir, &j), 2);
         std::fs::write(ai::job_dir(&dir, &id).join("wyniki/wybor.json"), r#"[{"nr":3,"powod":"Na początek."}]"#).unwrap();
         assert_eq!((ready(&dir, &j), j.eye), (3, Some(Eye::Family)));
-        assert!(prepare(&r.app, Order { count: 0, ..r.order(Kind::Wybor, &["Las/a.jpg"]) }).is_err());
+        for (count, fits) in [(0, false), (ai::MOST_PICKS, true), (ai::MOST_PICKS + 1, false)] {
+            assert_eq!(prepare(&r.app, Order { count, ..r.order(Kind::Wybor, &["Las/a.jpg"]) }).is_ok(), fits, "{count}");
+        }
     }
 
     #[test]

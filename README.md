@@ -378,7 +378,7 @@ a ptaszek na kafelku od razu włącza go albo wyłącza.
 | Stara kartka | Pożółknięcie, plamy i faktura papieru, przetarcia i zagięcia: na rogu i w środku, wzdłuż brzegów, wszędzie, na pół albo na cztery |
 | Brud i plamy | Zacieki po wodzie i piasek, czyli drobne rdzawe plamki, razem albo osobno. Leżą też na ramce |
 | Wykruszone brzegi | Odpadająca przy brzegach emulsja i ciemne rogi. Cały brzeg jest miękki i postrzępiony, z szarymi przetarciami |
-| Ramka | Odbitka, natychmiastowa, ząbkowana albo klisza. Dokłada się na zewnątrz, więc plik robi się większy. Granica zdjęcia i białego brzegu jest lekko miękka i nierówna, jak na papierze |
+| Ramka | Odbitka, natychmiastowa, ząbkowana albo klisza. Dokłada się na zewnątrz, więc plik robi się większy. Granica zdjęcia i białego brzegu jest lekko miękka i nierówna, jak na papierze. **Starość** i **Pożółkłe brzegi** postarzają samą ramkę, a zdjęcia nie ruszają |
 | Zacieki światła | Światło, które wpadło do aparatu |
 | Poświata | Rozlane jasne miejsca: filmowa z czerwoną obwódką albo miękka mgiełka |
 | Kurz i rysy | Pyłki, włoski i rysy z negatywu, z ilością i wielkością |
@@ -401,7 +401,8 @@ a włókna, drobinki, plamy i zagięcia widać na samym zdjęciu. Na kredowym na
 
 Z **Ramką** to nie nadruk, tylko gotowa odbitka, która leży na papierze: rzuca krótki cień, a papier przez nią nie prześwituje.
 
-Strona ma kształt zdjęcia, kwadratu albo 4:5, a suwak ustawia wielkość zdjęcia. **Starość**, **Brud** i **Zagięcia**
+Strona ma kształt zdjęcia, kwadratu albo 4:5, a suwaki ustawiają wielkość zdjęcia i lekki **Obrót**, do 5 stopni.
+**Starość**, **Brud** i **Zagięcia**
 postarzają papier, a na zerze jest nowy. **Pożółkłe brzegi** przyciemniają go tylko dookoła, a środek zostaje jasny,
 jak w książce, która długo stała na półce. Jeden bok, ten od grzbietu, jest jaśniejszy. **Inny układ** losuje to na nowo.
 
@@ -447,6 +448,7 @@ papieru albo stołu. Program zapisuje jego kopię u siebie, a krzyżyk na kafelk
 Suwaki ustawiają wielkość tego, co leży, obrót i cień. Wady tła mają te same trzy suwaki co papier i nie zależą od
 efektów zdjęcia, więc czyste zdjęcie może leżeć na starej kartce i odwrotnie. Gotowe presety nie zmieniają papieru
 ani tła, oprócz presetu **Leksykon**, który drukuje zdjęcie na papierze drzewnym.
+Gdy włączone są papier i tło naraz, **Zdejmij papier** w „Tle” zostawia samo tło.
 
 ### Gotowe presety
 
@@ -664,7 +666,7 @@ we własnym Claude Code i wpisuje polecenie, a program wczytuje odpowiedzi z pli
   Przed oceną wybiera się, okiem jakiego fotografa: Świat i natura (domyślnie), Ulica, Rodzina albo Galeria. Po całej sesji
   AI pisze też, **nad czym popracować** w technice, z przykładami. Zasady są w pliku `Ocena zdjęć.md`, który można zmienić.
   Kciukiem zaznaczasz, czy AI ma rację.
-- **Wybierz na sociale z AI** (`/wybierz-zdjecia`): wybór najwyżej 20 zdjęć na wpisany temat, w kolejności publikacji. Wybrane
+- **Wybierz na sociale z AI** (`/wybierz-zdjecia`): wybór od 1 do 200 zdjęć (gotowe liczby albo własna) na wpisany temat, w kolejności publikacji. Jeden wpis na Instagramie mieści 20, większy wybór przydaje się na album. Wybrane
   zdjęcia można skopiować, zaznaczyć w bibliotece albo złożyć w kolaż. Program niczego nie publikuje.
 - **Przerób z AI** (`/przerob-zdjecia`): Claude dobiera same ustawienia. Obraz robi program, a zaznaczone propozycje
   zapisuje jako kopie w nowym folderze, na przykład „Wigilia AI”. Sesja zostaje bez zmian.

@@ -199,11 +199,11 @@ pub struct Brief<'a> {
     pub words: &'a str,
     pub tasks: Tasks,
     pub eye: Eye,
-    /// Ile zdjęć wybrać do wpisu.
+    /// Ile zdjęć wybrać do wpisu albo albumu.
     pub count: usize,
 }
-/// Więcej zdjęć nie mieści się w jednym wpisie na Instagramie.
-pub const MOST_PICKS: usize = 20;
+/// Najwięcej zdjęć w jednym wyborze. Wpis na Instagramie mieści 20, reszta przydaje się na album.
+pub const MOST_PICKS: usize = 200;
 
 /// Zapisuje opis zadania i porcje. Podglądy muszą już być na miejscu, bo zadanie widać dopiero z tym plikiem.
 pub fn write_job(dir: &Path, job: &str, brief: Brief, photos: &[Photo]) -> Result<(), String> {
@@ -745,6 +745,10 @@ mod tests {
         assert_eq!((seen(part, 23), picks(&dir, pick, 23)), (vec![3, 4], None));
         std::fs::write(job_dir(&dir, pick).join("wyniki/wybor.json"), r#"[{"nr":3,"powod":"Na początek."},{"nr":99},{"nr":3},{"nr":1}]"#).unwrap();
         assert_eq!(picks(&dir, pick, 23).unwrap().iter().map(|p| p.nr).collect::<Vec<_>>(), [3, 1]);
+        // duży wybór wraca cały, ale nie większy, niż pozwala program
+        let long: Vec<_> = (1..=MOST_PICKS + 5).map(|nr| serde_json::json!({ "nr": nr, "powod": "x" })).collect();
+        std::fs::write(job_dir(&dir, pick).join("wyniki/wybor.json"), serde_json::to_vec(&long).unwrap()).unwrap();
+        assert_eq!(picks(&dir, pick, 1000).unwrap().len(), MOST_PICKS);
         // cudzy folder zostaje nietknięty
         let other = dir.join("cudzy");
         std::fs::create_dir(&other).unwrap();

@@ -12,6 +12,8 @@ use std::sync::Arc;
 
 /// Największy obrót w stopniach. Tyle samo ma suwak.
 pub const TURN: f32 = 15.0;
+/// Na papierze zdjęcie może leżeć tylko trochę krzywo.
+pub const PAGE_TURN: f32 = 5.0;
 /// Jaką część kartki zajmuje odbitka: od i do.
 pub const SIZE: [f32; 2] = [0.4, 0.95];
 
@@ -32,12 +34,12 @@ pub(super) struct Table {
 impl Page {
     /// Drukuje się tylko na zwykłym papierze, a nie na zeszycie, kartonie ani na własnym obrazku.
     pub fn valid(&self) -> bool {
-        matches!(self.kind, BackKind::White | BackKind::Plain | BackKind::Cream | BackKind::Pulp) && self.sheet().valid()
+        matches!(self.kind, BackKind::White | BackKind::Plain | BackKind::Cream | BackKind::Pulp) && self.turn.abs() <= PAGE_TURN && self.sheet().valid()
     }
-    /// Ta sama kartka co w tle, tylko bez obrotu i cienia.
+    /// Ta sama kartka co w tle, tylko bez cienia.
     pub(super) fn sheet(&self) -> Back {
-        let Self { kind, shape, size, old } = *self;
-        Back { kind, shape, size, old, turn: 0.0, shade: 0.0, own: 0 }
+        let Self { kind, shape, size, turn, old } = *self;
+        Back { kind, shape, size, old, turn, shade: 0.0, own: 0 }
     }
 }
 

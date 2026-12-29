@@ -29,6 +29,8 @@ fn main() {
         })
         .collect();
     let h: u32 = rows.iter().map(|r| r[0].height() + 6).sum();
+    // z ramką obraz jest szerszy
+    let w = rows.iter().flatten().map(RgbImage::width).max().unwrap_or(w);
     let mut sheet = RgbImage::new(edits.len() as u32 * (w + 6), h);
     let mut y = 0;
     for r in &rows {

@@ -1796,8 +1796,14 @@ async function levels(page, { calls, text, slide, key }) {
   await last(); assert.equal(await page.evaluate(() => L.steps.length), steps);
   await page.click('[data-fx="fx:frame"]'); await page.click('[data-fxcolor=cream]');
   const seed = await page.evaluate(() => L.seed), two = await shown();
-  assert.deepEqual([two.seed, two.frame.kind, two.grain.amount, two.over], [seed, 'instant', .5, { frame: { kind: 'print', color: 'cream', width: .45 } }]);
+  assert.deepEqual([two.seed, two.frame.kind, two.grain.amount, two.over], [seed, 'instant', .5, { frame: { kind: 'print', color: 'cream', width: .45, yellow: 0, rim: 0 } }]);
   assert.deepEqual([await rows(), await text('#colorAbout'), await last(), await text('[data-kind=fx] i')], [['Ramka i 1 inny', 'Ramka*'], 'Otacza wszystko, co jest w numerze 1.', ['Ramka (numer 2)', 'włączone'], '3']);
+  // stara ramka: suwaki są tam, gdzie widać żółknięcie
+  await last(); await slide('fx-yellow', .6); await last(); await slide('fx-rim', .4); assert.deepEqual([(await shown()).over.frame.yellow, (await shown()).over.frame.rim, await last()], [.6, .4, ['Ramka (numer 2): pożółkłe brzegi', '0% → 40%']]);
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/stara-ramka.png' });
+  await page.click('[data-fxcolor=black]'); assert.deepEqual([await page.locator('#fx-yellow').isHidden(), await page.locator('#fx-width').isVisible()], [true, true]);
+  await page.click('[data-fxcolor=cream]'); await page.locator('#fx-yellow').dblclick(); await page.locator('#fx-rim').dblclick();
+  assert.deepEqual((await shown()).over, two.over); await last();
   assert.deepEqual(await page.locator('#lookTiles .cell:not([data-nth=""])').evaluateAll(a => a.map(x => [x.dataset.cell, x.dataset.nth])), [['fx:frame', '2']]);
   // kafelek pokazuje efekt na numerze 1, a powiększone ziarno samo
   assert.deepEqual(await page.evaluate(() => lookTiles().filter(t => ['fx:paper', 'fx:grain'].includes(t.id)).map(t => Object.keys(t.tile.effects))), [['seed', 'grain'], ['seed', 'grain', 'frame', 'over']]);
@@ -1845,14 +1851,18 @@ async function levels(page, { calls, text, slide, key }) {
   await last(); await page.click('[data-kind=page]');
   assert.deepEqual([await page.locator('[data-page]').evaluateAll(a => a.map(b => b.textContent)), await text('#colorPick')], [['Bez papieru', 'Kredowy', 'Zwykły', 'Kremowy', 'Drzewny'], 'Papier']);
   await page.click('[data-page=cream]');
-  assert.deepEqual([(await shown()).page, (await shown()).back, await last()], [{ kind: 'cream', shape: 'photo', size: .75 }, before.back, ['Papier: Kremowy', 'włączony']]);
-  assert.deepEqual([await page.locator('#page-turn, #page-shade').count(), await text('#colorPick')], [0, 'Kremowy papier']);
+  assert.deepEqual([(await shown()).page, (await shown()).back, await last()], [{ kind: 'cream', shape: 'photo', size: .75, turn: 0 }, before.back, ['Papier: Kremowy', 'włączony']]);
+  assert.deepEqual([await page.locator('#page-shade').count(), await text('#colorPick')], [0, 'Kremowy papier']);
+  // na papierze zdjęcie leży najwyżej trochę krzywo
+  assert.deepEqual(await page.evaluate(() => ['min', 'max'].map(k => $('page-turn')[k])), ['-5', '5']);
+  await slide('page-turn', 1.5); assert.deepEqual([(await shown()).page.turn, await last()], [1.5, ['Papier: obrót', '0° → +1,5°']]); await page.locator('#page-turn').dblclick();
   await slide('page-yellow', .5); await last(); await slide('page-size', .6); assert.deepEqual(await last(), ['Papier: wielkość zdjęcia', '75% → 60%']);
-  await page.click('#backRandom'); assert.deepEqual((await shown()).page, { kind: 'cream', shape: 'photo', size: .6, old: { yellow: .5, rim: 0, texture: 0, wear: 0, layout: 1 } });
+  await page.click('#backRandom'); assert.deepEqual((await shown()).page, { kind: 'cream', shape: 'photo', size: .6, turn: 0, old: { yellow: .5, rim: 0, texture: 0, wear: 0, layout: 1 } });
   await page.locator('#page-size').dblclick(); assert.equal((await shown()).page.size, .75);
   if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/papier.png' });
-  await page.click('[data-kind=back]'); assert.ok((await text('#colorAbout')).startsWith('Cała strona leży'));
-  await last(); await page.click('[data-kind=page]'); await page.click('[data-page=cream]');
+  await page.click('[data-kind=back]'); assert.ok((await text('#colorAbout')).startsWith('Cała strona leży') && (await text('#colorAbout')).includes('kremowy papier'));
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/zdejmij-papier.png' });
+  await last(); await page.click('#pageOff'); assert.equal(await page.locator('#pageOff').count(), 0);
   assert.deepEqual([(await shown()).page, (await shown()).back, await last()], [undefined, before.back, ['Bez papieru', 'zamiast: Kremowy']]);
   // preset zamienia efekty, a kartka zostaje
   await page.click('[data-kind=preset]'); await page.click('[data-preset="preset:slide"]');

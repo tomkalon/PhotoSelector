@@ -16,10 +16,12 @@ mod fold;
 pub mod leaf;
 pub(crate) mod paper;
 mod stain;
+mod tan;
 use back::Table;
 use caption::{Caption, Printed};
 use fold::{Creases, laid_bare};
 use stain::Stains;
+use tan::Tan;
 
 /// Rodzaj z krótką nazwą w pliku.
 macro_rules! kinds {
@@ -64,12 +66,12 @@ effects! {
     Grain { kind: GrainKind = GrainKind::Classic, amount: f32 = 0.5, size: f32 = 0.4 }
     Paper { kind: FoldKind = FoldKind::Middle, yellow: f32 = 0.6, texture: f32 = 0.5, wear: f32 = 0.45, rim: f32 = 0.0, layout: u32 = 0 }
     Chips { amount: f32 = 0.55, size: f32 = 0.4, dark: f32 = 0.5, layout: u32 = 0 }
-    Frame { kind: FrameKind = FrameKind::Print, color: FrameColor = FrameColor::White, width: f32 = 0.45 }
+    Frame { kind: FrameKind = FrameKind::Print, color: FrameColor = FrameColor::White, width: f32 = 0.45, yellow: f32 = 0.0, rim: f32 = 0.0 }
     Leak { kind: LeakKind = LeakKind::Orange, amount: f32 = 0.6, size: f32 = 0.5, layout: u32 = 0 }
     Glow { kind: GlowKind = GlowKind::Film, amount: f32 = 0.55, size: f32 = 0.4 }
     Dust { kind: DustKind = DustKind::Both, amount: f32 = 0.45, size: f32 = 0.5, layout: u32 = 0 }
     Stain { kind: StainKind = StainKind::Mixed, amount: f32 = 0.5, size: f32 = 0.5, power: f32 = 0.6, layout: u32 = 0 }
-    Page { kind: BackKind = BackKind::Plain, shape: BackShape = BackShape::Photo, size: f32 = 0.75, old: Option<Paper> = None }
+    Page { kind: BackKind = BackKind::Plain, shape: BackShape = BackShape::Photo, size: f32 = 0.75, turn: f32 = 0.0, old: Option<Paper> = None }
     Back { kind: BackKind = BackKind::Cream, shape: BackShape = BackShape::Photo, size: f32 = 0.75, turn: f32 = 0.0, shade: f32 = 0.55, old: Option<Paper> = None, own: u32 = 0 }
 }
 
@@ -861,7 +863,7 @@ impl Effects {
         let g = self.grain.map(|e| [e.amount, e.size, 0.0]);
         let p = self.paper.map(|e| [e.yellow, e.texture, e.wear]);
         let c = self.chips.map(|e| [e.amount, e.size, e.dark]);
-        let f = self.frame.map(|e| [e.width, 0.0, 0.0]);
+        let f = self.frame.map(|e| [e.width, e.yellow, e.rim]);
         let l = self.leak.map(|e| [e.amount, e.size, 0.0]);
         let w = self.glow.map(|e| [e.amount, e.size, 0.0]);
         let d = self.dust.map(|e| [e.amount, e.size, 0.0]);
@@ -1150,6 +1152,7 @@ impl Effects {
             let specks = dirt.as_ref().map(|d| d.row(py)).unwrap_or_default();
             let stains = sheet.stains.as_ref().map(|s| s.row(y)).unwrap_or_default();
             let note = note.as_ref().map(|n| n.row(y));
+            let spots = frame.as_ref().map(|f| f.row(y)).unwrap_or_default();
             // pod zaokrąglonym rogiem ramki zdjęcie też musi być
             let inside = (top..top + h).contains(&row);
             for (col, px) in line.as_chunks_mut::<N>().0.iter_mut().enumerate() {
@@ -1170,11 +1173,11 @@ impl Effects {
                     }
                     if let (Some(left_of), Some(f)) = (torn, &frame) {
                         let n = (row - top - from[1]) as usize * img.width() as usize + (col - left - from[0]) as usize;
-                        c = blend(f.board.map(|v| v * (1.0 - f.shade)), c, f32::from(left_of[n]) / 255.0);
+                        c = blend(f.paper(&spots, x, y).map(|v| v * (1.0 - f.shade)), c, f32::from(left_of[n]) / 255.0);
                     }
                 }
                 if let Some(f) = &frame {
-                    f.put(&mut c, x, y, at, py);
+                    f.put(&mut c, &spots, x, y, at, py);
                 }
                 if let Some(n) = &note {
                     n.put(&mut c, x, y);
@@ -1230,6 +1233,7 @@ struct Border {
     rough: Wave,
     worn: Wave,
     line: Line,
+    tan: Option<Tan>,
 }
 /// Granica zdjęcia i białego brzegu. Na prawdziwej odbitce robiła ją maska nad papierem, więc jest prosta, ale trochę
 /// miękka, lekko faluje, ma niepełne rogi, a papier leżał odrobinę krzywo.
@@ -1292,9 +1296,29 @@ impl Border {
             rough: Wave::new(190.0 / size.short, 0.7, seed.wrapping_add(30), 1.0),
             worn: Wave::new(26.0 / size.short, 0.3, seed.wrapping_add(31), 1.0),
             line: Line::new(size.short, seed.wrapping_add(40)),
+            tan: Tan::new(
+                f,
+                full,
+                size.short,
+                m[0].min(m[1]) as f32,
+                if f.kind == FrameKind::Deckle { size.short * 0.0135 } else { 0.0 },
+                seed.wrapping_add(60),
+            ),
         }
     }
-    fn put(&self, c: &mut [f32; 3], x: f32, y: f32, px: f32, py: f32) {
+    /// Plamki w tym wierszu ramki.
+    fn row(&self, y: f32) -> stain::Row<'_> {
+        self.tan.as_ref().map(|a| a.row(y)).unwrap_or_default()
+    }
+    /// Kolor papieru ramki, bez cienia przy zdjęciu.
+    fn paper(&self, spots: &stain::Row, x: f32, y: f32) -> [f32; 3] {
+        let mut c = self.board;
+        if let Some(a) = &self.tan {
+            a.put(&mut c, spots, x, y);
+        }
+        c
+    }
+    fn put(&self, c: &mut [f32; 3], spots: &stain::Row, x: f32, y: f32, px: f32, py: f32) {
         let s = &self.size;
         if px.min(s.w - px).min(py).min(s.h - py) > self.line.most + self.round {
             return;
@@ -1310,7 +1334,7 @@ impl Border {
             self.line.inside(px, py, s.w, s.h, self.round)
         };
         let k = if straight { f32::from(d > 0.0) } else { step(-self.line.soft, self.line.soft, d) };
-        let mut board = self.board;
+        let mut board = self.paper(spots, x, y);
         if self.kind == FrameKind::Film {
             let (along, across, wide) = if self.full.1 > self.full.0 { (y, x, self.full.0) } else { (x, y, self.full.1) };
             let u = along.rem_euclid(self.gap) - self.gap / 2.0;
@@ -1397,6 +1421,35 @@ mod tests {
             assert_eq!(done(&e, sunny()), done(&e, sunny()));
             // siła zero to brak zmian
             assert!(e.scaled(0.0).is_none());
+        }
+    }
+
+    #[test]
+    fn an_old_frame_leaves_the_photo_alone() {
+        let (w, h) = (900, 600);
+        let make = |kind, color, yellow, rim| {
+            let e = Effects { seed: 7, frame: Some(Frame { kind, color, yellow, rim, ..Frame::default() }), ..Effects::default() };
+            assert!(e.valid());
+            (e.finish(photo(w, h), 1.0, None), e.margins(w, h))
+        };
+        for kind in [FrameKind::Print, FrameKind::Instant, FrameKind::Deckle] {
+            for (yellow, rim) in [(1.0, 0.0), (0.0, 1.0), (0.6, 0.6)] {
+                let ((new, [l, t, ..]), (old, _)) = (make(kind, FrameColor::White, 0.0, 0.0), make(kind, FrameColor::White, yellow, rim));
+                // sama granica zdjęcia i ramki jest miękka, więc patrzymy trochę głębiej
+                let inner = |i: &RgbImage| image::imageops::crop_imm(i, l + 12, t + 12, w - 24, h - 24).to_image();
+                assert!(new.dimensions() == old.dimensions() && inner(&new) == inner(&old), "{kind:?}");
+                // papier jest cieplejszy: niebieski gaśnie bardziej niż czerwony
+                let at = |i: &RgbImage| i.get_pixel(l / 2, t + h / 2).0.map(i32::from);
+                let (a, b) = (at(&new), at(&old));
+                assert!(a[2] - b[2] > 8 && a[2] - b[2] > a[0] - b[0], "{kind:?} {a:?} {b:?}");
+            }
+            // same brzegi: przy krawędzi pliku ciemniej niż przy zdjęciu
+            let (rim, [l, t, ..]) = make(kind, FrameColor::White, 0.0, 1.0);
+            let mean = |x: u32| (0..h).map(|y| u32::from(rim.get_pixel(x, t + y).0[2])).sum::<u32>() / h;
+            assert!(mean(l * 2 / 5) + 10 < mean(l - 4), "{kind:?} {} {}", mean(l * 2 / 5), mean(l - 4));
+        }
+        for (kind, color) in [(FrameKind::Film, FrameColor::White), (FrameKind::Print, FrameColor::Black)] {
+            assert!(make(kind, color, 1.0, 1.0) == make(kind, color, 0.0, 0.0));
         }
     }
 
