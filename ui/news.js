@@ -4,13 +4,10 @@
  * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
-  version: '0.15.0',
+  version: '0.16.0',
   items: [
-    { title: 'Cały kadr i kolorowe ramki', text: 'Miniatury w selekcji pokazują całe zdjęcie. Ramka mówi o decyzji: zielona zostaje, niebieska do edycji, czerwona odrzucone. Pasek pod zdjęciem mówi, czy to oryginał, korekta, czy niezapisana korekta. Przyciski decyzji stoją teraz w kolejności: Zostaw, Do edycji, Odrzuć.', pics: [['kafelki-przed', 'Przed'], ['kafelki-po', 'Po']] },
-    { title: 'Uczciwa ostrość małych plików', text: 'Zdjęcie zapisane w małym pliku nie dostaje już wyższej oceny ostrości niż to samo zdjęcie w pełnym rozmiarze. Małe pliki ocenią się raz od nowa.', pics: [] },
-    { title: 'Lepszy wybór z AI', text: 'AI porównuje podobne ujęcia między sobą i dobrze układa pierwsze pięć zdjęć, bo te widać najpierw. Kolejność zmienisz, przeciągając zdjęcia. Ostateczny wybór zawsze robi Sonnet.', pics: [['ai-kolejnosc', '']] },
-    { title: 'Nazwy po kolei', text: 'Kopiowane zdjęcia mogą dostać nazwy z numerami, na przykład ppt44_01.jpg. Możesz je też zapisać od razu w wybranym folderze.', pics: [['nazwy-po-kolei', '']] },
-    { title: 'JPG ze złą końcówką', text: 'Zdjęcie JPG, które ma w nazwie na przykład .png, też się wczyta. Gdy w dodanym folderze nic nie widać, program mówi dlaczego.', pics: [] },
+    { title: 'Import z Nikona', text: 'Zdjęcia z Nikona wejdą prosto do programu, bez kabla i bez aplikacji Nikona. Sprawdzony jest model Z5II. JPG i RAW łączą się w pary także wtedy, gdy leżą na osobnych kartach.', pics: [['nikon-wybor', '']] },
+    { title: 'Dwie drogi połączenia', text: 'Domowa sieć jest szybsza i nie odcina internetu. Za pierwszym razem trzeba tylko porównać kod. Wi-Fi aparatu działa wszędzie, także poza domem. Jego hasło program zapamiętuje i trzyma zaszyfrowane.', pics: [['nikon-kod', 'Domowa sieć'], ['nikon-haslo', 'Wi-Fi aparatu']] },
   ],
 };
 /** Po aktualizacji z wersji `old`. Nowy użytkownik nie potrzebuje listy zmian. */

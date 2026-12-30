@@ -86,7 +86,7 @@ Markę wybiera się na ekranie połączenia. Działają Fujifilm, sprawdzony na 
 **Fujifilm.** Aparat musi być wcześniej sparowany z Windows przez Bluetooth. **Połącz przez Bluetooth** szuka aparatu
 i przechodzi na jego Wi-Fi. Gdy komputer nie ma kabla, na ten czas znika internet. Aparat może poprosić o zgodę na swoim ekranie.
 
-**Nikon** (w wydaniach po 0.15.0) ma dwie drogi:
+**Nikon** ma dwie drogi:
 
 - **Domowa sieć**: w aparacie **Menu sieciowe**, **Połącz z komputerem**, i ta sama sieć, w której jest komputer.
   Internet działa cały czas. Za pierwszym razem aparat i program pokażą kod. Gdy jest taki sam, potwierdza się go w programie.
@@ -680,7 +680,7 @@ Przy pierwszym uruchomieniu nowej wersji okienko **Co nowego** krótko pokazuje 
 
 ## Wersja ze Sklepu Microsoft
 
-Ten sam program w paczce MSIX. Różni się trzema rzeczami:
+**Jeszcze jej nie ma: na razie program jest tylko na GitHubie.** Będzie to ten sam program w paczce MSIX, z trzema różnicami:
 
 - Aktualizuje go Sklep, więc własne sprawdzanie nowej wersji jest wyłączone.
 - Dane ma we własnym folderze: `%LOCALAPPDATA%\Packages\<nazwa paczki>\LocalState\dane`. Przy pierwszym uruchomieniu kopiuje tam

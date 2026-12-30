@@ -2,6 +2,22 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.16.0
+
+### Import z Nikona
+
+Zdjęcia z Nikona wejdą prosto do programu, bez kabla i bez aplikacji Nikona. Sprawdzony jest model Z5II. JPG i RAW łączą się w pary także wtedy, gdy leżą na osobnych kartach.
+
+![Import z Nikona](upgrades/0.16.0/nikon-wybor.webp)
+
+### Dwie drogi połączenia
+
+Domowa sieć jest szybsza i nie odcina internetu. Za pierwszym razem trzeba tylko porównać kod. Wi-Fi aparatu działa wszędzie, także poza domem. Jego hasło program zapamiętuje i trzyma zaszyfrowane.
+
+| Domowa sieć | Wi-Fi aparatu |
+| --- | --- |
+| ![Domowa sieć](upgrades/0.16.0/nikon-kod.webp) | ![Wi-Fi aparatu](upgrades/0.16.0/nikon-haslo.webp) |
+
 ## 0.15.0
 
 ### Cały kadr i kolorowe ramki
