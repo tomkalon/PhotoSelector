@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 pub const SIDE: u32 = 1024;
 /// Zdjęć w jednej porcji. Po każdej porcji zostaje zapisany wynik.
 pub const BATCH: usize = 10;
+/// Tyle może mieć porcja, żeby cała seria trafiła do jednej i dało się w niej porównać podobne ujęcia.
+const FULL: usize = 14;
 /// Najwięcej zdjęć w jednym zadaniu.
 pub const MOST: usize = 1000;
 /// Po tym pliku program poznaje własny folder wymiany.
@@ -205,6 +207,26 @@ pub struct Brief<'a> {
 /// Najwięcej zdjęć w jednym wyborze. Wpis na Instagramie mieści 20, reszta przydaje się na album.
 pub const MOST_PICKS: usize = 200;
 
+/// Dzieli zdjęcia na porcje i nie rozcina serii, chyba że nie zmieści się w jednej porcji.
+fn portions(photos: &[Photo]) -> Vec<&[Photo]> {
+    let mut out: Vec<&[Photo]> = vec![];
+    let (mut from, mut to) = (0, 0);
+    for run in photos.chunk_by(|a, b| a.seria.is_some() && a.seria == b.seria) {
+        // długa seria zajmuje kilka porcji, a krótka zaczyna nową, gdy nie mieści się w obecnej
+        for part in run.chunks(FULL) {
+            if to > from && (to - from >= BATCH || to - from + part.len() > FULL) {
+                out.push(&photos[from..to]);
+                from = to;
+            }
+            to += part.len();
+        }
+    }
+    if to > from {
+        out.push(&photos[from..to]);
+    }
+    out
+}
+
 /// Zapisuje opis zadania i porcje. Podglądy muszą już być na miejscu, bo zadanie widać dopiero z tym plikiem.
 pub fn write_job(dir: &Path, job: &str, brief: Brief, photos: &[Photo]) -> Result<(), String> {
     let Brief { kind, session, words, tasks, eye, count } = brief;
@@ -219,7 +241,7 @@ pub fn write_job(dir: &Path, job: &str, brief: Brief, photos: &[Photo]) -> Resul
         if kind == Kind::Przerobka { all.iter().filter(|t| t.0).map(|t| t.1).collect() } else { vec![] }
     };
     let mut names = Vec::new();
-    for (i, part) in photos.chunks(BATCH).enumerate() {
+    for (i, part) in portions(photos).into_iter().enumerate() {
         let name = format!("{:02}", i + 1);
         let zdjecia = part.iter().map(|p| Photo { program: None, aparat: String::new(), plik: format!("zadania/{job}/{}", p.plik), ..p.clone() }).collect();
         let p = Portion { porcja: name.clone(), okiem, zyczenie: words, co_zrobic: todo(), zapisz_do: format!("zadania/{job}/wyniki/{name}.json"), zdjecia };
@@ -677,6 +699,26 @@ mod tests {
         assert!(p.edit.sign.is_none() && p.edit.crop.is_none() && p.edit.valid());
         let q = &plans(br#"[{"nr":1,"styl":"../../lut:x","ekspozycja":1,"kadr":true}]"#, 1, Tasks { style: true, ..Tasks::default() })[0];
         assert!(q.edit.color.style.is_empty() && q.edit.light == Light::default() && !q.crop);
+    }
+
+    #[test]
+    fn a_series_stays_in_one_portion() {
+        let all = |runs: &[(Option<usize>, usize)]| -> Vec<Photo> {
+            let list = runs.iter().flat_map(|&(s, n)| vec![s; n]).enumerate();
+            list.map(|(i, seria)| Photo { seria, ..photo(i + 1) }).collect()
+        };
+        let sizes = |runs: &[(Option<usize>, usize)]| {
+            let photos = all(runs);
+            let parts = portions(&photos);
+            // każde zdjęcie jest w dokładnie jednej porcji, w tej samej kolejności
+            assert_eq!(parts.concat(), photos);
+            parts.iter().map(|p| p.len()).collect::<Vec<_>>()
+        };
+        assert_eq!(sizes(&[(None, 23)]), [10, 10, 3]);
+        assert_eq!(sizes(&[(None, 8), (Some(1), 5), (None, 9)]), [13, 9]);
+        assert_eq!(sizes(&[(None, 8), (Some(1), 7), (Some(2), 3)]), [8, 10]);
+        assert_eq!(sizes(&[(Some(1), 30), (None, 1)]), [14, 14, 3]);
+        assert_eq!(sizes(&[]), [0; 0]);
     }
 
     #[test]

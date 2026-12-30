@@ -11,7 +11,7 @@ Ocena razem nie mówi, czy zdjęcie jest ładne. Nie zna tematu, chwili, emocji 
 
 ## Ostrość
 
-Program dzieli zdjęcie na małe pola i w najbardziej kontrastowych porównuje drobne szczegóły z czterokrotnie grubszymi. Rozmycie zabiera najpierw te drobne. Liczy się ostrzejsza część pól, więc rozmyte tło nie szkodzi. Szum i ziarno są odejmowane.
+Program dzieli zdjęcie na małe pola i w najbardziej kontrastowych porównuje drobne szczegóły z czterokrotnie grubszymi. Rozmycie zabiera najpierw te drobne. Liczy się ostrzejsza część pól, więc rozmyte tło nie szkodzi. Szum i ziarno są odejmowane. Zdjęcia mniejsze niż 3000 pikseli są najpierw powiększane do tego rozmiaru, żeby mały plik nie dostawał więcej niż duży.
 
 Znane słabości: mgła, dym, gładkie niebo, piasek, śnieg i woda mają mało drobnych krawędzi, więc ostre zdjęcie może dostać za mało. Zamierzone poruszenie zawsze wychodzi jako nieostrość.
 

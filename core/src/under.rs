@@ -21,6 +21,9 @@ pub struct Under {
     pub face: Option<f32>,
     /// Szum razem z nałożonym ziarnem. Wynik nie może być niższy.
     pub noise: Option<f32>,
+    /// Dłuższy bok całego zdjęcia przed kadrowaniem. Notatki sprzed 0.15.0 go nie mają.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<u32>,
 }
 
 impl Under {
@@ -132,9 +135,9 @@ pub fn guess(path: &Path, copy: &RgbImage) -> Option<Under> {
     if grain.is_none() && !framed {
         return None;
     }
-    let (sharp, face, noise) = analyze::rate(&old);
+    let (sharp, face, noise) = analyze::rate(&old, analyze::EDGE as u32);
     let noise = noise.map(|n| n.hypot(grain.unwrap_or(0.0))).or(grain);
-    Some(Under { size: [copy.width(), copy.height()], photo, sharp: Some(sharp), face, noise })
+    Some(Under { size: [copy.width(), copy.height()], photo, sharp: Some(sharp), face, noise, from: None })
 }
 
 /// Mniejsza z dwóch liczb, o ile obie są znane.
@@ -169,7 +172,7 @@ mod tests {
     fn a_note_stays_in_the_file_and_a_foreign_one_is_ignored() {
         let mut jpg = crate::analyze::encode_copy(&image::RgbImage::new(60, 40), None, None).unwrap();
         assert_eq!(Under::read(&jpg, (60, 40)), None);
-        let u = Under { size: [60, 40], photo: [5, 5, 50, 20], sharp: Some(41.5), face: None, noise: Some(3.0) };
+        let u = Under { size: [60, 40], photo: [5, 5, 50, 20], sharp: Some(41.5), face: None, noise: Some(3.0), from: Some(80) };
         u.write(&mut jpg);
         crate::meta::note_sign(&mut jpg);
         assert_eq!(Under::read(&jpg, (60, 40)), Some(u));

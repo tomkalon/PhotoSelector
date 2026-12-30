@@ -58,6 +58,7 @@ function fake({ kind }) {
       case 'library_heart': shots[args.id - 1][8] = args.on; return;
       case 'clip_holes': return args.ids.slice(0, 1);
       case 'clip_copy': return { count: args.ids.length, bytes: 3e6, failed: 0, error: null };
+      case 'clip_save': if (window.nameTaken) throw 'W tym folderze jest już plik ppt44_1.jpg. Podaj inną nazwę albo wybierz inny folder.'; return { count: args.ids.length, bytes: 3e6, failed: 0, error: null };
       case 'library_cover': sessions[shots[args.id - 1][2]].chosen = args.on ? args.id : null; rev++; return;
       case 'session_cover': sessions[open].chosen = args.on ? shots.filter(x => x[2] === open)[args.id][0] : null; rev++; return;
       case 'library_star': sessions.find(s => s.id === args.id).star = args.on; return;
@@ -552,9 +553,33 @@ async function take(page, { at, calls, key, shot }) {
   assert.equal(await text('#takeClip'), 'Kopiuj 2 zdjęcia do schowka');
   await page.click('[data-share="0"]'); await page.click('[data-holes=webp]'); await page.click('#takeClip');
   await page.waitForFunction(() => !$('take').open);
-  assert.deepEqual(await last('clip_copy'), { ids, side: 0, format: 'webp' });
+  assert.deepEqual(await last('clip_copy'), { ids, side: 0, format: 'webp', name: null });
   assert.ok((await at(() => S.note)).startsWith('W schowku: 2 zdjęcia, 3,0 MB. Wklej klawiszami Ctrl+V'));
   assert.deepEqual(await at(() => { const s = JSON.parse(localStorage.getItem('settings')); return [s.share, s.holes]; }), [0, 'webp']);
+  // numerowane nazwy: zera z przodu, własne miejsce na numer i zapis gotowych zdjęć w folderze
+  assert.deepEqual(await at(() => [['ppt44', 7, 9], ['ppt44', 7, 20], ['ppt44_', 7, 120], ['ppt_$N', 3, 10], ['$n - Babia Góra', 1, 5], [' ', 2, 10]].map(x => copyName(...x))), ['ppt44_7', 'ppt44_07', 'ppt44_007', 'ppt_03', '1 - Babia Góra', '02']);
+  const names = () => page.locator('#takeSaid').textContent(), own = async () => { await page.click(go('menu:stage')); await page.click('#library [data-a^="take:"]'); };
+  await own(); assert.ok(await page.isHidden('#takeName') && await page.isHidden('#takeSaid') && await page.isDisabled('#takeSave'));
+  await page.click('[data-names=count]'); assert.equal(await page.inputValue('#takeName'), await at(() => TAKE.of)); assert.equal(await names(), 'Tu zobaczysz nazwy.');
+  await page.keyboard.type('ppt44'); await page.click('#takeAll'); const many = await at(() => TAKE.list.length);
+  assert.equal(await names(), await at(() => { const n = TAKE.list.length; return `Od ${copyName('ppt44', 1, n)}.jpg do ${copyName('ppt44', n, n)}.jpg`; }));
+  await page.locator('#takeList button').nth(0).click(); assert.deepEqual(await page.locator('#takeList button').evaluateAll(a => a.slice(0, 3).map(b => b.dataset.nr ?? '')), ['', '1', '2']);
+  await page.fill('#takeName', 'a/b'); assert.ok((await names()).startsWith('Nazwa nie może mieć') && await page.isDisabled('#takeSave') && await page.isDisabled('#takeClip') && await page.isEnabled('#takeInto'));
+  await page.fill('#takeName', 'ppt44');
+  for (const [w, h] of [[900, 600], [1440, 900]]) {
+    await page.setViewportSize({ width: w, height: h }); await shot('kopiuj-numery-' + w);
+    assert.ok(await page.locator('#take').evaluate(e => { const r = e.getBoundingClientRect(); return r.right <= innerWidth && r.bottom <= innerHeight && $('takeList').clientHeight > 100 && e.scrollWidth <= e.clientWidth && [...e.querySelectorAll('.how button, .how input')].every(b => { const q = b.getBoundingClientRect(); return !q.width || q.right <= r.right && q.bottom <= r.bottom && b.scrollWidth <= b.clientWidth + 1; }); }), 'numery ' + w);
+  }
+  // zamknięte okno Windows nic nie zapisuje, a zajęta nazwa zostawia wybór na miejscu
+  await page.click('#takeSave'); assert.equal((await calls('clip_save')).length, 0);
+  await at(() => { window.chosen = 'C:\\Users\\ktos\\Desktop\\Wpis'; window.nameTaken = true; }); await page.click('#takeSave');
+  await page.waitForSelector('#takeSaid.bad'); assert.ok((await names()).includes('ppt44_1.jpg') && await page.isVisible('#take'));
+  await at(() => { window.nameTaken = false; }); await page.click('#takeSave'); await page.waitForFunction(() => !$('take').open);
+  const kept = await last('clip_save'); assert.deepEqual([kept.name, kept.to, kept.side, kept.format, kept.ids.length], ['ppt44', 'C:\\Users\\ktos\\Desktop\\Wpis', 0, 'webp', many - 1]);
+  assert.ok((await at(() => S.note)).includes('Folder: Pulpit › Wpis.'));
+  // nazwa wpisana dla tej sesji wraca, a zwykłe kopiowanie zostaje bez numerów
+  await own(); assert.deepEqual(await at(() => [TAKE.count, TAKE.name]), [false, 'ppt44']); await key('Escape');
+  await at(() => { window.chosen = null; localStorage.removeItem('copyNames'); });
   // do folderu: to samo okno co zwykle, ale od razu z kopiowaniem
   await page.click(go('menu:stage')); await page.click('#library [data-a^="take:"]'); await page.click('#takeAll'); assert.equal(await text('#takeAll'), 'Odznacz wszystkie');
   await page.click('#takeInto'); assert.ok(await page.locator('#into').isVisible() && await page.locator('#take').isHidden());
@@ -1462,8 +1487,18 @@ async function ai(browser) {
   assert.ok((await at(() => B.sent.text)).startsWith('Wybór na sociale'));
   await page.click('[data-a=showsent]'); await page.locator('#aiPage.wybor').waitFor(); assert.ok((await text('#aiPage')).includes('temat: „Spokojny poranek nad wodą”'));
   await page.waitForFunction(() => [...document.querySelectorAll('#aiPage .deal img')].every(i => i.naturalWidth)); await shot('ai-sociale');
-  await page.click('#aiPage [data-p="pick:1"]'); assert.ok((await text('#aiPage [data-p=copy]')).includes('2 zdjęcia'));
-  await page.click('#aiPage [data-p=copy]'); assert.ok(await page.locator('#take').isVisible()); assert.deepEqual(await at(() => [TAKE.list.map(p => p.id), [...TAKE.on]]), [[chosen[0], chosen[2]], [chosen[0], chosen[2]]]);
+  // przestawianie myszą i z klawiatury, a potem powrót do kolejności od AI
+  const nrs = () => at(() => [AI.page.rows.map(r => r.nr), [...document.querySelectorAll('#aiPage .deal')].map(c => +c.dataset.p.slice(5)), [...document.querySelectorAll('#aiPage .pair i')].map(i => i.textContent)]), mid = async i => { const b = await page.locator('#aiPage .deal').nth(i).boundingBox(); return [b.x, b.y + b.height / 2, b.width]; };
+  assert.ok(await page.locator('#aiPage [data-p=asai]').isHidden());
+  const [fx, fy, fw] = await mid(2), [tx, ty] = await mid(0);
+  await page.mouse.move(fx + fw / 2, fy); await page.mouse.down(); await page.mouse.move(tx + 60, ty, { steps: 6 }); await shot('ai-sociale-przeciaganie'); await page.mouse.up();
+  assert.deepEqual(await nrs(), [[4, 3, 1], [4, 3, 1], ['1', '2', '3']]); assert.equal(await at(() => AI.page.off.size), 0);
+  await at(() => refreshPage()); assert.deepEqual((await nrs())[1], [4, 3, 1]);
+  await page.locator('#aiPage .deal').nth(0).focus(); await page.keyboard.press('Shift+ArrowRight'); assert.deepEqual((await nrs())[1], [3, 4, 1]); await page.keyboard.press('Shift+ArrowRight'); assert.deepEqual((await nrs())[1], [3, 1, 4]);
+  assert.ok(await page.locator('#aiPage [data-p=asai]').isHidden()); await page.keyboard.press('Shift+ArrowLeft'); assert.deepEqual((await nrs())[1], [3, 4, 1]);
+  await page.click('#aiPage [data-p=asai]'); assert.deepEqual(await nrs(), [[3, 1, 4], [3, 1, 4], ['1', '2', '3']]); assert.deepEqual(await at(() => JSON.parse(localStorage.getItem('aiOrder'))), []);
+  await page.click('#aiPage [data-p="pick:1"]'); assert.ok((await text('#aiPage [data-p=copy]')).includes('2 zdjęcia')); assert.deepEqual((await nrs())[2], ['1', '', '2']);
+  await page.click('#aiPage [data-p=copy]'); assert.ok(await page.locator('#take').isVisible()); assert.deepEqual(await at(() => [TAKE.list.map(p => p.id), [...TAKE.on]]), [[chosen[0], chosen[2]], [chosen[0], chosen[2]]]); assert.equal(await at(() => TAKE.count), true);
   await key('Escape'); const again = () => at(() => openJob(AIF.jobs[0].id));
   await again(); await page.click('#aiPage [data-p=select]'); assert.deepEqual(await at(() => [...B.picked]), chosen); await at(() => { B.picked.clear(); B.view = 'sessions'; renderLib(); });
   await again(); await page.click('#aiPage [data-p=collage]'); assert.deepEqual(await at(() => KO.prints.map(x => x.p.id)), chosen); await at(() => leaveCollage(true));

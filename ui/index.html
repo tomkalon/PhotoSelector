@@ -236,9 +236,11 @@
 <dialog id="take" aria-labelledby="takeTitle">
   <div class="ends"><div><h2 id="takeTitle">Kopiuj zdjęcia</h2><p id="takeOf" class="dim" role="status"></p></div><button id="takeAll" class="soft"></button><button id="takeClose" class="soft">Zamknij</button></div>
   <div id="takeList" class="shots" role="group" aria-label="Zdjęcia sesji"></div>
-  <div class="how"><div><b>Rozmiar w schowku</b><div id="takeSide" class="lseg" role="group" aria-label="Rozmiar w schowku"><button data-share="2048" title="Dłuższy bok 2048 punktów, w sam raz na Facebooka">2048 px</button><button data-share="0" title="Tyle punktów, ile ma zdjęcie">Pełny</button></div></div>
+  <div class="how"><div><b>Rozmiar</b><div id="takeSide" class="lseg" role="group" aria-label="Rozmiar"><button data-share="2048" title="Dłuższy bok 2048 punktów, w sam raz na Facebooka">2048 px</button><button data-share="0" title="Tyle punktów, ile ma zdjęcie">Pełny</button></div></div>
     <div id="takeHoles"><b>Zdjęcia z ramką</b><div class="lseg" role="group" aria-label="Zdjęcia z ramką"><button data-holes="jpg" title="Jeden zwykły obraz z białym tłem">JPG</button><button data-holes="webp" title="Przezroczyste tło, mały plik">WebP</button><button data-holes="png" title="Przezroczyste tło, duży plik">PNG</button></div></div>
-    <div class="go"><button id="takeInto" class="soft" title="Całe pliki, JPG razem z RAW">Do folderu…</button><button id="takeClip" class="main" title="Potem wkleisz je klawiszami Ctrl+V"></button></div></div>
+    <div id="takeNames"><b>Nazwy plików</b><div class="names"><div class="lseg" role="group" aria-label="Nazwy plików"><button data-names="own" title="Takie same jak w oryginałach">Bez zmian</button><button data-names="count" title="Ponumerowane w tej kolejności, w jakiej są tutaj">Po kolei</button></div><input id="takeName" type="text" maxlength="60" autocomplete="off" spellcheck="false" aria-label="Nazwa przed numerem" aria-describedby="takeSaid" title="Numer dopisze się na końcu. Znak $N wstawi go w innym miejscu."></div></div>
+    <p id="takeSaid" class="dim" role="status"></p>
+    <div class="go"><button id="takeInto" class="soft" title="Oryginały, JPG razem z RAW, pod swoimi nazwami">Całe pliki…</button><button id="takeSave" class="soft" title="Gotowe zdjęcia, takie jak do schowka">Zapisz w folderze…</button><button id="takeClip" class="main" title="Potem wkleisz je klawiszami Ctrl+V"></button></div></div>
 </dialog>
 <dialog id="fileBox" aria-labelledby="fileTitle">
   <h2 id="fileTitle">Zapisz zdjęcie jako plik</h2>

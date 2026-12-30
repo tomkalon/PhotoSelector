@@ -92,7 +92,7 @@ async function pending(browser) {
   await at(() => setEdits([[0, { crop: { angle: 0, x: 0, y: 0, w: .5, h: 1 }, light: { exposure: .3, highlights: -.4, shadows: 0 }, color: { ...DULL, style: 'warm', power: .8 } }], [3, { sign: { name: 'Logo', x: 1, y: 1, size: .2, power: 1 } }], [4, { light: { exposure: -.8, highlights: 0, shadows: 0 }, color: { ...DULL } }]]));
   await open();
   assert.equal(await text('[data-view=fix] b'), '3');
-  assert.ok((await text('#stage .badges')).includes('Z poprawką') && await at(() => aspect(0)) === .75);
+  assert.ok((await text('#stage .kindbar')) === 'Niezapisana korekta' && await at(() => aspect(0)) === .75);
   const planned = (await calls('light_plan')).length;
   await page.keyboard.press('l');
   assert.deepEqual(await at(() => [L.v, L.c.style, L.tones, L.original.includes('/cview/')]), [{ exposure: .3, highlights: -.4, shadows: 0 }, 'warm', { highlights: 'own', shadows: 'plain' }, true]);

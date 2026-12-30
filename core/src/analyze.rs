@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// Dłuższy bok, na którym mierzymy ostrość. Wspólny, żeby porównywać JPG z podglądem z RAW-a.
-const EDGE: usize = 3000;
+/// Ocenę mniejszego zdjęcia przeliczamy na ten rozmiar, bo inaczej samo zmniejszenie pliku podnosiłoby ocenę.
+pub(crate) const EDGE: usize = 3000;
 const THUMB: u32 = 720;
 /// Podgląd na ekran. Oryginał wczytujemy dopiero w powiększeniu 100%. Z podglądu powstaje też
 /// obraz do szukania twarzy, więc po zmianie rozmiaru trzeba podnieść wersję w `store.rs`.
@@ -54,6 +55,9 @@ pub struct Analysis {
     /// Czy efekty kopii są już odróżnione od zdjęcia. Oceny kopii sprzed 0.10.2 liczymy przez to raz jeszcze.
     #[serde(default)]
     pub apart: bool,
+    /// Czy małe zdjęcie zmierzono już tak samo jak duże. Oceny małych plików sprzed 0.15.0 liczymy raz jeszcze.
+    #[serde(default)]
+    pub even: bool,
     #[serde(default)]
     pub sig: Vec<f32>,
     /// Mały kolorowy obrazek do łączenia w serie, patrz `alike`.
@@ -232,17 +236,17 @@ pub fn sharpness(g: &Gray) -> f32 {
 
 /// Ostrość całego kadru i poziom szumu potrzebny do [`sharpness_in`].
 pub fn sharpness_and_floor(g: &Gray) -> (f32, Floor) {
-    let (sharp, floor, _) = sharpness_map(g, 1, 1);
+    let (sharp, floor, _) = sharpness_map(g, 1.0, 1, 1);
     (sharp, floor)
 }
 
-/// Jak [`sharpness_and_floor`], a do tego ostrość w siatce `cols` × `rows` pól kadru.
-fn sharpness_map(g: &Gray, cols: usize, rows: usize) -> (f32, Floor, Vec<u8>) {
+/// Jak [`sharpness_and_floor`], a do tego ostrość w siatce `cols` × `rows` pól kadru. `k` jak w [`measured`].
+fn sharpness_map(g: &Gray, k: f32, cols: usize, rows: usize) -> (f32, Floor, Vec<u8>) {
     if g.w < 256 || g.h < 256 {
-        return (0.0, [0.0; 3], vec![0; cols * rows]);
+        return (0.0, Floor { noise: [0.0; 3], k }, vec![0; cols * rows]);
     }
     let l = Layers::new(g, 64);
-    let floor = noise_floor(&l.quarter, &l.fine, &l.middle, &l.coarse);
+    let floor = Floor { noise: noise_floor(&l.quarter, &l.fine, &l.middle, &l.coarse), k };
     (l.score(floor, 10).unwrap_or(0.0), floor, l.map(floor, cols, rows))
 }
 
@@ -256,8 +260,12 @@ pub fn sharpness_in(g: &Gray, floor: Floor) -> Option<f32> {
 /// ułamek piksela decydował, czy ocena w ogóle uwzględnia twarze. Poniżej 40 px wynik jest przypadkowy.
 const SMALL: usize = 40;
 
-/// Energia szumu w skali pełnej, 1/2 i 1/4.
-pub type Floor = [f32; 3];
+/// Energia szumu w skali pełnej, 1/2 i 1/4 oraz `k`, czyli ile razy zdjęcie jest mniejsze niż [`EDGE`].
+#[derive(Clone, Copy)]
+pub struct Floor {
+    noise: [f32; 3],
+    k: f32,
+}
 
 struct Layers {
     quarter: Gray,
@@ -286,7 +294,7 @@ impl Layers {
     }
 
     /// Drobne szczegóły pola, grubsze szczegóły i ziarno.
-    fn tile(&self, x: usize, y: usize, [nf, nm, nc]: Floor) -> (f32, f32, f32) {
+    fn tile(&self, x: usize, y: usize, [nf, nm, nc]: [f32; 3]) -> (f32, f32, f32) {
         let [fw, mw, cw] = self.cols;
         let f = (self.fine[y * fw + x] - nf).max(0.0);
         let m = (self.middle[y * mw + x] - nm).max(0.0);
@@ -307,12 +315,12 @@ impl Layers {
             for (x0, x1) in spans(w, cols) {
                 let mut r: Vec<f32> = (y0..y1.min(h))
                     .flat_map(|y| (x0..x1.min(w)).map(move |x| (x, y)))
-                    .map(|(x, y)| self.tile(x, y, floor))
+                    .map(|(x, y)| self.tile(x, y, floor.noise))
                     .filter(|v| v.1 > 1e-4)
                     .map(ratio)
                     .collect();
                 r.sort_by(f32::total_cmp);
-                out.push(r.get(r.len() * 4 / 5).map_or(0, |v| points(*v) as u8));
+                out.push(r.get(r.len() * 4 / 5).map_or(0, |v| points(widened(*v, floor.k)) as u8));
             }
         }
         out
@@ -320,7 +328,7 @@ impl Layers {
 
     /// Patrzy na `1/share` najbardziej kontrastowych pól.
     fn score(&self, floor: Floor, share: usize) -> Option<f32> {
-        let mut t: Vec<_> = (0..self.rows).flat_map(|y| (0..self.width()).map(move |x| (x, y))).map(|(x, y)| self.tile(x, y, floor)).collect();
+        let mut t: Vec<_> = (0..self.rows).flat_map(|y| (0..self.width()).map(move |x| (x, y))).map(|(x, y)| self.tile(x, y, floor.noise)).collect();
         t.sort_by(|a, b| b.1.total_cmp(&a.1));
         t.truncate((t.len() / share).max(4));
         // jednolita powierzchnia: nie ma na czym mierzyć
@@ -330,12 +338,29 @@ impl Layers {
         }
         let mut r: Vec<f32> = t.into_iter().map(ratio).collect();
         r.sort_by(f32::total_cmp);
-        Some(points(r[r.len() * 4 / 5]))
+        Some(points(widened(r[r.len() * 4 / 5], floor.k)))
     }
 }
 
 fn ratio((fine, coarse, grain): (f32, f32, f32)) -> f32 {
     (fine / (coarse + grain)).sqrt()
+}
+
+/// Wynik [`ratio`], jaki dałoby to samo zdjęcie w dużym pliku. Zmniejszenie zwęża rozmyte krawędzie i małe zdjęcie
+/// wychodzi na ostrzejsze. Rozmyta krawędź o szerokości `t` (w pikselach, do kwadratu) ma w pełnej skali
+/// `(t/16 + 1) / (t + 1)` energii z ćwiartki, a w pliku `k` razy większym jest `k` razy szersza razem z pikselem.
+/// Liczymy to z wyniku, a nie z powiększonego zdjęcia, bo rozciągnięte ziarno wyglądałoby jak szczegóły.
+fn widened(v: f32, k: f32) -> f32 {
+    if k <= 1.0 || v <= 0.0 {
+        return v;
+    }
+    let u = v.powf(4.0 / 3.0);
+    // tak rozmytego zdjęcia już nic nie pogorszy
+    if u <= 1.0 / 16.0 + 1e-3 {
+        return v;
+    }
+    let t = k * k * ((1.0 - u) / (u - 1.0 / 16.0) + 1.0) - 1.0;
+    ((t / 16.0 + 1.0) / (t + 1.0)).powf(0.75).min(v)
 }
 
 fn points(v: f32) -> f32 {
@@ -710,17 +735,21 @@ pub struct Analyzed {
     pub view: Option<Vec<u8>>,
 }
 
-/// Obraz w rozmiarze, na którym mierzymy ostrość.
-fn measured(rgb: &RgbImage) -> Gray {
+/// Obraz, na którym mierzymy ostrość, i `k`, czyli ile razy całe zdjęcie jest mniejsze niż [`EDGE`]. `full` to dłuższy bok
+/// zdjęcia, z którego jest ten obraz: kadr z dużego zdjęcia ma tyle szczegółów, ile miał przed przycięciem.
+fn measured(rgb: &RgbImage, full: u32) -> (Gray, f32) {
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
-    let k = (EDGE as f64 / w.max(h) as f64).min(1.0);
-    shrink_gray(rgb, ((w as f64 * k) as usize).max(1), ((h as f64 * k) as usize).max(1))
+    let long = w.max(h);
+    let k = EDGE as f64 / long.max(full as usize).min(EDGE.max(long)) as f64;
+    let size = |v: usize| ((v as f64 * k.min(1.0)) as usize).max(1);
+    (shrink_gray(rgb, size(w), size(h)), k.max(1.0) as f32)
 }
 
 /// Ostrość, ostrość twarzy i szum ustawionego prosto zdjęcia, liczone tak samo jak w [`analyze`].
-pub fn rate(rgb: &RgbImage) -> (f32, Option<f32>, Option<f32>) {
-    let g = measured(rgb);
-    let (sharp, floor) = sharpness_and_floor(&g);
+/// `full` jak w [`measured`].
+pub fn rate(rgb: &RgbImage, full: u32) -> (f32, Option<f32>, Option<f32>) {
+    let (g, k) = measured(rgb, full);
+    let (sharp, floor, _) = sharpness_map(&g, k, 1, 1);
     let (w, h) = faces::input_size(rgb.width(), rgb.height());
     let small = match screen(rgb) {
         Ok(Some(v)) => shrink_rgb(&v, w, h),
@@ -733,7 +762,15 @@ pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
     let bytes = meta::jpg_bytes(path).map_err(|e| e.to_string())?;
     let Loaded { mut rgb, o, icc } = load(path, &bytes)?;
     // program zapisuje kopie już ustawione prosto
-    let under = if o == 1 { Under::read(&bytes, rgb.dimensions()).or_else(|| under::guess(path, &rgb)) } else { None };
+    let note = if o == 1 { Under::read(&bytes, rgb.dimensions()) } else { None };
+    // o dawnych kopiach i o podglądzie z RAW-a nie wiadomo, z jak dużego są zdjęcia, więc ich nie powiększamy
+    let copy = note.is_some() || path.file_stem().is_some_and(|s| crop::original(&s.to_string_lossy()).is_some());
+    let full = match note.and_then(|u| u.from) {
+        Some(v) => v,
+        None if copy || !meta::is_jpg(path) => EDGE as u32,
+        None => 0,
+    };
+    let under = note.or_else(|| if o == 1 { under::guess(path, &rgb) } else { None });
     drop(bytes);
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     let view = screen(&rgb)?;
@@ -747,16 +784,16 @@ pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
     let mut small = turn(shrink_rgb(view.as_ref().unwrap_or(&rgb), iw, ih).into(), o);
     let view = view.filter(|_| with_view).map(|v| encode_view(v, icc.as_deref(), o)).transpose()?;
     let thumb = encode(&small.thumbnail(THUMB, THUMB).into_rgb8(), icc.as_deref(), None, 82, jpeg_encoder::SamplingFactor::F_2_2)?;
-    let mut g = measured(&rgb);
+    let (mut g, mut k) = measured(&rgb, full);
     let (cols, rows) = if h > w { (8, 12) } else { (12, 8) };
     // mapa leży na całym obrazie, a oceniamy samo zdjęcie, bez ramki
-    let (mut sharp, mut floor, map) = sharpness_map(&g, cols, rows);
+    let (mut sharp, mut floor, map) = sharpness_map(&g, k, cols, rows);
     let hist = histogram(&g);
     let framed = under.filter(Under::framed).map(|u| u.photo);
     if let Some([x, y, w, h]) = framed {
         rgb = image::imageops::crop_imm(&rgb, x, y, w, h).to_image();
-        g = measured(&rgb);
-        (sharp, floor) = sharpness_and_floor(&g);
+        (g, k) = measured(&rgb, full);
+        (sharp, floor, _) = sharpness_map(&g, k, 1, 1);
         let (sw, sh) = faces::input_size(w, h);
         small = shrink_rgb(&rgb, sw, sh).into();
     }
@@ -790,6 +827,7 @@ pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
         spot: framing.spot,
         photo: framed,
         apart: true,
+        even: true,
         noise,
         blown,
         crushed,
@@ -807,6 +845,8 @@ pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const NO_NOISE: Floor = Floor { noise: [0.0; 3], k: 1.0 };
 
     /// Złożony z pasów plik jest co do bajta taki, jaki koder zapisałby sam, z danymi i przy każdym rozmiarze.
     #[test]
@@ -932,10 +972,27 @@ mod tests {
         let (sharp, blurred) = (noise(80, 80), soft(&noise(80, 80), 3));
         let cut = |g: &Gray, n: usize| Gray { w: n, h: n, px: (0..n).flat_map(|y| g.px[y * g.w..][..n].to_vec()).collect() };
         for n in [40, 52, 63, 64] {
-            let (a, b) = (sharpness_in(&cut(&sharp, n), [0.0; 3]).unwrap(), sharpness_in(&cut(&blurred, n), [0.0; 3]).unwrap());
+            let (a, b) = (sharpness_in(&cut(&sharp, n), NO_NOISE).unwrap(), sharpness_in(&cut(&blurred, n), NO_NOISE).unwrap());
             assert!(a > b + 25.0, "{n}: {a} {b}");
         }
-        assert_eq!(sharpness_in(&cut(&sharp, 39), [0.0; 3]), None);
+        assert_eq!(sharpness_in(&cut(&sharp, 39), NO_NOISE), None);
+    }
+    /// To samo miękkie zdjęcie w małym pliku nie może zyskać na ziarnie.
+    #[test]
+    fn grain_of_a_small_file_does_not_pass_for_sharpness() {
+        let picture = |w: u32, level: i32| {
+            let mut r = 7u32;
+            RgbImage::from_fn(w, w * 2 / 3, |x, y| {
+                r = r.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let wave = |v: u32| ((v as f32 / w as f32 * 25.0).sin() * 6.0).clamp(-1.0, 1.0);
+                let grain = ((r >> 24) as i32 - 128) * level / 128;
+                image::Rgb([(128 + (70.0 * wave(x) * wave(y)) as i32 + grain) as u8; 3])
+            })
+        };
+        for w in [900, 1600, 2048] {
+            let [clean, light, heavy] = [0, 8, 24].map(|n| rate(&picture(w, n), 0).0);
+            assert!(light <= clean + 2.0 && heavy <= clean + 2.0, "{w}: {clean} {light} {heavy}");
+        }
     }
     #[test]
     fn one_pass_shrinking_matches_the_plain_definition() {
@@ -1022,9 +1079,9 @@ mod tests {
             let w = half.w;
             half.px[y * w..][..w / 2].copy_from_slice(&g.px[(y + 6) * g.w + 6..][..w / 2]);
         }
-        let (_, _, map) = sharpness_map(&half, 4, 2);
+        let (_, _, map) = sharpness_map(&half, 1.0, 4, 2);
         assert!(map.chunks(4).all(|r| r[0] > r[3] + 25), "{map:?}");
-        assert!(sharpness_map(&Gray { w: 512, h: 512, px: vec![0.5; 512 * 512] }, 4, 2).2.iter().all(|v| *v == 0));
+        assert!(sharpness_map(&Gray { w: 512, h: 512, px: vec![0.5; 512 * 512] }, 1.0, 4, 2).2.iter().all(|v| *v == 0));
     }
     #[test]
     fn histogram_keeps_the_middle_readable() {

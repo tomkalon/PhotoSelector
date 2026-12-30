@@ -1,6 +1,6 @@
 @font-face{font-family:Manrope;src:url(fonts/manrope-latin.woff2) format("woff2");font-weight:500 800}
 @font-face{font-family:Manrope;src:url(fonts/manrope-latin-ext.woff2) format("woff2");font-weight:500 800;unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+20A0-20AB,U+20AD-20C4}
-:root{--drop:#ff9d8a;--edit:#9cc6ff;--keep:#86e3b8;--ink:#15161a;--line:inset 0 0 0 1px rgba(255,255,255,.1);--lift:0 12px 32px rgba(0,0,0,.24);--hover:inset 0 0 0 40px rgba(255,255,255,.1)}
+:root{--drop:#ff9d8a;--edit:#9cc6ff;--keep:#86e3b8;--copy:#c9b2ff;--wait:#ffd978;--ink:#15161a;--line:inset 0 0 0 1px rgba(255,255,255,.1);--lift:0 12px 32px rgba(0,0,0,.24);--hover:inset 0 0 0 40px rgba(255,255,255,.1)}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 html,body{height:100%}
@@ -108,9 +108,9 @@ input[type=checkbox]:checked::after{transform:translateX(18px)}
 #series{flex:1;min-height:0;overflow-y:auto;padding:3px 12px 12px;scrollbar-gutter:stable both-edges;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent}
 #series h3{padding:12px 6px 8px;font-size:13px;font-weight:700;color:#d3d5da}
 #series h3:first-child{padding-top:0}
-#series button{display:block;position:relative;width:100%;height:100px;margin-bottom:10px;border-radius:18px;overflow:hidden;text-align:left;background:#26272c;content-visibility:auto;contain-intrinsic-size:auto 100px}
+#series button{display:block;position:relative;width:100%;aspect-ratio:3/2;margin-bottom:10px;border-radius:18px;overflow:hidden;text-align:left;background:#26272c;content-visibility:auto;contain-intrinsic-size:auto 128px}
 #series button.sel{box-shadow:0 0 0 3px #fff}
-#series img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 35%}
+#series img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .under{position:absolute;inset:auto 0 0;padding:28px 12px 10px;background:linear-gradient(transparent,rgba(6,7,9,.88))}
 .under>span{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px}
 .under b{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -155,9 +155,10 @@ input[type=checkbox]:checked::after{transform:translateX(18px)}
 [data-lay=many] #strip{grid-area:1/3/4/4}
 [data-lay=pmany] #strip{grid-area:1/2/3/4}
 [data-lay=pmany] #score{grid-area:3/2/4/4}
-[data-lay$=many] #strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));grid-auto-rows:max-content;gap:12px;overflow-y:auto;padding:3px;margin:-3px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent}
-[data-lay$=many] .card::before{content:"";display:block;padding-top:66.67%}
-[data-lay=pmany] .card::before,[data-lay=pfreemany] .card::before{padding-top:150%}
+[data-lay$=many] #strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,1fr));grid-auto-rows:max-content;gap:12px;overflow-y:auto;padding:3px;margin:-3px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent}
+/* tu wysokość kafelka bierze się z proporcji zdjęcia */
+[data-lay$=many] .card .open>:is(img,i){flex:none;height:auto;aspect-ratio:3/2}
+:is([data-lay=pmany],[data-lay=pfreemany]) .card .open>:is(img,i){aspect-ratio:2/3}
 [data-lay=two] #score{grid-area:2/2/3/3}
 [data-lay=two].pair #score{grid-area:2/1/3/3}
 [data-lay=two] :is(#strip,#rackOpen){grid-area:2/1/3/2}
@@ -166,12 +167,9 @@ input[type=checkbox]:checked::after{transform:translateX(18px)}
 [data-lay=twoside] #score{grid-area:1/2}
 [data-lay=twoside].pair #score,[data-lay=twoside].free :is(#strip,#rackOpen){grid-area:1/2/3/3}
 [data-lay=twoside] :is(#strip,#rackOpen){grid-area:2/2}
-[data-lay^=two] #strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(100px,1fr);gap:12px;overflow-y:auto;padding:3px;margin:-3px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent}
-[data-lay=twoside].free #strip{grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(130px,1fr)}
-[data-lay=twoside] #strip{grid-auto-rows:minmax(150px,1fr)}
-[data-lay=twoside] .card.whole img{object-fit:cover}
-[data-lay=twoside] .card .foot{padding:30px 10px 60px 14px}
-[data-lay=twoside] .quick{right:50%;transform:translateX(50%)}
+[data-lay^=two] #strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(min(100%,226px),1fr);gap:12px;overflow-y:auto;padding:3px;margin:-3px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.28) transparent}
+[data-lay=twoside].free #strip{grid-template-columns:minmax(0,1fr)}
+[data-lay=twoside] #strip{grid-auto-rows:minmax(190px,1fr)}
 [data-lay^=two].pair #strip,#rackOpen[hidden]{display:none}
 #rackOpen{z-index:1;place-self:start end;width:40px;height:40px;margin:7px 12px 0 0;background:rgba(26,27,32,.85);box-shadow:var(--line)}
 #rackOpen:hover{background:#fff;color:var(--ink)}
@@ -182,15 +180,29 @@ input[type=checkbox]:checked::after{transform:translateX(18px)}
 [data-lay=freemany] #stage{grid-area:1/1/4/3}
 [data-lay=freemany] #strip{grid-area:1/3/4/4}
 [data-lay=pfreemany] #strip{grid-area:1/2/4/4}
-.few[data-lay$=freemany] #strip{grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(110px,1fr)}
+.few[data-lay$=freemany] #strip{grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(170px,1fr)}
 .few[data-lay=pfreemany] #strip{grid-template-columns:repeat(2,minmax(0,1fr))}
-.few[data-lay$=freemany] .card::before{display:none}
+.few[data-lay$=freemany] .card .open>:is(img,i){flex:1;height:0;aspect-ratio:auto}
 .few[data-lay=pfreemany] .card:last-child:nth-child(odd){grid-column:span 2}
 
 /* Duże zdjęcie zawsze w całości. Napisy i narzędzia trzymają się jego krawędzi. */
+/* `--k`: pasek pod zdjęciem, który mówi, czy to oryginał, czy korekta. Nie zasłania zdjęcia, tylko leży pod nim. */
 figure{margin:0;flex:1;position:relative;container-type:size}
-.photo{--r:1.5;position:absolute;inset:0;margin:auto;width:min(100cqw,100cqh*var(--r));height:min(100cqh,100cqw/var(--r));overflow:hidden;border-radius:24px;background:#0b0c0e;box-shadow:0 0 0 1px rgba(255,255,255,.14),0 24px 60px rgba(0,0,0,.4);cursor:zoom-in}
-.photo>img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.photo{--r:1.5;--k:0px;position:absolute;inset:0;margin:auto;width:min(100cqw,(100cqh - var(--k))*var(--r));height:min(100cqh,100cqw/var(--r) + var(--k));overflow:hidden;border-radius:24px;background:#0b0c0e;box-shadow:0 0 0 1px rgba(255,255,255,.14),0 24px 60px rgba(0,0,0,.4);cursor:zoom-in}
+.photo>img{position:absolute;inset:0;width:100%;height:calc(100% - var(--k));object-fit:contain}
+body:not(.nocaps,.solo) #stage>figure .photo:not(.zoom){--k:28px}
+.kindbox{position:absolute;inset:auto 0 0;height:var(--k);overflow:hidden;cursor:default}
+.kindbox .kindbar{height:100%;font-size:15px}
+.kindbar{display:block;flex:none;height:22px;padding:0 8px;overflow:hidden;color:var(--ink);font-size:13px;font-weight:700;line-height:22px;text-align:center;text-overflow:ellipsis;white-space:nowrap}
+.kindbox .kindbar{line-height:28px}
+.kindbar.orig{background:#fff}.kindbar.copy{background:var(--copy)}.kindbar.wait{background:var(--wait)}
+/* decyzja: ramka na dużym zdjęciu i na kafelku */
+:is(.photo,.card).keep{--st:var(--keep)}:is(.photo,.card).edit{--st:var(--edit)}:is(.photo,.card).drop{--st:var(--drop)}
+:is(.photo,.card):is(.keep,.edit,.drop)::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 2px var(--st);opacity:.85;pointer-events:none}
+.photo:is(.keep,.edit,.drop)::after{box-shadow:inset 0 0 0 3px var(--st)}
+.solo .photo::after{display:none}
+/* poza pełnym ekranem o decyzji mówi ramka i przycisk pod zdjęciem */
+body:not(.nocaps,.solo) #stage>figure .badges .tag:is(.keep,.edit,.drop){display:none}
 .photo.zoom{width:100%;height:100%;cursor:zoom-out}
 .photo.zoom>img{inset:auto;width:auto;height:auto;max-width:none;object-fit:fill}
 .photo.zoom>img.low,.photo.zoom .over,.photo:not(.zoom) :is(.exact,.state),.photo.broken .full,.unavailable,.state:empty{display:none}
@@ -198,7 +210,7 @@ figure{margin:0;flex:1;position:relative;container-type:size}
 .photo.broken .full+*{display:none}
 .state,.unavailable{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:90%;padding:8px 18px;border-radius:20px;background:rgba(12,13,16,.86);color:#ffd98a;font-weight:600;text-align:center;pointer-events:none}
 .photo.zoom .state{top:auto;bottom:16px;transform:translateX(-50%)}
-.cap{position:absolute;inset:auto 0 0;display:flex;align-items:flex-end;gap:12px;padding:70px 20px 16px;background:linear-gradient(transparent,rgba(0,0,0,.7));pointer-events:none;text-shadow:0 1px 8px rgba(0,0,0,.6)}
+.cap{position:absolute;inset:auto 0 var(--k);display:flex;align-items:flex-end;gap:12px;padding:70px 20px 16px;background:linear-gradient(transparent,rgba(0,0,0,.7));pointer-events:none;text-shadow:0 1px 8px rgba(0,0,0,.6)}
 .zoom .cap{display:none}
 .num{font-size:28px;line-height:.86;letter-spacing:-.04em}
 .cap .num{font-size:46px}
@@ -239,11 +251,9 @@ figure{margin:0;flex:1;position:relative;container-type:size}
 .nocaps :is(#board,#rack) :is(.cap,.foot,.tag:not(.drop,.edit,.keep,.kind,.ab)){display:none}
 .nocaps :is(#board,#rack) .badges .tag:not(.ab,.kind){gap:0;width:32px;padding:0;justify-content:center;font-size:0}
 .nocaps :is(#board,#rack) .tag svg{margin:0}
-/* znaczek wersji w porównaniu: oryginał ciemny, a to, co z niego zrobiono, jasne */
-.tag.kind.made,.sig .tag.kind.made,.tag.ab{background:#fff;color:var(--ink)}
-.tag.kind{gap:0;width:28px;height:28px;padding:0;justify-content:center;border-radius:50%;font-size:0}
-.tag.kind svg{margin:0}
-:is(#board,#rack) .badges .tag.kind{width:28px;margin:2px}
+/* znaczek wersji nad zdjęciem w porównaniu ma kolor paska z kafelka */
+.tag.ab,.sig .tag.kind{color:var(--ink)}.tag.ab,.sig .tag.kind.orig{background:#fff}.sig .tag.kind.copy{background:var(--copy)}.sig .tag.kind.wait{background:var(--wait)}
+.tag.mini{width:28px;height:28px;padding:0;justify-content:center}.tag.mini svg{margin:0}
 .sig .tag.kind{display:flex;justify-content:center;gap:0;flex:none;width:32px;height:32px;padding:0;font-size:0}
 .sig .tag.kind svg{display:block;margin:0}
 .tag.letter{padding:0;width:32px;justify-content:center}.tag.letter svg{margin:0}
@@ -251,7 +261,7 @@ figure{margin:0;flex:1;position:relative;container-type:size}
 .tools .h{width:44px;min-width:0;padding:0}
 .photo.slim .tools .h{width:39px}
 .tools .h[aria-pressed=true]{background:#fff;color:var(--ink)}
-.over{position:absolute;inset:0;pointer-events:none}
+.over{position:absolute;inset:0 0 var(--k);pointer-events:none}
 .over>div{position:absolute;inset:0;display:grid}
 .over .map i{place-self:center;aspect-ratio:1;border-radius:50%;background:rgba(134,227,184,.8);box-shadow:0 0 0 1px rgba(0,0,0,.28)}
 .over .spot{inset:auto;width:18px;height:18px;margin:-9px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1.5px rgba(0,0,0,.5),inset 0 0 0 1.5px rgba(0,0,0,.5)}
@@ -275,25 +285,28 @@ figure{margin:0;flex:1;position:relative;container-type:size}
 .solo:not(.awake) #stage,.solo:not(.awake) .photo{cursor:none}
 
 /* Małe zdjęcia */
-.card{position:relative;border-radius:22px;overflow:hidden;background:#17181c;box-shadow:0 0 0 1px rgba(255,255,255,.14),0 14px 30px rgba(0,0,0,.28)}
+.card{position:relative;display:grid;grid-template:minmax(0,1fr) auto/minmax(0,1fr) auto;gap:6px 8px;padding:7px;border-radius:22px;container-type:inline-size;background:color-mix(in srgb,var(--st,#fff) 9%,#17181c);box-shadow:0 0 0 1px rgba(255,255,255,.14),0 14px 30px rgba(0,0,0,.28)}
+.card:not(.keep,.edit,.drop){background:#1d1e23}
 .card.sel{box-shadow:0 0 0 3px #fff}
-.card>button.open{position:absolute;inset:0;width:100%;height:100%}
+/* zdjęcie zawsze w całości, a pod nim pasek z rodzajem */
+.card>button.open{grid-area:1/1/2/3;display:flex;flex-direction:column;min-width:0;min-height:0;border-radius:15px;overflow:hidden;background:rgba(8,9,12,.45)}
 .card>button.open:active{transform:none}
-.card>button.open:focus-visible{outline-offset:-4px;border-radius:22px}
-.card img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 35%}
-.card.whole img{object-fit:contain}
+.card>button.open:focus-visible{outline-offset:-4px}
+.card .open>:is(img,i){display:block;flex:1;width:100%;height:0;min-height:0;object-fit:contain}
+.card>.badges{left:13px;top:13px;right:13px;gap:6px}
+.card>.badges .tag{height:28px}.card>.badges .letter{width:28px}
 .card.drop img{opacity:.45}
-.foot{position:absolute;inset:auto 0 0;display:flex;flex-wrap:wrap;align-items:flex-end;gap:6px 10px;padding:36px 124px 16px 18px;background:linear-gradient(transparent,rgba(0,0,0,.72));pointer-events:none}
-.foot.free{padding-right:16px}
-.foot .flag{font-weight:700;line-height:1.1;color:#ffd98a}
-.quick{position:absolute;right:12px;bottom:12px;display:flex;gap:8px}
-.quick .round{width:44px;height:44px}
+.foot{grid-area:2/1;display:flex;flex-wrap:wrap;align-items:center;align-content:center;gap:3px 8px;min-width:0;padding:1px 0 1px 6px;pointer-events:none}
+.foot .num{font-size:22px;line-height:1}
+.foot :is(.flag,.name,.tied){flex:1 0 100%;overflow:hidden;font-size:13px;line-height:1.25;text-overflow:ellipsis;white-space:nowrap;color:#c9ccd2}
+.foot .flag{font-weight:700;color:#ffd98a}.foot .tied{font-weight:700;color:#fff}
+.quick{grid-area:2/2;align-self:center;display:flex;gap:7px;padding-right:2px}
+.quick .round{width:38px;height:38px;background:rgba(255,255,255,.12);box-shadow:none;backdrop-filter:none}
 .quick [aria-pressed=true].k-drop{background:var(--drop);color:var(--ink)}
 .quick [aria-pressed=true].k-keep{background:var(--keep);color:var(--ink)}
 
-[data-lay$=many] .quick .round{width:38px;height:38px}
-[data-lay$=many] .foot{padding:30px 100px 14px 14px}
-[data-lay$=many] .flag{font-size:13px}
+/* wąski kafelek: sama ocena i mniejsze przyciski */
+@container (max-width:186px){.foot :is(.flag,.name,.tied,em){display:none}.quick .round{width:34px;height:34px}.quick{gap:5px}}
 
 /* Panel oceny i informacji. Zwykły układ jest dla wysokiego panelu i dla okna: skrót, a niżej reszta do przewijania.
    Niski panel (do 419 px) ma sam skrót. W oknie warunki wysokości nigdy nie są spełnione. */
@@ -692,24 +705,8 @@ input[type=range]:focus-visible::-webkit-slider-thumb{outline:2px solid #fff;out
 .solo :is(#side,#rack).front{z-index:22}
 /* lista zdjęć w oknie: kolumny i wielkość ustala `sizeRack` */
 #rackSheet{flex:1;min-height:0;margin-bottom:16px;padding:14px;display:grid;justify-content:center;grid-auto-rows:max-content;align-content:start;gap:12px;overflow-y:auto;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.35) transparent}
-#rackSheet .card::before{content:"";display:block;padding-top:66.67%}
-#rackSheet .card img{position:absolute;inset:0}
-#rackSheet .card{container-type:inline-size}
-#rackSheet.tall .card::before{padding-top:150%}
-#rackSheet .badges{left:10px;top:10px;right:10px;gap:6px}
-#rackSheet .foot{padding:30px 100px 14px 14px}
-@container (max-width:210px){
-  #rackSheet .badges{left:8px;top:8px;right:8px;gap:4px}
-  #rackSheet .badges .tag{gap:0;width:28px;height:28px;margin:0;padding:0;justify-content:center;font-size:0}
-  #rackSheet .card .badges .tag.kind{margin:0}
-  #rackSheet .badges .tag svg{margin:0}
-  #rackSheet .badges .ab{font-size:14px}
-  #rackSheet .badges .tied,#rackSheet .foot :is(.flag,em){display:none}
-  #rackSheet .quick{right:8px;bottom:8px;gap:6px}
-  #rackSheet .quick .round{width:34px;height:34px}
-  #rackSheet .foot{padding:24px 84px 12px 10px}
-  #rackSheet .num{font-size:20px}
-}
+#rackSheet .card .open>:is(img,i){flex:none;height:auto;aspect-ratio:3/2}
+#rackSheet.tall .card .open>:is(img,i){aspect-ratio:2/3}
 #rack{container-type:inline-size}
 #rackSize{flex:0 1 150px;min-width:70px;margin:0}
 #rackSort{flex:0 1 auto;min-width:80px;height:42px;border-radius:21px;background:rgba(255,255,255,.12);text-overflow:ellipsis}
@@ -732,10 +729,11 @@ section{content-visibility:auto;contain-intrinsic-size:auto 230px}
 .all h2{margin-bottom:10px;font-size:15px}
 .all h2 span{font-weight:500}
 .all .grid{display:flex;flex-wrap:wrap;gap:12px}
-.all .card{width:216px;height:144px}
+.all .card{width:216px}
+.all .card .open>:is(img,i){flex:none;height:auto;aspect-ratio:3/2}
 .review{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px;margin-bottom:28px}
 .review .card{display:flex;flex-direction:column;gap:8px;padding:0 0 14px;background:rgba(34,35,41,.72);overflow-wrap:anywhere}
-.review .card :is(img,i){height:158px;background:#0f1013}
+.review .card :is(img,i){flex:none;height:158px;background:#0f1013}
 .review .card.drop img{opacity:1}
 .review .card>:not(img,i){margin-inline:14px}
 .review .card>button{height:40px}
@@ -806,11 +804,7 @@ dialog p+p{margin-top:6px}
   #acts .h{height:44px}
   #best{height:52px}
   #all{height:52px;min-width:52px}
-  #series button{height:84px;contain-intrinsic-size:auto 84px}
-  .card .foot{padding:26px 112px 12px 14px}
-  .card .foot.free{padding-right:10px}
   .num{font-size:22px}
-  .quick{right:8px;bottom:8px;gap:6px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 /* „Co nowego”: przewija się sama treść, a przycisk jest zawsze na dole */

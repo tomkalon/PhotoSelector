@@ -4,12 +4,13 @@
  * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
-  version: '0.14.1',
+  version: '0.15.0',
   items: [
-    { title: 'Stara ramka', text: 'Efekt „Ramka” ma dwa nowe suwaki: „Starość” i „Pożółkłe brzegi”. Starzeje się tylko papier ramki, a zdjęcie zostaje bez zmian.', pics: [['ramka-nowa', 'Nowa'], ['ramka-stara', 'Stara']] },
-    { title: 'Lekki obrót na papierze', text: 'W „Papierze” zdjęcie można przekręcić do 5° w każdą stronę, a kartka pod nim leży prosto.', pics: [['papier-prosto', 'Prosto'], ['papier-obrot', 'Obrót 3°']] },
-    { title: 'Zdejmij papier', text: 'Gdy zdjęcie ma pod sobą i papier, i tło, w „Tle” zdejmiesz sam papier jednym przyciskiem.', pics: [['zdejmij-papier', '']] },
-    { title: 'Większy wybór z AI', text: '„Wybierz na sociale z AI” wybiera teraz do 200 zdjęć, a liczbę możesz wpisać. Powyżej 20 zdjęć AI układa album, a nie jeden wpis.', pics: [['ai-ile', '']] },
+    { title: 'Cały kadr i kolorowe ramki', text: 'Miniatury w selekcji pokazują całe zdjęcie. Ramka mówi o decyzji: zielona zostaje, niebieska do edycji, czerwona odrzucone. Pasek pod zdjęciem mówi, czy to oryginał, korekta, czy niezapisana korekta. Przyciski decyzji stoją teraz w kolejności: Zostaw, Do edycji, Odrzuć.', pics: [['kafelki-przed', 'Przed'], ['kafelki-po', 'Po']] },
+    { title: 'Uczciwa ostrość małych plików', text: 'Zdjęcie zapisane w małym pliku nie dostaje już wyższej oceny ostrości niż to samo zdjęcie w pełnym rozmiarze. Małe pliki ocenią się raz od nowa.', pics: [] },
+    { title: 'Lepszy wybór z AI', text: 'AI porównuje podobne ujęcia między sobą i dobrze układa pierwsze pięć zdjęć, bo te widać najpierw. Kolejność zmienisz, przeciągając zdjęcia. Ostateczny wybór zawsze robi Sonnet.', pics: [['ai-kolejnosc', '']] },
+    { title: 'Nazwy po kolei', text: 'Kopiowane zdjęcia mogą dostać nazwy z numerami, na przykład ppt44_01.jpg. Możesz je też zapisać od razu w wybranym folderze.', pics: [['nazwy-po-kolei', '']] },
+    { title: 'JPG ze złą końcówką', text: 'Zdjęcie JPG, które ma w nazwie na przykład .png, też się wczyta. Gdy w dodanym folderze nic nie widać, program mówi dlaczego.', pics: [] },
   ],
 };
 /** Po aktualizacji z wersji `old`. Nowy użytkownik nie potrzebuje listy zmian. */

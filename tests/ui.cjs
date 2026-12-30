@@ -259,15 +259,15 @@ async function measures(page) {
 }
 /** Porównanie: znaczek mówi, co jest oryginałem, a listę zdjęć da się wyjąć do okna. */
 async function rack(page, shot) {
-  const at = (f, a) => page.evaluate(f, a), tags = s => page.locator(s).evaluateAll(l => l.map(e => [e.textContent, e.classList.contains('made')]));
+  const at = (f, a) => page.evaluate(f, a), tags = s => page.locator(s).evaluateAll(l => l.map(e => [e.textContent, e.className.split(' ').at(-1)]));
   const names = () => page.locator('#rackSheet .card').evaluateAll(c => c.map(x => S.shots[x.dataset.id].name)), stage = () => page.locator('#stage .photo').evaluateAll(p => p.map(x => S.shots[x.dataset.zoom].name));
   const saved = () => at(() => JSON.parse(localStorage.getItem('settings')).rack);
-  assert.deepEqual(await tags('.sig .kind'), [['Korekta', true], ['Oryginał', false]]);
-  assert.deepEqual(await tags('#strip .kind'), [['Kadr', true], ['Oryginał', false]]);
-  // znaczek to zawsze sama ikona, poza zdjęciem albo w jego rogu, z napisami i bez
+  assert.deepEqual(await tags('.sig .kind'), [['Korekta', 'copy'], ['Oryginał', 'orig']]);
+  assert.deepEqual(await tags('#strip .kindbar'), [['Kadr', 'copy'], ['Oryginał', 'orig']]);
+  // znaczek nad zdjęciem to zawsze sama ikona, a pasek na kafelku leży pod zdjęciem, z napisami i bez
   for (const caps of [true, false]) {
   if (!caps) await page.keyboard.press('i');
-  for (const [s, size] of [['.sig .kind', 32], ['#strip .kind', 28]]) for (const r of await page.locator(s).evaluateAll(l => l.map(e => { const r = e.getBoundingClientRect(); return [r.width, r.height, getComputedStyle(e).fontSize]; }))) assert.deepEqual(r, [size, size, '0px'], s);
+  for (const [s, size] of [['.sig .kind', 32]]) for (const r of await page.locator(s).evaluateAll(l => l.map(e => { const r = e.getBoundingClientRect(); return [r.width, r.height, getComputedStyle(e).fontSize]; }))) assert.deepEqual(r, [size, size, '0px'], s);
   }
   await shot('znaczek');
   assert.deepEqual(await page.locator('#strip .open').evaluateAll(l => l.map(e => e.title.split('\n')[1])), ['Kadr', 'Oryginał']);
@@ -294,8 +294,8 @@ async function rack(page, shot) {
   await page.waitForTimeout(400);
   const big = await page.locator('#rack').boundingBox(), tile = await page.locator('#rackSheet .card').first().boundingBox();
   assert.ok(tile.width > small.width * 1.3 && tile.width > 280, `${small.width} → ${tile.width}`);
-  // zdjęcia nie nachodzą na siebie, a obraz wypełnia cały kafelek
-  assert.deepEqual(await at(() => { const all = [...document.querySelectorAll('#rackSheet .card')], r = all.map(e => e.getBoundingClientRect()); return [r.some((a, i) => r.slice(i + 1).some(b => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)), all.every((e, i) => Math.abs(e.querySelector('img').clientHeight - r[i].height) < 2 && Math.abs(r[i].width / r[i].height - 1.5) < .02)]; }), [false, true]);
+  // zdjęcia nie nachodzą na siebie, a widać cały kadr, a pasek leży pod nim
+  assert.deepEqual(await at(() => { const all = [...document.querySelectorAll('#rackSheet .card')], r = all.map(e => e.getBoundingClientRect()); return [r.some((a, i) => r.slice(i + 1).some(b => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)), all.every(e => { const i = e.querySelector('img'), b = e.querySelector('.kindbar').getBoundingClientRect(); return Math.abs(i.clientWidth / i.clientHeight - 1.5) < .02 && b.top >= i.getBoundingClientRect().bottom - 1; })]; }), [false, true]);
   assert.deepEqual(await saved(), { open: true, x: 100, y: 92, w: Math.round(big.width), h: Math.round(big.height), cols: null, sort: 'kin' });
   await shot('lista-w-oknie');
   // suwak: od zdjęcia widocznego w całości do najmniejszych, na których wciąż nic na siebie nie wchodzi
@@ -353,7 +353,7 @@ async function rack(page, shot) {
   assert.equal(await at(() => { const old = [S.shots, S.cur, S.other]; S.shots = S.shots.map(x => ({ ...x, name: x.name.replace('_', '-') })); render(); const n = document.querySelectorAll('.tag.kind').length; [S.shots, S.cur, S.other] = old; render(); return n; }), 0);
   assert.deepEqual(await at(() => { const old = S.cur; S.cur = 13; render(); const got = [document.querySelector('#rack').hidden, document.querySelector('#rackOpen').hidden]; S.cur = old; S.other = null; render(); return got; }), [true, true]);
   // zapisane ustawienia też są korektą, a zepsuty zapis okna wraca do domyślnego
-  assert.deepEqual(await at(() => { S.edits = { 1: { light: {} } }; render(); const t = document.querySelector('#rackSheet [data-id="1"] .kind'); const got = [t.textContent, t.classList.contains('made')]; S.edits = {}; render(); return got; }), ['Oryginał z poprawką', true]);
+  assert.deepEqual(await at(() => { S.edits = { 1: { light: {} } }; render(); const t = document.querySelector('#rackSheet [data-id="1"] .kindbar'); const got = [t.textContent, t.classList.contains('wait')]; S.edits = {}; render(); return got; }), ['Niezapisana korekta', true]);
   assert.deepEqual(await at(() => { const old = localStorage.getItem('settings'), was = S.rack; localStorage.setItem('settings', JSON.stringify({ rack: { open: 1, x: 'a', w: 5, h: 1e9, cols: -2, sort: 'toString' } })); recall(); const got = S.rack; localStorage.setItem('settings', old); S.rack = was; return got; }), { open: false, x: null, y: null, w: 460, h: 600, cols: null, sort: 'kin' });
   // po ponownym uruchomieniu wielkość i kolejność są te same
   await at(() => { S.rack = { ...S.rack, sort: 'name', cols: 1 }; remember(); });
@@ -443,7 +443,8 @@ async function check(browser) {
   assert.equal(await active(), '0');
   assert.deepEqual(await order(), [1,2]);
   // całe zdjęcie jest widoczne, bez przycinania
-  const box = await page.locator('.photo').boundingBox();
+  const box = await page.locator('.photo .full').boundingBox(), under = await page.locator('.photo .kindbar').boundingBox();
+  assert.ok(under.y >= box.y + box.height - 1 && under.height === 28, 'pasek zasłania zdjęcie');
   assert.ok(Math.abs(box.width / box.height - 1.5) < .02);
   assert.ok(await page.locator('#score path[fill="url(#hist)"]').count());
   await key('m');
@@ -637,7 +638,7 @@ async function late(browser) {
   await page.goto(pathToFileURL(path.resolve(__dirname, '../ui/index.html')).href);
   const calls = method => page.evaluate(m => window.calls.filter(c => c.method === m).map(c => c.args), method);
   const ready = () => page.waitForSelector('#pick:enabled');
-  const small = () => page.locator('#strip .card .badges').allTextContents();
+  const small = () => page.locator('#strip .foot>span').allTextContents();
   await page.waitForSelector('#strip .card');
   const message = await page.locator('#message').textContent();
   assert.ok(message.includes('nie zamknął się normalnie') && message.includes('RAW bez JPG'));
@@ -647,8 +648,8 @@ async function late(browser) {
   assert.deepEqual(await seen('all'), [0, 1, 2, 3, 4, 5, 6]);
   assert.deepEqual(await seen('jpg'), [0, 1, 2, 3, 6]);
   // 80 i 78 to remis, 60 i 40 są wyraźnie słabsze; „Do edycji” chroni 40
-  assert.deepEqual(await small(), ['Równorzędne', '', '']);
-  assert.deepEqual(await page.locator('#strip .flag').allTextContents(), ['Oczy 2/3', '', '']);
+  assert.equal((await small())[0], 'Oczy 2/3, Równorzędne');
+  assert.equal(await page.locator('#strip :is(.flag,.tied)').count(), 1);
   assert.ok((await page.locator('#score').textContent()).includes('Twarze ostre.'));
   // niżej w panelu są tylko pomiary, których nie ma w ocenie; w oknie jest to samo
   await page.setViewportSize({ width: 1900, height: 1300 }); await page.evaluate(() => render()); await page.waitForTimeout(80); await page.evaluate(() => render());
@@ -660,7 +661,7 @@ async function late(browser) {
   assert.ok(!info.includes('Recipe'));
   await page.evaluate(() => { S.films.set(S.cur, [['Symulacja filmu', 'Classic Neg'], ['Balans bieli', 'Auto, R+4 B−5'], ['Ziarno', 'mocne, małe']]); render(); });
   assert.deepEqual(await page.locator('#sheet .film .row').allTextContents(), ['Symulacja filmuClassic Neg', 'Balans bieliAuto, R+4 B−5', 'Ziarnomocne, małe']);
-  if (process.env.PHOTOSELECTOR_SCREENSHOTS) { await page.click('#winOpen'); await page.locator('#winSheet .film').scrollIntoViewIfNeeded(); await page.waitForTimeout(200); await page.screenshot({ path: 'target/recipe-panel.png' }); await page.keyboard.press('i'); }
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) { await page.click('#winOpen'); await page.locator('#winSheet .film').scrollIntoViewIfNeeded(); await page.waitForTimeout(200); await page.screenshot({ path: 'target/recipe-panel.png' }); await page.evaluate(() => openWin('win', false)); }
   const films = await page.evaluate(() => { const other = S.shots.find(x => x.id !== S.cur && x.jpg).id; S.films.set(other, [['Symulacja filmu', 'Provia'], ['Ziarno', 'mocne, małe']]); const d = document.createElement('div'); d.innerHTML = sheetTwo([S.cur, other], []); S.films.delete(other); return ['.same', '.diff'].map(s => d.querySelector(s).textContent); });
   assert.ok(films[0].includes('Ziarnomocne, małe') && films[1].includes('Symulacja filmuClassic NegProvia') && films[1].includes('Balans bieliAuto, R+4 B−5–'));
   await page.evaluate(() => { S.films.delete(S.cur); render(); });
@@ -685,8 +686,8 @@ async function late(browser) {
   await page.click('#winPin');
   await page.click('#weaker');
   await ready();
-  assert.deepEqual(await small(), ['Równorzędne', 'Równorzędne', 'Odrzucone']);
-  assert.ok(await page.locator('#stage .tag.edit').isVisible());
+  assert.deepEqual([(await small()).filter(t => t.includes('Równorzędne')).length, await page.locator('#strip .card.drop').count()], [2, 1]);
+  assert.ok(await page.locator('#stage .photo.edit').isVisible());
   assert.ok(await page.locator('#weaker').isHidden());
   // główny przycisk zostawia równorzędne i nie rusza „Do edycji”
   assert.ok((await page.locator('#best').textContent()).startsWith('Zostaw wszystkie (2)'));
@@ -1119,7 +1120,7 @@ async function extras(browser) {
   await page.click('#cropSave');
   await page.waitForSelector('#crop', { state: 'hidden' });
   assert.equal((await calls('approve')).length, 0);
-  assert.ok((await text('#stage .badges')).includes('Z poprawką') && (await text('#message')).includes('zapisany w ustawieniach'));
+  assert.ok((await text('#stage .kindbar')) === 'Niezapisana korekta' && (await text('#message')).includes('zapisany w ustawieniach'));
   assert.ok((await page.locator('.photo .full').getAttribute('src')).match(/\/view\/1\/0\?\d+$/));
   assert.equal(await text('[data-view=fix] b'), '1');
   // ponowne otwarcie zaczyna od tego kadru, a propozycje go nie ruszają
@@ -1136,7 +1137,7 @@ async function extras(browser) {
   assert.ok((await text('#message')).includes('A0_kadr.JPG'));
   // kadr jest osobnym zdjęciem z oceną, od razu na ekranie
   assert.deepEqual(await page.evaluate(() => [S.shots.length, S.cur, S.shots[3].name, Math.round(score(3, 'total'))]), [4, 3, 'A0_kadr', 94]);
-  assert.ok((await text('#stage .badges')).includes('Kadr'));
+  assert.ok((await text('#stage .kindbar')) === 'Kadr');
   assert.equal(await page.locator('#strip .card').count(), 3);
   // lepiej oceniony kadr zostaje, ale nie odrzuca oryginału z RAW-em
   assert.deepEqual(await page.evaluate(() => [leaders(current()), plan(current()).changes, weakerIds(current())]), [[0], [[0, 'keep'], [3, 'keep'], [1, 'drop'], [2, 'drop']], [1, 2]]);

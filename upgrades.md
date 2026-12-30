@@ -2,6 +2,38 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.15.0
+
+### Cały kadr i kolorowe ramki
+
+Miniatury w selekcji pokazują całe zdjęcie. Ramka mówi o decyzji: zielona zostaje, niebieska do edycji, czerwona odrzucone. Pasek pod zdjęciem mówi, czy to oryginał, korekta, czy niezapisana korekta. Przyciski decyzji stoją teraz w kolejności: Zostaw, Do edycji, Odrzuć.
+
+| Przed | Po |
+| --- | --- |
+| ![Przed](upgrades/0.15.0/kafelki-przed.webp) | ![Po](upgrades/0.15.0/kafelki-po.webp) |
+
+### Uczciwa ostrość małych plików
+
+Zdjęcie zapisane w małym pliku nie dostaje już wyższej oceny ostrości niż to samo zdjęcie w pełnym rozmiarze. Małe pliki ocenią się raz od nowa.
+
+
+### Lepszy wybór z AI
+
+AI porównuje podobne ujęcia między sobą i dobrze układa pierwsze pięć zdjęć, bo te widać najpierw. Kolejność zmienisz, przeciągając zdjęcia. Ostateczny wybór zawsze robi Sonnet.
+
+![Lepszy wybór z AI](upgrades/0.15.0/ai-kolejnosc.webp)
+
+### Nazwy po kolei
+
+Kopiowane zdjęcia mogą dostać nazwy z numerami, na przykład ppt44_01.jpg. Możesz je też zapisać od razu w wybranym folderze.
+
+![Nazwy po kolei](upgrades/0.15.0/nazwy-po-kolei.webp)
+
+### JPG ze złą końcówką
+
+Zdjęcie JPG, które ma w nazwie na przykład .png, też się wczyta. Gdy w dodanym folderze nic nie widać, program mówi dlaczego.
+
+
 ## 0.14.1
 
 ### Stara ramka

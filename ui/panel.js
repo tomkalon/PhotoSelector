@@ -156,7 +156,7 @@ function renderRack(s, stage, { on, tall }) {
   $('rack').hidden = !out;
   $('rackOpen').hidden = !on || out;
   if (!out) { sync($('rackSheet'), []); return on ? cards(s, o).flat().filter(c => !stage.includes(c.id)) : null; }
-  const order = inRack(s), list = cards(s, { ...o, tall, letters: stage }).flat().sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  const order = inRack(s), list = cards(s, { ...o, letters: stage }).flat().sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
   $('rackSort').value = S.rack.sort;
   $('rackName').textContent = pl(list.length, 'zdjęcie w serii', 'zdjęcia w serii', 'zdjęć w serii');
   $('rackSheet').classList.toggle('tall', tall);
@@ -167,10 +167,10 @@ function renderRack(s, stage, { on, tall }) {
 }
 /**
  * Wielkość zdjęć w oknie listy. Suwak zmienia, ile ich stoi obok siebie, więc każdy krok coś zmienia, a rząd zawsze jest pełny.
- * Najmniejsze mają 130 px, żeby zmieściły się przyciski, a największe widać w oknie w całości.
+ * Najmniejsze mają 130 px, żeby zmieściły się przyciski, a największe widać w oknie w całości: 92 px zajmuje to, co jest pod zdjęciem.
  */
 function sizeRack() {
-  const el = $('rackSheet'), dial = $('rackSize'), n = el.childElementCount, w = el.clientWidth - 28, fit = Math.max(130, (el.clientHeight - 28) * (el.classList.contains('tall') ? 2 / 3 : 1.5));
+  const el = $('rackSheet'), dial = $('rackSize'), n = el.childElementCount, w = el.clientWidth - 28, fit = Math.max(130, (el.clientHeight - 28 - 92) * (el.classList.contains('tall') ? 2 / 3 : 1.5) + 14);
   if (!n || w <= 0) return;
   const most = Math.max(1, Math.min(n, Math.floor((w + 12) / 142))), wide = c => (w - 12 * (c - 1)) / c;
   let least = 1;

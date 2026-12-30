@@ -7,7 +7,7 @@ use photoselector_core::{
     meta,
     recipe::Recipe,
     scan::FileRef,
-    store,
+    store, transfer,
 };
 use serde::Serialize;
 use std::collections::HashSet;
@@ -40,9 +40,11 @@ pub struct Copied {
 
 /// Przygotowuje zdjęcia i wkłada je do schowka. `format`: dla zdjęć z przezroczystymi miejscami, a bez niego są złączone z białym tłem.
 #[tauri::command(async)]
-pub fn clip_copy(ids: Vec<u32>, side: u32, format: Option<Format>, app: Shared, window: tauri::WebviewWindow) -> Result<Copied, String> {
+pub fn clip_copy(ids: Vec<u32>, side: u32, format: Option<Format>, name: Option<String>, app: Shared, window: tauri::WebviewWindow) -> Result<Copied, String> {
     let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
-    let (dir, files, out) = ready(&app, &ids, side, format)?;
+    fair(name.as_deref())?;
+    let dir = room(&app)?;
+    let (files, out) = ready(&app, &ids, (side, format), name.as_deref(), &dir);
     if files.is_empty() {
         let _ = std::fs::remove_dir_all(&dir);
         return Err(out.error.unwrap_or_else(|| "Nie skopiowano żadnego zdjęcia.".into()));
@@ -52,6 +54,58 @@ pub fn clip_copy(ids: Vec<u32>, side: u32, format: Option<Format>, app: Shared, 
     sweep(&app, Some(&dir));
     log::write("SCHOWEK", &format!("zdjęć {}, błędów {}", files.len(), out.failed));
     Ok(out)
+}
+
+/// Zapisuje te same gotowe zdjęcia w folderze `to`, wskazanym wcześniej w oknie Windows. Niczego tam nie zastępuje.
+#[tauri::command(async)]
+pub fn clip_save(ids: Vec<u32>, side: u32, format: Option<Format>, name: Option<String>, to: PathBuf, app: Shared) -> Result<Copied, String> {
+    fair(name.as_deref())?;
+    let dir = library::outside(&app, &to)?;
+    if let Some(taken) = name.as_deref().and_then(|n| taken(&dir, n, ids.len(), format)) {
+        return Err(format!("W tym folderze jest już plik {taken}. Podaj inną nazwę albo wybierz inny folder."));
+    }
+    let (files, out) = ready(&app, &ids, (side, format), name.as_deref(), &dir);
+    let Some(first) = files.first() else { return Err(out.error.unwrap_or_else(|| "Nie zapisano żadnego zdjęcia.".into())) };
+    log::write("ZAPIS", &format!("kopie w {}: zdjęć {}, błędów {}", dir.display(), files.len(), out.failed));
+    if library::has(&app, &dir) {
+        library::refresh(app.inner());
+    }
+    edits::saved(&app, first.clone());
+    Ok(out)
+}
+
+/// Nazwa kopii numer `n` z `all`. `$N` to miejsce na numer, a bez niego numer stoi na końcu. Zera z przodu są po to,
+/// żeby 10 nie stało przed 2. Podgląd w oknie liczy ją tak samo (`copyName`).
+fn numbered(name: &str, n: usize, all: usize) -> String {
+    let nr = format!("{n:0w$}", w = all.to_string().len());
+    let name = name.trim().replace("$n", "$N");
+    if name.contains("$N") {
+        name.replace("$N", &nr)
+    } else if name.is_empty() || name.ends_with(['_', '-']) {
+        name + &nr
+    } else {
+        format!("{name}_{nr}")
+    }
+}
+/// Czy z takiej nazwy powstaną pliki, które przyjmie Windows.
+fn fair(name: Option<&str>) -> Result<(), String> {
+    match name.and_then(|n| transfer::wrong_name(&numbered(n, 1, 1))) {
+        Some(e) => Err(e.replace("folderu", "pliku")),
+        None => Ok(()),
+    }
+}
+/// Pierwsza z numerowanych nazw, która jest już w folderze.
+fn taken(dir: &Path, name: &str, all: usize, format: Option<Format>) -> Option<String> {
+    let kinds = ["jpg"].into_iter().chain(format.map(Format::ext));
+    (1..=all).flat_map(|n| kinds.clone().map(move |ext| format!("{}.{ext}", numbered(name, n, all)))).find(|n| dir.join(n).exists())
+}
+/// Nowy plik. Istniejącego nigdy nie zastępuje.
+fn put(to: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+    f.write_all(data).and_then(|()| f.sync_all()).inspect_err(|_| {
+        let _ = std::fs::remove_file(to);
+    })
 }
 
 /// Pliki do schowka leżą w danych programu do następnego kopiowania.
@@ -69,25 +123,30 @@ pub fn room(app: &App) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn ready(app: &App, ids: &[u32], side: u32, format: Option<Format>) -> Result<(PathBuf, Vec<PathBuf>, Copied), String> {
-    let _task = log::task(format!("kopiowanie do schowka, zdjęć {}", ids.len()));
-    let dir = room(app)?;
+/// Gotowe pliki w folderze `dir`, w kolejności `ids`. Z `names` są ponumerowane, a bez niego mają nazwy oryginałów.
+fn ready(app: &App, ids: &[u32], (side, format): (u32, Option<Format>), names: Option<&str>, dir: &Path) -> (Vec<PathBuf>, Copied) {
+    let _task = log::task(format!("gotowe kopie, zdjęć {}", ids.len()));
     let all = edits::crew(app, ids, |id| {
         let (root, file) = app.library.file(*id).ok_or("Lista zdjęć zmieniła się w międzyczasie. Zaznacz je jeszcze raz.")?;
         one(app, root, file, side, format)
     });
-    let (mut used, mut files, mut out) = (HashSet::new(), vec![], Copied { count: 0, bytes: 0, failed: 0, error: None });
+    let (mut used, mut nr, mut files, mut out) = (HashSet::new(), 0, vec![], Copied { count: 0, bytes: 0, failed: 0, error: None });
     for (i, r) in all {
         let mut name = |ext: &str| {
+            if let Some(name) = names {
+                // zdjęcie, którego nie udało się przygotować, nie zostawia dziury w numerach
+                nr += 1;
+                return format!("{}.{ext}", numbered(name, nr, ids.len()));
+            }
             let stem = app.library.file(ids[i]).and_then(|(_, f)| Some(Path::new(&f.rel).file_stem()?.to_string_lossy().into_owned())).unwrap_or_default();
             (1..)
                 .map(|n| if n == 1 { format!("{stem}.{ext}") } else { format!("{stem} ({n}).{ext}") })
-                .find(|n| used.insert(n.to_lowercase()))
+                .find(|n| !dir.join(n).exists() && used.insert(n.to_lowercase()))
                 .unwrap_or_default()
         };
         match r.and_then(|(data, ext)| {
             let to = dir.join(name(ext));
-            std::fs::write(&to, &data).map_err(|e| format!("Nie udało się zapisać {}: {e}", to.display()))?;
+            put(&to, &data).map_err(|e| format!("Nie udało się zapisać {}: {e}", to.display()))?;
             Ok((to, data.len()))
         }) {
             Ok((to, bytes)) => {
@@ -96,13 +155,13 @@ fn ready(app: &App, ids: &[u32], side: u32, format: Option<Format>) -> Result<(P
                 out.bytes += bytes as u64;
             }
             Err(e) => {
-                log::write("BŁĄD", &format!("kopiowanie do schowka: {e}"));
+                log::write("BŁĄD", &format!("gotowe kopie: {e}"));
                 out.failed += 1;
                 out.error.get_or_insert(e);
             }
         }
     }
-    Ok((dir, files, out))
+    (files, out)
 }
 
 /// Zdjęcie tak, jak je widać w programie: z czego powstaje i co na nie nałożyć.
@@ -213,6 +272,14 @@ mod tests {
     };
 
     #[test]
+    fn copies_are_numbered_so_they_sort_in_order() {
+        let all = [("ppt44", 7, 9), ("ppt44", 7, 20), ("ppt44_", 7, 120), ("ppt_$N", 3, 10), ("$n - Babia Góra", 1, 5), (" ", 2, 10)];
+        assert_eq!(all.map(|(name, n, all)| numbered(name, n, all)), ["ppt44_7", "ppt44_07", "ppt44_007", "ppt_03", "1 - Babia Góra", "02"]);
+        assert!(fair(None).is_ok() && fair(Some("")).is_ok() && fair(Some("ppt_$N")).is_ok());
+        assert!(["a/b", "..\\x", "co?", "com$N", "x$N."].iter().all(|n| fair(Some(n)).is_err()));
+    }
+
+    #[test]
     fn photos_for_the_clipboard_look_like_in_the_program() {
         let dir = std::env::temp_dir().join(format!("photoselector-app-schowek-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -235,17 +302,32 @@ mod tests {
         let names = |f: &[PathBuf]| f.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
 
         // bez wyboru formatu wszystko jest w JPG, zmniejszone i z korektą
-        let (first, files, out) = ready(&app, &ids, 300, None).unwrap();
+        let first = room(&app).unwrap();
+        let (files, out) = ready(&app, &ids, (300, None), None, &first);
         assert_eq!((names(&files), out.count, out.failed), (vec!["a.jpg".into(), "b.jpg".into(), "c.jpg".into()], 3, 0));
         let read = |p: &Path| analyze::upright(&std::fs::read(p).unwrap()).unwrap().0;
         let (a, c) = (read(&files[0]), read(&files[2]));
         assert!(a.dimensions() == (300, 200) && a.get_pixel(150, 100).0[0] > c.get_pixel(150, 100).0[0] + 20);
         // przezroczyste tło tylko tam, gdzie jest co wyciąć, a te same nazwy się nie nadpisują
-        let (second, files, _) = ready(&app, &[ids[1], ids[2], id("Kopie/c.jpg")], 0, Some(Format::Png)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let second = room(&app).unwrap();
+        let (files, _) = ready(&app, &[ids[1], ids[2], id("Kopie/c.jpg")], (0, Some(Format::Png)), None, &second);
         assert_eq!(names(&files), ["b.png", "c.jpg", "c (2).jpg"]);
         // zdjęcie bez zmian w pełnym rozmiarze to dokładnie ten sam plik
         assert_eq!(std::fs::read(&files[1]).unwrap(), std::fs::read(place.join("c.jpg")).unwrap());
-        assert!(ready(&app, &[9999], 0, None).unwrap().2.failed == 1);
+        assert!(ready(&app, &[9999], (0, None), None, &second).1.failed == 1);
+        // numery idą po kolei według listy, bez dziury po nieudanym zdjęciu, a zajętej nazwy nic nie zastępuje
+        let out = dir.join("Wpis");
+        std::fs::create_dir_all(&out).unwrap();
+        let order = [ids[2], 9999, ids[0], ids[1]];
+        assert_eq!(taken(&out, "ppt44", 4, None), None);
+        let (files, _) = ready(&app, &order, (300, Some(Format::Png)), Some("ppt44"), &out);
+        assert_eq!(names(&files), ["ppt44_1.jpg", "ppt44_2.jpg", "ppt44_3.png"]);
+        assert!(read(&files[0]).as_raw() == c.as_raw() && read(&files[1]).as_raw() == a.as_raw());
+        assert_eq!((taken(&out, "ppt44", 4, None), taken(&out, "ppt44", 12, None)), (Some("ppt44_1.jpg".into()), None));
+        let before = std::fs::read(&files[0]).unwrap();
+        assert_eq!(ready(&app, &order[2..3], (0, None), Some("ppt44"), &out).1.failed, 1);
+        assert_eq!(std::fs::read(&files[0]).unwrap(), before);
         // jeden plik: pełny rozmiar bez zmian to ten sam plik, a mniejszy ma wybrany dłuższy bok
         let save = |rel: &str, kind, side| file_of(&app, place.clone(), file(of(rel)), kind, side).unwrap();
         assert_eq!(save("c.jpg", Kind::Jpg, 0), std::fs::read(place.join("c.jpg")).unwrap());

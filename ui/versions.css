@@ -41,17 +41,16 @@
 .join .knot{z-index:1;margin:0 -21px}
 .card.pile{overflow:visible;box-shadow:0 0 0 1px rgba(255,255,255,.14),0 -9px 0 -4px #6c6f78,0 -17px 0 -9px #484a52,0 14px 30px rgba(0,0,0,.28)}
 .card.pile.sel{box-shadow:0 0 0 3px #fff,0 -11px 0 -4px #6c6f78,0 -19px 0 -9px #484a52}
-.card.pile :is(img,.open){border-radius:inherit}
-.card.pile .foot{border-radius:0 0 22px 22px}
-.card.pile>.pilebtn{position:absolute;right:10px;top:10px}
-.all .card.pile>.vers{position:absolute;left:8px;bottom:8px;max-width:calc(100% - 16px)}
-.all .card.pile .foot{padding-bottom:52px}
-.all .card.pile .foot :is(.num,em){display:none}
+.card.pile>.pilebtn{position:absolute;right:12px;top:12px}
+.all .card.pile>.vers{grid-area:2/1/3/3;justify-self:start;margin:1px 0}
+.all .card.pile .foot{grid-area:3/1/4/3}
+.all .card.pile .foot :is(.num,em,.name,.tied){display:none}
+.all .card.pile .foot:not(:has(.flag)){display:none}
 .all .grid:has(.pile){row-gap:22px}
 
 /* Pasek serii: sąsiednie wersje stykają się wspólną obwódką */
 #strip .card.kin{box-shadow:0 0 0 6px rgba(255,255,255,.2),0 14px 30px rgba(0,0,0,.28)}
-#strip .card>.knot{position:absolute;right:10px;top:10px}
+#strip .card>.knot{position:absolute;right:12px;top:12px}
 #strip .card:is(.kin,.pile)>.badges{right:54px}
 #strip .card.pile>.badges{right:52px}
 #strip .card.pile>.pilebtn span{display:none}
@@ -60,7 +59,7 @@
 [data-lay$=many] #strip .card.kin.sel{box-shadow:0 0 0 3px #fff,0 0 0 6px rgba(255,255,255,.3)}
 
 /* Duże zdjęcie */
-div.kinbar{position:absolute;right:14px;bottom:14px;align-items:center;gap:4px;max-width:calc(100% - 28px);padding:4px;backdrop-filter:blur(20px) saturate(1.4);cursor:default}
+div.kinbar{position:absolute;right:14px;bottom:calc(14px + var(--k,0px));align-items:center;gap:4px;max-width:calc(100% - 28px);padding:4px;backdrop-filter:blur(20px) saturate(1.4);cursor:default}
 .kinbar .h{width:44px;padding:0;flex:none}
 .kinbar .vers{padding:0;background:none;box-shadow:none;font-size:14px}
 .kinbar .vers button{height:44px;padding:0 14px;border-radius:22px}

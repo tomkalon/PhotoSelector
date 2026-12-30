@@ -1049,6 +1049,7 @@ fn main() {
             edits::edit_view,
             clip::clip_holes,
             clip::clip_copy,
+            clip::clip_save,
             clip::photo_size,
             clip::photo_save,
             recipe::recipe,

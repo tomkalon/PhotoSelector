@@ -156,13 +156,13 @@ function drawTask() {
   } else {
     const scopes = `<div class="fld"><b>Które zdjęcia</b>${segAi('scope', AI_SCOPES, t.scope, k => !forAi(t, k).length)}<small>${n ? `${photosWord(n)} z sesji „${name}”. Innych AI nie zobaczy.` : 'Nie ma tu takich zdjęć.'}</small></div>`;
     const file = (title, under, act, label) => `<div class="file">${icon('note3')}<span><b>${title}</b><small>${under}</small></span><button class="soft" data-do="${act}">${label}</button></div>`;
-    const how = `<div class="fld"><b>Model${about('model')}</b>${segAi('model', AI_MODELS, t.model)}<small>Haiku zużywa najmniej limitu. Sonnet jest dokładniejszy.</small></div><div class="fld"><b>Ile ma myśleć${about('effort')}</b>${segAi('effort', AI_EFFORTS, t.effort)}<small>Więcej myślenia to dłuższe czekanie i więcej limitu.</small></div>`;
+    const how = `<div class="fld"><b>Model${about('model')}</b>${segAi('model', AI_MODELS, t.model)}<small>${pick ? 'Haiku ogląda zdjęcia najtaniej, Sonnet dokładniej. Ostateczny wybór i kolejność zawsze robi Sonnet.' : 'Haiku zużywa najmniej limitu. Sonnet jest dokładniejszy.'}</small></div><div class="fld"><b>Ile ma myśleć${about('effort')}</b>${segAi('effort', AI_EFFORTS, t.effort)}<small>Więcej myślenia to dłuższe czekanie i więcej limitu.</small></div>`;
     const eye = `<div class="fld"><b>Okiem jakiego fotografa${about('eye')}</b>${segAi('eye', AI_EYES, t.eye)}<small>${AI_EYES[t.eye][1]}</small></div>`;
     put($('aiLeft'), scopes + (pick ? `<div class="fld"><b>Ile zdjęć wybrać</b><div class="many1">${segAi('count', AI_COUNTS, String(t.count))}<input id="aiCount" type="text" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="Inna" aria-label="Inna liczba, od 1 do ${MOST_PICKS}" title="Wpisz liczbę od 1 do ${MOST_PICKS}" value="${AI_COUNTS[t.count] ? '' : t.count}"></div><small id="aiCountSaid">${countWords(t.count)}</small></div>${eye}` : rate ? eye + how + `<div class="fld"><b>Zapis w plikach${about('log')}</b>${file('Dziennik AI', AI.state.log === AI.state.dir ? 'W folderze wymiany' : esc(parts2(AI.state.log).slice(-2).join('\\')), 'log', 'Zmień…')}<small>Oceny i opisy, liczby programu, rady i Twoje kciuki.</small></div>`
       : `<div class="fld"><b>Co ma zrobić</b><div class="todo">${Object.entries(AI_TASKS).map(([k, [a, b]]) => `<button data-todo="${k}" aria-pressed="${t.tasks[k]}"><i>${icon('keep')}</i><span><b>${a}</b><small>${b}</small></span></button>`).join('')}</div></div>`));
     const face = [...forAi(t)].slice(0, 3).map(p => `<img alt="" src="${pic(p)}">`).join('');
     put($('aiRight'), rate ? `<div class="fld"><b>Umiejętność${about('rules')}</b>${file('Ocena zdjęć.md', own ? 'Twoja wersja' : 'Domyślna, dołączona do programu', 'rules', 'Edytuj')}</div><div class="rules">${plainRules(t.rules)}</div>`
-      : pick ? `${how}<div class="fld"><b>Co dostaniesz</b><small>Zdjęcia w kolejności publikacji, z krótkim uzasadnieniem. Potem jednym kliknięciem skopiujesz je do schowka albo folderu lub zrobisz z nich kolaż. Program niczego nie publikuje.</small></div>`
+      : pick ? `${how}<div class="fld"><b>Co dostaniesz</b><small>Zdjęcia w kolejności publikacji, z najmocniejszymi na początku i krótkim uzasadnieniem. Kolejność możesz zmienić. Potem jednym kliknięciem skopiujesz je do schowka albo folderu lub zrobisz z nich kolaż. Program niczego nie publikuje.</small></div>`
       : `<div class="fld"><b>Gdzie program zapisze</b><div class="where"><div><span class="pics3">${face}</span><b>${icon('lock')}<span>${name}</span></b><small>Zostaje bez zmian</small></div><div class="new"><span class="pics3">${face}</span><b>${icon('add')}<span>${name} AI</span></b><small>Kopia z przerobionymi</small></div></div></div>${how}`);
   }
   $('aiSaid').textContent = many ? 'Jedno zadanie może mieć najwyżej 1000 zdjęć.' : t.said; $('aiSaid').hidden = !many && !t.said;
@@ -251,7 +251,7 @@ function closePage() {
 async function refreshPage() {
   const p = AI.page, rows = await (p.kind === 'uwagi' ? invoke('ai_notes') : invoke({ ocena: 'ai_scores', wybor: 'ai_picks' }[p.kind] ?? 'ai_plans', { id: p.job })), lesson = p.kind === 'ocena' ? await invoke('ai_lesson', { id: p.job }) : null;
   if (AI.page !== p) return;
-  p.rows = rows; p.lesson = lesson;
+  p.rows = p.kind === 'wybor' ? inOwnOrder(p.job, rows) : rows; p.lesson = lesson; p.first = rows.map(r => r.nr);
   drawAiPage();
 }
 const jobNow = () => AI.state?.jobs.find(j => j.id === AI.page?.job);
@@ -266,6 +266,7 @@ function drawAiPage() {
   aiPage.className = p.kind;
   put(aiPage, { ocena: scoresPage, przerobka: plansPage, wybor: picksPage, uwagi: notesPage }[p.kind](p));
   aiPage.querySelector('main').scrollTop = top;
+  if (p.kind === 'wybor') drawNumbers(p);
   if (p.kind !== 'uwagi') watchViews(p);
 }
 const left2 = j => j && j.ready < j.total ? ` Gotowe ${j.ready} z ${j.total}, reszta wczyta się sama.` : '';
@@ -302,11 +303,44 @@ function scoresPage(p) {
     <p class="dim">${judged.length ? `Twoje kciuki, trafne: ${good}, nietrafne: ${judged.length - good}.` : 'Kciukiem zaznaczasz, czy AI ma rację.'} Oceny, rady i kciuki są w pliku Dziennik AI.</p><button class="soft" data-p="log">${icon('dir')}Pokaż dziennik w folderze</button><button class="main" data-p="export">Zapisz do poprawek…</button>${p.said ? `<p class="note" role="status">${esc(p.said)}</p>` : ''}</aside>`;
 }
 
+/** Tyle zdjęć widać w dużym wpisie, zanim ktoś go otworzy. */
+const FRONT = 5;
+/** Kolejność ułożona przez użytkownika, osobno dla każdego zadania. */
+const ownOrders = () => { try { const all = JSON.parse(localStorage.getItem('aiOrder') ?? '[]'); return Array.isArray(all) ? all : []; } catch { return []; } };
+/** Po nowym wyborze AI dawna kolejność już nie pasuje i nie obowiązuje. */
+function inOwnOrder(job, rows) {
+  const own = ownOrders().find(x => x[0] === job)?.[1];
+  return own?.length === rows.length && rows.every(r => own.includes(r.nr)) ? own.map(nr => rows.find(r => r.nr === nr)) : rows;
+}
+const moved = p => p.rows.some((r, i) => r.nr !== p.first[i]);
+/** Stawia zdjęcie `nr` przed zdjęciem `next`, a bez niego na końcu. */
+function movePick(nr, next) {
+  const p = AI.page, r = p.rows.find(x => x.nr === nr);
+  if (!r || nr === next) return;
+  p.rows = p.rows.filter(x => x !== r);
+  const at = p.rows.findIndex(x => x.nr === next);
+  p.rows.splice(at < 0 ? p.rows.length : at, 0, r);
+  const rest = ownOrders().filter(x => x[0] !== p.job);
+  localStorage.setItem('aiOrder', JSON.stringify((moved(p) ? [[p.job, p.rows.map(x => x.nr)], ...rest] : rest).slice(0, 30)));
+  const box = aiPage.querySelector('.deals'), card = x => box.querySelector(`[data-p="pick:${x}"]`);
+  box.insertBefore(card(nr), next == null ? null : card(next));
+  drawPicks();
+}
+/** Numery bez odznaczonych zdjęć, takie same jak potem w nazwach plików. */
+function drawNumbers(p) {
+  let n = 0;
+  for (const c of aiPage.querySelectorAll('.deal')) {
+    const b = c.querySelector('.pair i'), on = !p.off.has(+c.dataset.p.slice(5));
+    b.textContent = on ? String(++n) : '';
+    b.classList.toggle('front', on && n <= FRONT);
+  }
+  aiPage.querySelector('[data-p=asai]').hidden = !moved(p);
+}
 /** Zdjęcia wybrane do wpisu, w kolejności publikacji. */
 function picksPage(p) {
   const j = jobNow(), n = p.rows.filter(r => !p.off.has(r.nr)).length, wait = j && j.ready < j.total, no = n ? '' : ' disabled';
-  return `<main>${top2('Wybór na sociale', `${esc(j?.session)}${j?.words ? `, temat: „${esc(j.words)}”` : ''}. ${wait ? `AI obejrzało ${j.ready} z ${j.total}, wybór pojawi się na końcu.` : p.rows.length ? `${p.rows.length > ONE_POST ? 'Kolejność jest taka, jak w albumie.' : 'Kolejność jest taka, jak we wpisie.'} Odznacz te, których nie chcesz.` : ''}`, closer)}
-    <div class="deals">${p.rows.map((r, i) => `<button class="deal" data-p="pick:${r.nr}" aria-pressed="${!p.off.has(r.nr)}" title="${esc(r.name)}"><span class="pair"><span><img alt="" data-view="${r.nr}:0"><i>${i + 1}</i></span></span><span class="why2"><span>${esc(r.reason)}</span><i>${icon('keep')}</i></span></button>`).join('') || (wait ? '' : '<p class="dim none">AI nie znalazło zdjęć, które pasują do tego tematu.</p>')}</div></main>
+  return `<main>${top2('Wybór na sociale', `${esc(j?.session)}${j?.words ? `, temat: „${esc(j.words)}”` : ''}. ${wait ? `AI obejrzało ${j.ready} z ${j.total}, wybór pojawi się na końcu.` : p.rows.length ? `${p.rows.length > FRONT ? 'Pierwsze pięć widać od razu, więc są najważniejsze. ' : ''}Przeciągnij zdjęcie, żeby zmienić kolejność, a kliknij, żeby je odznaczyć.` : ''}`, `<button class="soft" data-p="asai"${moved(p) ? '' : ' hidden'}>Przywróć kolejność AI</button>${closer}`)}
+    <div class="deals">${p.rows.map(r => `<button class="deal" data-p="pick:${r.nr}" aria-pressed="${!p.off.has(r.nr)}" title="${esc(r.name)}"><span class="pair"><span><img alt="" draggable="false" data-view="${r.nr}:0"><i></i></span></span><span class="why2"><span>${esc(r.reason)}</span><i>${icon('keep')}</i></span></button>`).join('') || (wait ? '' : '<p class="dim none">AI nie znalazło zdjęć, które pasują do tego tematu.</p>')}</div></main>
   <div class="saveBar">${icon('shield')}<p>${p.said ? `<b class="note" role="status">${esc(p.said)}</b>` : 'Program niczego nie publikuje. Skopiowane zdjęcia wkleisz do wpisu klawiszami Ctrl+V.'}</p><button class="soft" data-p="select"${no}>Zaznacz w bibliotece</button><button class="soft" data-p="collage"${no}>Zrób kolaż…</button><button class="main" data-p="copy"${no}>Kopiuj ${photosWord(n)}…</button></div>`;
 }
 /** Przekazuje zaznaczone zdjęcia dalej, w tej samej kolejności. */
@@ -388,6 +422,7 @@ const P_ACTS = {
   good: () => { AI.page.good = !AI.page.good; drawAiPage(); }, part: v => { AI.page.part = v; drawAiPage(); },
   none: () => { AI.page.off = new Set(AI.page.rows.map(r => r.nr)); drawPicks(); }, all: () => { AI.page.off.clear(); drawPicks(); },
   pick: v => { const { off } = AI.page; if (!off.delete(+v)) off.add(+v); drawPicks(); },
+  asai: () => { const p = AI.page; for (const nr of p.first) movePick(nr, null); },
   log: () => invoke('ai_open', { what: 'log' }), notes: () => invoke('ai_open', { what: 'notes' }),
   export: async () => { const to = await invoke('ai_export'); if (to && AI.page) { AI.page.said = 'Zapisano: ' + to; drawAiPage(); } },
   forget: async () => { const { job } = AI.page; if (await forgetJob(job)) closePage(); },
@@ -402,6 +437,7 @@ function drawPicks() {
   for (const c of aiPage.querySelectorAll('[data-p^="pick:"]')) c.setAttribute('aria-pressed', !p.off.has(+c.dataset.p.slice(5)));
   b.textContent = `${b.dataset.p === 'save' ? 'Zapisz' : 'Kopiuj'} ${photosWord(n)}${b.dataset.p === 'save' ? '' : '…'}`;
   for (const x of aiPage.querySelectorAll('.saveBar [data-p]:not([data-p=forget])')) x.disabled = !n;
+  if (p.kind === 'wybor') drawNumbers(p);
   aiPage._html = null;
   aiPage.querySelector('main').scrollTop = top;
 }
@@ -421,10 +457,62 @@ aiPage.addEventListener('click', async e => {
   const p = AI.page, [a, ...v] = (b.dataset.p ?? '').split(':');
   try { await P_ACTS[a]?.(v.join(':')); } catch (x) { p.said = aiFail('AI', x); if (AI.page === p) drawAiPage(); }
 });
+/** Przeciąganie w wyborze. Kreska pokazuje nowe miejsce, a kolejność zmienia się dopiero po puszczeniu. */
+aiPage.addEventListener('pointerdown', e => {
+  const p = AI.page, held = e.target.closest('.deal');
+  if (p?.kind !== 'wybor' || !held || e.button || e.pointerType === 'touch') return;
+  const main = aiPage.querySelector('main'), box = held.parentElement, mark = document.createElement('i'), from = [e.clientX, e.clientY + main.scrollTop];
+  mark.className = 'mark';
+  let x = e.clientX, y = e.clientY, moving = false, frame = 0, drop = null;
+  const nrOf = c => +c.dataset.p.slice(5);
+  const place = () => {
+    held.style.translate = `${x - from[0]}px ${y + main.scrollTop - from[1]}px`;
+    const far = r => Math.hypot(Math.max(r.left - x, x - r.right, 0), Math.max(r.top - y, y - r.bottom, 0));
+    const all = [...box.querySelectorAll('.deal')].filter(c => c !== held), [near, r] = all.map(c => /** @type {const} */ ([c, c.getBoundingClientRect()])).sort((a, b) => far(a[1]) - far(b[1]))[0] ?? [];
+    if (!near) return;
+    const after = x > r.left + r.width / 2, next = after ? all[all.indexOf(near) + 1] : near, home = box.getBoundingClientRect();
+    drop = { next: next ? nrOf(next) : null };
+    Object.assign(mark.style, { left: `${Math.max(0, (after ? r.right + 8 : r.left - 8) - home.left - 2)}px`, top: `${r.top - home.top}px`, height: `${r.height}px` });
+  };
+  // przy brzegu lista sama się przewija
+  const roll = () => {
+    const r = main.getBoundingClientRect(), by = y < r.top + 60 ? -14 : y > r.bottom - 60 ? 14 : 0, was = main.scrollTop;
+    if (by && held.isConnected) { main.scrollTop = was + by; if (main.scrollTop !== was) place(); }
+    frame = requestAnimationFrame(roll);
+  };
+  const move = e => {
+    x = e.clientX; y = e.clientY;
+    if (!moving) {
+      if (Math.hypot(x - from[0], y + main.scrollTop - from[1]) < 7) return;
+      moving = true; box.setPointerCapture(e.pointerId); box.classList.add('drag');
+      // zmniejsza się w stronę kursora i nie zasłania miejsca, w którym stanie
+      const r = held.getBoundingClientRect(); held.style.transformOrigin = `${from[0] - r.left}px ${from[1] - main.scrollTop - r.top}px`;
+      held.classList.add('held'); box.append(mark);
+      frame = requestAnimationFrame(roll);
+    }
+    place();
+  };
+  const stop = e => {
+    removeEventListener('pointermove', move); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop);
+    if (!moving) return;
+    cancelAnimationFrame(frame); mark.remove(); box.classList.remove('drag'); held.classList.remove('held'); held.style.translate = held.style.transformOrigin = '';
+    // puszczenie zdjęcia to nie kliknięcie
+    const hush = e => { e.stopPropagation(); e.preventDefault(); };
+    addEventListener('click', hush, { capture: true, once: true }); setTimeout(() => removeEventListener('click', hush, true));
+    if (e.type === 'pointerup' && drop && AI.page === p && held.isConnected) movePick(nrOf(held), drop.next);
+  };
+  addEventListener('pointermove', move); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
+});
 $('aiBig').addEventListener('click', () => $('aiBig').close());
 function aiKey(e) {
   if (document.querySelector('dialog[open]')) return;
-  if (e.key === 'Escape') { e.preventDefault(); closePage(); }
+  if (e.key === 'Escape') { e.preventDefault(); return closePage(); }
+  // z klawiatury: Shift i strzałka
+  const card = AI.page?.kind === 'wybor' && e.shiftKey && document.activeElement?.closest('.deal'), by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (!card || !by) return;
+  e.preventDefault();
+  const { rows } = AI.page, nr = +card.dataset.p.slice(5), i = rows.findIndex(r => r.nr === nr);
+  if (rows[i + by]) { movePick(nr, by < 0 ? rows[i - 1].nr : rows[i + 2]?.nr ?? null); card.focus(); }
 }
 Object.assign(ACTS, {
   airate: id => { openTask(session(id), 'ocena'); return false; },

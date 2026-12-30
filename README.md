@@ -119,8 +119,12 @@ Sprawdzone na Androidzie. iPhone powinien działać tak samo, ale nie był jeszc
 
 ## Jak porównać zdjęcia
 
+Miniatury pokazują całe zdjęcie. **Ramka** mówi o decyzji: zielona to „Zostaje”, niebieska „Do edycji”, czerwona „Odrzucone”,
+a bez koloru zdjęcie czeka na decyzję. **Pasek** pod zdjęciem mówi, co to za plik: biały to oryginał, fioletowy zapisana korekta
+(albo kadr, albo kopia ze znakiem), a żółty korekta, której nie zapisano jeszcze do pliku.
+
 W widoku **Seria** wybrane zdjęcie jest duże i widoczne w całości, a reszta serii układa się obok.
-Małe zdjęcia mogą mieć lekko przycięte brzegi. Kliknięcie małego zdjęcia zamienia je na duże.
+Kliknięcie małego zdjęcia zamienia je na duże.
 Panel oceny pokazuje punkty, uzasadnienie i histogram, a po przewinięciu także datę, obiektyw, pliki
 ze ścieżką folderu i pomiary, których nie ma w ocenie. Przy zdjęciach z aparatów Fujifilm jest też **Recipe z aparatu**: symulacja filmu,
 balans bieli, ziarno i reszta ustawień. Program czyta je dopiero po otwarciu zdjęcia i zapamiętuje. **Pokaż w folderze** otwiera folder w Eksploratorze
@@ -132,9 +136,9 @@ można przesuwać za górny pasek i powiększać za prawy dolny róg. Zdjęcia z
 
 W widoku **Porównaj** A to wybrane ujęcie, a B pierwsze z pozostałych według sortowania, najlepiej
 jeszcze nieodrzucone. Kliknięcie małego zdjęcia wstawia je na miejsce B.
-Na zdjęciach nic nie leży: nazwa jest nad każdym z nich, a pod nim decyzja (odrzuć, do edycji, zostaw) i jego
-poprawki. Mały znaczek mówi, które zdjęcie to oryginał (ciemny, z aparatem), a które korekta, kadr albo kopia
-ze znakiem wodnym (jasny). Jest przy A i B oraz na małych zdjęciach i zostaje także po wyłączeniu napisów. Pełną nazwę pokazuje po najechaniu.
+Na zdjęciach nic nie leży: nazwa jest nad każdym z nich, a pod nim decyzja (zostaw, do edycji, odrzuć) i jego
+poprawki. Mały znaczek przy A i B mówi, które zdjęcie to oryginał, a które korekta, kadr albo kopia ze znakiem wodnym. Ma te same
+kolory co paski na małych zdjęciach i zostaje także po wyłączeniu napisów. Pełną nazwę pokazuje po najechaniu.
 Pokazuje się tylko w seriach, w których jest jakaś korekta. Na miejsce odrzuconego B wchodzi następne. Klawisze działają na A. Panel podaje raz to, co wspólne,
 a różnice w dwóch kolumnach. Zdjęcia pionowe mają panel z boku, a poziome pod spodem. Kliknij duże zdjęcie
 lub naciśnij **P**, aby porównać ten sam fragment w powiększeniu 100%.
@@ -168,7 +172,7 @@ Okno otwiera się zmaksymalizowane. Przycisk obok ustawień lub **F11** włącza
 
 | Wskaźnik | Co oznacza |
 |---|---|
-| Ostrość | Ilość drobnych detali w kontrastowych fragmentach. Silnik porównuje trzy skale i szacuje wpływ ziarna. Ostre tło może podnieść wynik nawet przy nieostrym głównym obiekcie. |
+| Ostrość | Ilość drobnych detali w kontrastowych fragmentach. Silnik porównuje trzy skale i szacuje wpływ ziarna. Ostre tło może podnieść wynik nawet przy nieostrym głównym obiekcie. Małe pliki, na przykład pobrane z Facebooka, są mierzone w tej samej skali co duże, więc samo zmniejszenie nie podnosi oceny. Kadr zrobiony w programie zachowuje ocenę całego zdjęcia. |
 | Twarze | Średnia ostrość głównych osób, najwyżej dwunastu. Pojawia się, gdy program znajdzie dość duże twarze. |
 | Ekspozycja | 100 punktów, gdy korekta światła nie zmieniłaby ekspozycji. Każdy brakujący albo nadmiarowy 1 EV to 20 punktów mniej, a przepalenia i czernie odejmują dalsze. Gdy są twarze, liczy się głównie ich jasność. Panel pokazuje też, jaki procent obrazu stanowią te obszary. |
 | Szum σ | Szacunkowe wahania jasności na gładkich powierzchniach w skali 0–255. Mniejsza wartość oznacza mniej widocznego szumu. |
@@ -487,9 +491,15 @@ nie pokazuje, nie ocenia i nie dodaje do biblioteki.
 (Ctrl+V) w przeglądarce, w poczcie albo w folderze. Do schowka trafiają w pełnym rozmiarze albo z dłuższym bokiem 2048 px,
 a zdjęcia z przezroczystymi miejscami jako JPG, WebP albo PNG.
 
+Te same gotowe zdjęcia zapiszesz też wprost w folderze (**Zapisz w folderze…**). **Całe pliki…** kopiuje oryginały, JPG razem z RAW.
+
+**Nazwy plików: Po kolei** numeruje kopie w takiej kolejności, w jakiej są w oknie. Wpisujesz początek, na przykład `ppt44`, a pliki mają nazwy
+`ppt44_01.jpg`, `ppt44_02.jpg` i tak dalej. Numer może stać w innym miejscu: `$N - Babia Góra` da `01 - Babia Góra.jpg`.
+Istniejących plików program nie zastępuje, a oryginały zachowują swoje nazwy.
+
 ## Zapisane ustawienia
 
-Zdjęcie z zapisanymi ustawieniami ma napis **Z poprawką**. W selekcji i w bibliotece wygląda już po zmianie, ale plik
+Zdjęcie z zapisanymi ustawieniami ma w selekcji żółty pasek **Niezapisana korekta**. W selekcji i w bibliotece wygląda już po zmianie, ale plik
 na dysku jest nietknięty. Tak może zostać na zawsze. Inne programy pokazują zdjęcie bez poprawek, dopóki nie zapiszesz
 ich w pliku. Kadr, światło, kolor i znak wodny składają się w jedną poprawkę. Można ją zmieniać dowolnie długo,
 także po ponownym uruchomieniu programu. Ocena do czasu zapisu dotyczy zdjęcia sprzed poprawki.
@@ -582,7 +592,7 @@ i która wersja leży na wierzchu. Wszystko naraz zwiniesz i rozwiniesz pod przy
 w bibliotece i w selekcji na stronie „Wszystkie”. Dotyczy to wszystkich sesji.
 
 W tym samym miejscu wybierzesz **Tylko oryginały** albo **Tylko korekty**. Korekty to zapisane kopie i zdjęcia z zapisanymi
-ustawieniami, czyli z oznaczeniem „Z poprawką”. Wybór dotyczy tylko tego, co widać, i niczego nie zmienia w plikach.
+ustawieniami, czyli z paskiem „Niezapisana korekta”. Wybór dotyczy tylko tego, co widać, i niczego nie zmienia w plikach.
 
 Zwinięcie niczego nie usuwa. **Odrzuć** i **Zostaw** dotyczą tylko wersji, którą widać, a biały przycisk nie
 odrzuca wersji schowanych pod spodem. Czerwony przycisk odrzuca całą serię, także schowane wersje. Zaznaczenie
@@ -670,7 +680,8 @@ we własnym Claude Code i wpisuje polecenie, a program wczytuje odpowiedzi z pli
   Przed oceną wybiera się, okiem jakiego fotografa: Świat i natura (domyślnie), Ulica, Rodzina albo Galeria. Po całej sesji
   AI pisze też, **nad czym popracować** w technice, z przykładami. Zasady są w pliku `Ocena zdjęć.md`, który można zmienić.
   Kciukiem zaznaczasz, czy AI ma rację.
-- **Wybierz na sociale z AI** (`/wybierz-zdjecia`): wybór od 1 do 200 zdjęć (gotowe liczby albo własna) na wpisany temat, w kolejności publikacji. Jeden wpis na Instagramie mieści 20, większy wybór przydaje się na album. Wybrane
+- **Wybierz na sociale z AI** (`/wybierz-zdjecia`): wybór od 1 do 200 zdjęć (gotowe liczby albo własna) na wpisany temat, w kolejności publikacji. Jeden wpis na Instagramie mieści 20, większy wybór przydaje się na album. Pierwsze pięć zdjęć AI dobiera
+  najstaranniej, bo tyle widać przed otwarciem wpisu. Kolejność można zmienić, przeciągając zdjęcia. Porcje ogląda wybrany model, a ostateczny wybór robi Sonnet. Wybrane
   zdjęcia można skopiować, zaznaczyć w bibliotece albo złożyć w kolaż. Program niczego nie publikuje.
 - **Przerób z AI** (`/przerob-zdjecia`): Claude dobiera same ustawienia. Obraz robi program, a zaznaczone propozycje
   zapisuje jako kopie w nowym folderze, na przykład „Wigilia AI”. Sesja zostaje bez zmian.

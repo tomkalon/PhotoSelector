@@ -74,6 +74,8 @@
 }
 #aiPage.wybor{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:14px;padding:20px;
   .deals{grid-template-columns:repeat(auto-fill,minmax(290px,1fr))}.pair{grid-template-columns:1fr}.pair>span{height:260px}.why2{align-items:start}
+  .deals{position:relative}.pair i:empty{display:none}.pair i.front{background:#fff;color:var(--ink)}
+  .drag{cursor:grabbing}.held{position:relative;z-index:2;opacity:.85;pointer-events:none;scale:.5;box-shadow:0 18px 50px rgba(0,0,0,.6),0 0 0 2.500px #fff!important}.mark{position:absolute;z-index:3;width:4px;border-radius:2px;background:#fff}
 }
 #aiPage.uwagi{main{height:100%;padding:28px max(24px,calc(50vw - 520px)) 24px}
   .row{grid-template-columns:92px 56px minmax(0,1fr) auto}.row p :is(b,span){display:block}.row p span{color:#d3d5da}

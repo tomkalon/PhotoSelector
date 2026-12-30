@@ -191,10 +191,13 @@ impl Edit {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         let (img, icc) = self.start(&bytes, path, kit)?;
         let old = Under::read(&bytes, img.dimensions()).filter(|_| self.raw.is_none());
+        let long = |(w, h): (u32, u32)| w.max(h);
+        // kopia kopii pamięta pierwsze zdjęcie, a o dawnej kopii nie wiadomo, z czego jest
+        let from = if old.is_some() { old.and_then(|u| u.from) } else { Some(long(img.dimensions())) };
         let (mut under, mut size) = (Under::default(), (0, 0));
         let img = self.apply_with(img, kit, |photo| {
             size = photo.dimensions();
-            under = self.under(photo, old);
+            under = self.under(photo, old, from);
         })?;
         let exif = meta::exif_for_copy(&bytes, img.width(), img.height());
         let mut out = analyze::encode_copy(&img, icc.as_deref(), exif.as_deref())?;
@@ -209,19 +212,21 @@ impl Edit {
         }
         Ok(out)
     }
-    /// Notatka dla oceny: co jest zdjęciem, a co efektem. `old` to notatka z pliku, który poprawiamy.
-    fn under(&self, photo: &RgbImage, old: Option<Under>) -> Under {
+    /// Notatka dla oceny: co jest zdjęciem, a co efektem. `old` to notatka z pliku, który poprawiamy,
+    /// a `from` to dłuższy bok zdjęcia przed kadrowaniem.
+    fn under(&self, photo: &RgbImage, old: Option<Under>, from: Option<u32>) -> Under {
         let effects = Effects { glow: None, ..self.effects };
         if effects.is_none() && old.is_none() {
             // też notatka: nic nie dodano, więc nie trzeba porównywać z oryginałem
             let (w, h) = photo.dimensions();
-            return Under { size: [w, h], photo: [0, 0, w, h], ..Under::default() };
+            return Under { size: [w, h], photo: [0, 0, w, h], from, ..Under::default() };
         }
         let (w, h) = photo.dimensions();
         // po kadrowaniu nie wiadomo, gdzie jest dawna ramka, więc całe zdjęcie jest zdjęciem
         let [x, y, pw, ph] = old.filter(|u| u.size == [w, h] && self.crop.is_none_or(|c| c == Crop::FULL)).map_or([0, 0, w, h], |u| u.photo);
+        let full = from.unwrap_or(analyze::EDGE as u32);
         let (sharp, face, noise) =
-            if [pw, ph] == [w, h] { analyze::rate(photo) } else { analyze::rate(&image::imageops::crop_imm(photo, x, y, pw, ph).to_image()) };
+            if [pw, ph] == [w, h] { analyze::rate(photo, full) } else { analyze::rate(&image::imageops::crop_imm(photo, x, y, pw, ph).to_image(), full) };
         let grain = effects.grain_noise(w, h);
         let clean = most(noise, old.and_then(|u| u.noise));
         Under {
@@ -230,6 +235,7 @@ impl Edit {
             sharp: least(Some(sharp), old.and_then(|u| u.sharp)),
             face: least(face, old.and_then(|u| u.face)),
             noise: clean.map(|v| v.hypot(grain)).or((grain > 0.0).then_some(grain)),
+            from,
         }
     }
     /// Zapisuje poprawioną kopię obok oryginału i zwraca jej ścieżkę. Oryginału nie zmienia.
@@ -570,6 +576,48 @@ mod tests {
         assert!(a.sharp <= before.sharp && a.noise.unwrap() > before.noise.unwrap() + 3.0 && a.photo == rated(&grain).photo && a.photo.is_some(), "{a:?}");
         // zwykłe zdjęcia nie są liczone od nowa
         assert_eq!(stale(&path).sharp, 99.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_small_file_is_not_sharper_and_a_crop_keeps_its_rating() {
+        let dir = std::env::temp_dir().join(format!("photoselector-male-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // kratka z miękkimi krawędziami, jak na lekko nieostrym zdjęciu
+        let wave = |v: u32| ((v as f32 / 90.0 * std::f32::consts::TAU).sin() * 12.0).clamp(-1.0, 1.0);
+        let big = RgbImage::from_fn(3000, 2000, |x, y| image::Rgb([(128.0 + 90.0 * wave(x) * wave(y)) as u8; 3]));
+        let put = |name: &str, img: &RgbImage| {
+            std::fs::write(dir.join(name), analyze::encode_copy(img, None, None).unwrap()).unwrap();
+            dir.join(name)
+        };
+        let small = analyze::shrink_rgb(&big, 2100, 1400);
+        let (large, tiny) = (put("duze.jpg", &big), put("male.jpg", &small));
+        let sharp = |p: &Path| analyze::analyze(p, false).unwrap().info.sharp;
+        let (a, b) = (sharp(&large), sharp(&tiny));
+        let plain = analyze::rate(&small, analyze::EDGE as u32).0;
+        // bez wyrównania ten sam obraz w mniejszym pliku dostałby więcej punktów
+        assert!(b > 15.0 && b <= a + 1.0 && plain > a + 2.0, "duże {a}, małe {b}, małe bez wyrównania {plain}");
+        // kadr z dużego i z małego zdjęcia, także zapisany drugi raz
+        let half = Edit { crop: Some(Crop { x: 0.25, y: 0.25, w: 0.5, h: 0.5, ..Crop::FULL }), ..Edit::default() };
+        for (path, was) in [(&large, a), (&tiny, b)] {
+            let once = half.save(path, &Kit::default()).unwrap();
+            let twice = Edit { light: Light { exposure: 0.1, ..Light::default() }, ..Edit::default() }.save(&once, &Kit::default()).unwrap();
+            for p in [once, twice] {
+                assert!((sharp(&p) - was).abs() < 8.0, "{}: {} zamiast {was}", p.display(), sharp(&p));
+            }
+        }
+        // zapamiętana ocena małego pliku liczy się raz jeszcze, a dużego nie
+        let store = Store::new(dir.join("dane")).unwrap();
+        let stale = |p: &Path| {
+            let f = FileRef { rel: p.file_name().unwrap().to_string_lossy().into_owned(), size: 1, mtime: 1 };
+            store.analysis(&dir, &f).unwrap();
+            let file = dir.join("dane/cache").join(crate::store::VERSION.to_string()).join(store.stamp(&dir, &f)).with_extension("json");
+            let text = std::fs::read_to_string(&file).unwrap().replace("\"even\":true", "\"even\":false").replace("\"sharp\":", "\"sharp\":99.0,\"_\":");
+            std::fs::write(&file, text).unwrap();
+            [store.analysis(&dir, &f).unwrap().sharp, store.analysis(&dir, &f).unwrap().sharp]
+        };
+        assert_eq!((stale(&tiny), stale(&large)), ([b; 2], [99.0; 2]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

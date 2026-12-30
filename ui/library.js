@@ -767,13 +767,25 @@ $('coversAuto').onclick = () => closeCovers(null);
 $('coversAll').addEventListener('click', e => { const b = e.target.closest('[data-p]'); if (b) closeCovers(+b.dataset.p); });
 
 /* Okno „Kopiuj zdjęcia”: do folderu idą całe pliki, a do schowka gotowe obrazy */
-/** @type {{ list: any[], on: Set<number>, holes: Set<number> } | null} */
+/** @type {{ list: any[], on: Set<number>, holes: Set<number>, count: boolean, name: string, of: string } | null} */
 let TAKE = null;
+/** Nazwa kopii numer `n` z `all`. Tak samo liczy ją program (`numbered` w `clip.rs`). */
+function copyName(name, n, all) {
+  const nr = String(n).padStart(String(all).length, '0'), t = name.trim().replaceAll('$n', '$N');
+  return t.includes('$N') ? t.replaceAll('$N', nr) : t && !/[_-]$/.test(t) ? `${t}_${nr}` : t + nr;
+}
+/** Nazwy wpisane dla ostatnich sesji. */
+const copyNames = () => { try { const all = JSON.parse(localStorage.getItem('copyNames') ?? '[]'); return Array.isArray(all) ? all : []; } catch { return []; } };
+function keepCopyName() {
+  if (TAKE.count) localStorage.setItem('copyNames', JSON.stringify([[TAKE.of, TAKE.name], ...copyNames().filter(x => x[0] !== TAKE.of)].slice(0, 30)));
+}
 /** `ready`: gotowy wybór, na przykład od AI. Wtedy są tylko te zdjęcia, w tej kolejności i od razu zaznaczone. */
 function openTake(s, ready = null) {
   if (!s || s.offline) return;
   const list = ready ?? s.photos.filter(p => p.mark !== 'drop');
-  TAKE = { list, on: new Set(ready?.map(p => p.id)), holes: new Set() };
+  // w gotowym wyborze ważna jest kolejność, więc od razu widać ją w nazwach
+  TAKE = { list, on: new Set(ready?.map(p => p.id)), holes: new Set(), count: !!ready, name: copyNames().find(x => x[0] === s.name)?.[1] ?? s.name, of: s.name };
+  $('takeName').value = TAKE.name;
   $('takeList').innerHTML = list.map(p => `<button data-p="${p.id}" aria-pressed="false" aria-label="${esc(p.name)}" title="${esc(p.name)}"><img loading="lazy" decoding="async" alt="" src="${pic(p)}"><i>${icon('keep')}</i></button>`).join('');
   drawTake();
   $('take').showModal();
@@ -783,36 +795,69 @@ function openTake(s, ready = null) {
 }
 function drawTake() {
   const n = TAKE.on.size, holes = [...TAKE.on].filter(id => TAKE.holes.has(id)).length;
-  for (const b of $('takeList').children) b.setAttribute('aria-pressed', TAKE.on.has(+b.dataset.p));
+  let nr = 0;
+  for (const b of $('takeList').children) {
+    const on = TAKE.on.has(+b.dataset.p);
+    b.setAttribute('aria-pressed', on);
+    if (on && TAKE.count) b.dataset.nr = String(++nr); else delete b.dataset.nr;
+  }
   $('takeOf').textContent = n ? `Zaznaczone: ${n} z ${TAKE.list.length}` : 'Kliknij zdjęcia, które chcesz skopiować.';
   $('takeAll').textContent = n === TAKE.list.length && n ? 'Odznacz wszystkie' : 'Zaznacz wszystkie';
   $('takeAll').disabled = !TAKE.list.length;
   for (const b of $('takeSide').children) b.setAttribute('aria-pressed', +b.dataset.share === S.share);
   $('takeHoles').hidden = !holes;
   for (const b of $('takeHoles').querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.holes === S.holes);
-  $('takeInto').disabled = $('takeClip').disabled = !n;
+  const bad = TAKE.count && /[\\/:*?"<>|]|\.$/.test(TAKE.name.trim()), name = i => copyName(TAKE.name, i, n) + '.jpg';
+  for (const b of $('takeNames').querySelectorAll('button')) b.setAttribute('aria-pressed', (b.dataset.names === 'count') === TAKE.count);
+  $('takeName').hidden = $('takeSaid').hidden = !TAKE.count;
+  $('takeSaid').classList.toggle('bad', bad);
+  $('takeSaid').textContent = bad ? 'Nazwa nie może mieć znaków \\ / : * ? " < > | ani kropki na końcu.' : !n ? 'Tu zobaczysz nazwy.' : n === 1 ? name(1) : `Od ${name(1)} do ${name(n)}`;
+  $('takeInto').disabled = !n;
+  $('takeSave').disabled = $('takeClip').disabled = !n || bad;
   $('takeClip').textContent = n ? `Kopiuj ${photosWord(n)} do schowka` : 'Kopiuj do schowka';
 }
-async function clipTake() {
-  const ids = TAKE.list.filter(p => TAKE.on.has(p.id)).map(p => p.id);
+const takeOrder = () => ({ ids: TAKE.list.filter(p => TAKE.on.has(p.id)).map(p => p.id), side: S.share, format: S.holes === 'jpg' ? null : S.holes, name: TAKE.count ? TAKE.name.trim() : null });
+/** Gotowe zdjęcia do wybranego folderu. Okno zostaje po błędzie, na przykład gdy nazwa jest zajęta. */
+async function saveTake() {
+  const order = takeOrder(), n = order.ids.length, mine = TAKE;
   try {
-    const r = await busyMany('Przygotowuję zdjęcia', ids.length, () => invoke('clip_copy', { ids, side: S.share, format: S.holes === 'jpg' ? null : S.holes })), left = ids.length - r.count - r.failed;
+    const to = await invoke('outside_pick', { title: 'Gdzie zapisać zdjęcia?' });
+    if (!to || TAKE !== mine) return;
+    keepCopyName();
+    const r = await overBox('take', () => busyMany('Zapisuję zdjęcia', n, () => invoke('clip_save', { ...order, to }))), left = n - r.count - r.failed;
+    $('take').close();
+    say([`Zapisano ${photosWord(r.count)}, ${mb(r.bytes)}. Folder: ${farName(to)}.`, r.failed && `Pominięto: ${r.failed}. ${r.error}`, left && `Przerwano, nie zapisano: ${left}.`].filter(Boolean).join(' '), 'Pokaż w folderze', () => invoke('export_show').catch(showError));
+    note();
+  } catch (e) {
+    if (TAKE !== mine) return showError(e);
+    $('takeSaid').hidden = false; $('takeSaid').classList.add('bad'); $('takeSaid').textContent = String(e?.message ?? e);
+  }
+}
+async function clipTake() {
+  const order = takeOrder(), { ids } = order;
+  keepCopyName();
+  try {
+    const r = await busyMany('Przygotowuję zdjęcia', ids.length, () => invoke('clip_copy', order)), left = ids.length - r.count - r.failed;
     $('take').close();
     S.note = [`W schowku: ${photosWord(r.count)}, ${mb(r.bytes)}. Wklej klawiszami Ctrl+V, na przykład na Facebooku, w poczcie albo w folderze.`, r.failed && `Pominięto: ${r.failed}. ${r.error}`, left && `Przerwano, nie skopiowano: ${left}.`].filter(Boolean).join(' ');
     note();
   } catch (e) { $('take').close(); showError(e); }
 }
 $('take').addEventListener('click', e => {
-  const b = e.target.closest('button'); if (!b || !TAKE) return;
+  const b = e.target.closest('button'); if (!b || !TAKE || b.id === 'busyStop') return;
   if (b.id === 'takeClose') return $('take').close();
   if (b.id === 'takeClip') return clipTake();
+  if (b.id === 'takeSave') return saveTake();
   if (b.id === 'takeInto') { const list = TAKE.list.filter(p => TAKE.on.has(p.id)); $('take').close(); return openInto(list); }
   if (b.id === 'takeAll') TAKE.on = new Set(TAKE.on.size === TAKE.list.length ? [] : TAKE.list.map(p => p.id));
   else if (b.dataset.p) { const id = +b.dataset.p; if (!TAKE.on.delete(id)) TAKE.on.add(id); }
   else if (b.dataset.share) { S.share = +b.dataset.share; remember(); }
   else if (b.dataset.holes) { S.holes = b.dataset.holes; remember(); }
+  else if (b.dataset.names) TAKE.count = b.dataset.names === 'count';
   drawTake();
+  if (b.dataset.names === 'count') $('takeName').select();
 });
+$('takeName').addEventListener('input', () => { TAKE.name = $('takeName').value; drawTake(); });
 $('take').addEventListener('close', () => { if (!$('take').open) TAKE = null; });
 /** Przewija listę do sesji. */
 function jump(s) {

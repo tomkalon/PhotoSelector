@@ -233,25 +233,31 @@ function flag(id) {
 }
 const tag = m => m ? `<span class="tag ${m}">${icon(m)}${MARKS[m]}</span>` : '';
 /** Krzyżyk i ptaszek na zdjęciu. */
-const quickButtons = id => [['drop', 'Odrzuć'], ['keep', 'Zostaw']].map(([k, label]) => `<button class="bar round k-${k}" data-${k}="${id}" aria-pressed="${markOf(id) === k}" aria-label="${label} ${esc(S.shots[id].name)}" title="${label}">${icon(k)}</button>`).join('');
+const quickButtons = id => [['keep', 'Zostaw'], ['drop', 'Odrzuć']].map(([k, label]) => `<button class="bar round k-${k}" data-${k}="${id}" aria-pressed="${markOf(id) === k}" aria-label="${label} ${esc(S.shots[id].name)}" title="${label}">${icon(k)}</button>`).join('');
 /** Nazwa kopii, przy której napis wersji to już „Ze znakiem”. */
 const SAYS_SIGN = /_znak\d*$/i;
-const versionTag = (id, u) => `<span class="tag">${versionName(u.map(i => S.shots[i]), S.shots[id])}</span>`;
-/** W porównaniu oryginał i korekty mają znaczek, który zostaje także po wyłączeniu napisów. Bez korekt w serii nie ma czego rozróżniać. */
+/** Rodzaj zdjęcia: `orig` prosto z aparatu, `copy` zapisana korekta, `wait` korekta, której nie zapisano jeszcze do pliku. */
+const sortOf = id => S.edits[id] ? 'wait' : isCopy(S.shots[id]) ? 'copy' : 'orig';
+/** Pasek pod zdjęciem mówi, co to za plik. Kolor ramki mówi o decyzji. */
+function kindBar(id) {
+  const wait = S.edits[id], name = versionName((kinOf(id) ?? [id]).map(i => S.shots[i]), S.shots[id]);
+  return `<span class="kindbar ${sortOf(id)}"${wait ? ` title="${name}. Korekta czeka w ustawieniach, plik na dysku jest bez zmian. Ocena dotyczy zdjęcia sprzed korekty."` : ''}>${wait ? 'Niezapisana korekta' : name}</span>`;
+}
+/** W porównaniu oryginał i korekty mają nad zdjęciem znaczek. Bez korekt w serii nie ma czego rozróżniać. */
 const isMixed = list => list.some(id => isCopy(S.shots[id]) || S.edits[id]);
 const kindName = id => versionName((kinOf(id) ?? [id]).map(i => S.shots[i]), S.shots[id]) + (S.edits[id] ? ' z poprawką' : '');
 function kindTag(id) {
   const fix = S.edits[id], x = S.shots[id], whole = kindName(id);
-  return `<span class="tag kind${fix || isCopy(x) ? ' made' : ''}" title="${whole}${fix ? '. To zapisane ustawienia, plik na dysku jest bez zmian. Ocena dotyczy zdjęcia sprzed poprawki.' : ''}">${icon(fix ? 'fix' : kindIcon(x))}${whole}</span>`;
+  return `<span class="tag kind ${sortOf(id)}" title="${whole}${fix ? '. To zapisane ustawienia, plik na dysku jest bez zmian. Ocena dotyczy zdjęcia sprzed poprawki.' : ''}">${icon(fix ? 'fix' : kindIcon(x))}${whole}</span>`;
 }
 /** Małe zdjęcie. `quick`: przyciski do decyzji bez otwierania. `kin`: wersje, jeśli jest ich kilka, `folded`: czy są zwinięte. */
-function card(id, { tied = false, kin = null, folded = false, quick = false, tall = false, link = true, mixed = null, letters = null } = {}) {
-  const m = markOf(id), name = S.shots[id].name, l = 'AB'[letters?.indexOf(id) ?? -1] ?? '', ver = kin && (!folded || quick);
-  return { id, cls: `card${m === 'drop' ? ' drop' : ''}${id === S.cur || l ? ' sel' : ''}${aspect(id) < 1 !== tall ? ' whole' : ''}${kin && link ? folded ? ' pile' : ' kin' : ''}`,
+function card(id, { tied = false, kin = null, folded = false, quick = false, link = true, mixed = null, letters = null } = {}) {
+  const m = markOf(id), name = S.shots[id].name, l = 'AB'[letters?.indexOf(id) ?? -1] ?? '', say = [flag(id), tied && !m && 'Równorzędne'].filter(Boolean).join(', ');
+  return { id, cls: `card${m ? ' ' + m : ''}${id === S.cur || l ? ' sel' : ''}${kin && link ? folded ? ' pile' : ' kin' : ''}`,
     html: `<button class="open" data-pick="${id}" title="${esc(key(id))}${mixed ? `
-${kindName(id)}` : ''}" aria-label="${esc(name)}${mixed ? `, ${kindName(id)}` : ''}, ocena ${metric(id, S.sort)}${m ? ', ' + MARKS[m] : ''}">${thumb(id)}</button>
-    <div class="badges">${l && `<span class="tag letter ab" title="Zdjęcie ${l} w porównaniu">${l}</span>`}${tag(m)}${mixed == null ? fixTag(id) + (ver ? versionTag(id, kin) : '') : mixed ? kindTag(id) : ''}${signTag(id, (ver || mixed) && SAYS_SIGN.test(name), true)}${tied && !m ? '<span class="tag tied">Równorzędne</span>' : ''}</div>
-    <div class="foot${quick ? '' : ' free'}"><b class="num">${metric(id, S.sort)}</b>${kin ? gained(id, kin) : ''}<span class="flag">${flag(id)}</span></div>
+${kindName(id)}` : ''}" aria-label="${esc(name)}${mixed ? `, ${kindName(id)}` : ''}, ocena ${metric(id, S.sort)}${m ? ', ' + MARKS[m] : ''}">${thumb(id)}${kindBar(id)}</button>
+    <div class="badges">${l && `<span class="tag letter ab" title="Zdjęcie ${l} w porównaniu">${l}</span>`}${m && (!quick || m === 'edit') ? `<span class="tag mini ${m}" title="${MARKS[m]}">${icon(m)}</span>` : ''}${signTag(id, SAYS_SIGN.test(name) && !S.edits[id], true)}</div>
+    <div class="foot"><b class="num">${metric(id, S.sort)}</b>${kin ? gained(id, kin) : ''}<span class="${flag(id) ? 'flag' : say ? 'tied' : 'name'}"${say ? ` title="${say}"` : ''}>${say || esc(name)}</span></div>
     ${kin && link ? folded ? pileButton(kin.length, `data-fold="${id}"`) + (quick ? '' : switchOf(kin, id)) : quick ? knot(`data-fold="${id}"`) : '' : ''}
     ${quick ? `<div class="quick">${quickButtons(id)}</div>` : ''}` };
 }
@@ -345,7 +351,7 @@ const fixTools = (id, l = '') => S.shots[id].jpg ? [['crop', 'Kadruj JPG'], ['li
 function dress(stage, list) {
   const top = leaders(list), box = [...document.querySelectorAll('#stage .photo')], two = stage.length > 1;
   const mixed = two && isMixed(list);
-  const said = (id, kin) => (two ? mixed ? kindTag(id) : '' : fixTag(id)) + againTag(id) + (!two && kin && id !== kin[0] ? versionTag(id, kin) : '') + signTag(id, (two ? mixed : kin && id !== kin[0]) && SAYS_SIGN.test(S.shots[id].name))
+  const said = id => (two && mixed ? kindTag(id) : '') + againTag(id) + signTag(id, (!two || mixed) && SAYS_SIGN.test(S.shots[id].name) && !S.edits[id])
     + (list.length > 1 && top.includes(id) ? `<span class="tag">${top.length > 1 ? 'Równorzędne najlepsze' : 'Najlepsze w serii'}</span>` : '')
     + (S.shots[id].warning ? `<span class="tag note" title="${esc(S.shots[id].warning)}">Sprawdź pliki</span>` : '');
   stage.forEach((id, i) => {
@@ -354,13 +360,16 @@ function dress(stage, list) {
       ? `<div class="map" style="grid-template:repeat(${c.map.length / c.cols},1fr)/repeat(${c.cols},1fr)">${c.map.map(v => `<i style="width:${Math.round(Math.max(0, (v - 30) / 70) ** 1.6 * 62)}%"></i>`).join('')}</div>` : '');
     if (two) {
       const l = 'AB'[i], half = el.closest('.half');
-      put(half.querySelector('.sig'), `<i>${l}</i>` + (S.caps ? `<b title="${esc(x.name)}">${esc(x.name)}</b>${said(id, kin)}${flag(id) ? `<span class="note">${flag(id)}</span>` : ''}` : mixed ? kindTag(id) : ''));
-      put(half.querySelector('.acts'), `<div class="bar" role="group" aria-label="Decyzja o zdjęciu ${l}">${[['drop', 'Odrzuć'], ['edit', 'Do edycji'], ['keep', 'Zostaw']].map(([k, t]) => `<button class="h k-${k}" data-${k}="${id}" aria-pressed="${m === k}" aria-label="${t} ${esc(x.name)}" title="${t} ${l}${i ? '' : ` (${hint(k)})`}">${icon(k)}</button>`).join('')}</div>`
+      put(half.querySelector('.sig'), `<i>${l}</i>` + (S.caps ? `<b title="${esc(x.name)}">${esc(x.name)}</b>${said(id)}${flag(id) ? `<span class="note">${flag(id)}</span>` : ''}` : mixed ? kindTag(id) : ''));
+      put(half.querySelector('.acts'), `<div class="bar" role="group" aria-label="Decyzja o zdjęciu ${l}">${[['keep', 'Zostaw'], ['edit', 'Do edycji'], ['drop', 'Odrzuć']].map(([k, t]) => `<button class="h k-${k}" data-${k}="${id}" aria-pressed="${m === k}" aria-label="${t} ${esc(x.name)}" title="${t} ${l}${i ? '' : ` (${hint(k)})`}">${icon(k)}</button>`).join('')}</div>`
         + (x.jpg ? `<div class="bar" role="group" aria-label="Poprawki zdjęcia ${l}">${fixTools(id, l).map(b => toolButton(b, id)).join('')}</div>` : ''));
       return;
     }
     put(el.querySelector('.cap'), `<b class="num">${metric(id, S.sort)}</b><span><b>${esc(x.name)}${flag(id) ? ` <span class="note">${flag(id)}</span>` : ''}</b>${S.sort === 'total' || S.sort === 'time' ? '' : `<span class="note">${labels[S.sort]}</span> `}${settings(x.settings) || esc(x.camera)}</span>`);
-    put(el.querySelector('.badges'), tag(m) + said(id, kin));
+    put(el.querySelector('.badges'), tag(m) + said(id));
+    for (const k of ['keep', 'edit', 'drop']) el.classList.toggle(k, m === k);
+    if (!el.querySelector('.kindbox')) el.insertAdjacentHTML('beforeend', '<div class="kindbox"></div>');
+    put(el.querySelector('.kindbox'), kindBar(id));
     // wersje na dużym zdjęciu: ogniwo zwija albo rozkłada, obok przełącznik
     const own = el.querySelector('.kinbar');
     if (kin) {
@@ -531,7 +540,7 @@ function renderDock(s) {
   $('acts').hidden = two; $('view2').hidden = !two;
   put($('view2'), two ? viewTools(true).map(b => toolButton(b)).join('') : '');
   const id = S.cur, m = markOf(id), p = plan(s), weak = weakerIds(s).length;
-  put($('acts'), [['drop', 'Odrzuć'], ['edit', 'Do edycji'], ['keep', 'Zostaw']].map(([k, t]) =>
+  put($('acts'), [['keep', 'Zostaw'], ['edit', 'Do edycji'], ['drop', 'Odrzuć']].map(([k, t]) =>
     `<button class="h k-${k}" data-${k}="${id}" aria-pressed="${m === k}"${k === 'edit' ? ' title="Warto obrobić RAW-a. Zdjęcie nie zostanie odrzucone razem z innymi."' : k === 'drop' ? ` title="${types(id)}"` : ''}><span class="c-${k}" style="display:flex">${icon(k)}</span>${m === k ? MARKS[k] : t}<kbd>${hint(k)}</kbd></button>`).join(''));
   $('weaker').hidden = !weak || leaders(s).length < 2;
   $('weaker').title = `Odrzuć tylko słabsze (${weak}), a równorzędne zostaw do wyboru (${hint('weaker')})`;
@@ -575,7 +584,7 @@ function renderWork(s) {
   put($('stage'), stage.map(figure).join(''));
   // w długiej serii zdjęcia nie zmieniają miejsc; w krótkiej wybrane jest obok, więc go nie powtarzamy
   const beside = renderRack(s, stage, { on: racked, tall });
-  sync($('strip'), beside ?? cards(s, { quick: true, tall: tall && !two, apart: two }).flat().filter(c => n > 5 && !two || !stage.includes(c.id)));
+  sync($('strip'), beside ?? cards(s, { quick: true, apart: two }).flat().filter(c => n > 5 && !two || !stage.includes(c.id)));
   needCharts(stage);
   dress(stage, s);
   fit();
@@ -595,7 +604,8 @@ function fit() {
   for (const p of b.querySelectorAll('.photo')) for (const el of [p, p.closest('.half')]) el?.style.setProperty('--r', aspect(p.dataset.zoom));
   const w = b.clientWidth, h = b.clientHeight, lay = b.dataset.lay, free = /free|n0/.test(lay), whole = free || /^(n1|l2|p)/.test(lay);
   if (lay.startsWith('two')) return fitTwo(b, w, h);
-  const want = (whole ? h : (h - 24) * 2 / 3 + 12) * aspect(S.cur);
+  // pasek pod zdjęciem też zajmuje miejsce
+  const want = ((whole ? h : (h - 24) * 2 / 3 + 12) - (S.caps ? 28 : 0)) * aspect(S.cur);
   const most = lay === 'n0' ? w : free ? w - Math.max(b.classList.contains('few') ? 196 : 248, w * .17) : lay === 'n1' ? w - Math.max(260, w * .26) : w * (lay[0] === 'p' ? .55 : .68);
   requestAnimationFrame(() => b.querySelectorAll('.photo').forEach(p => p.classList.toggle('slim', p.clientWidth < 660)));
   b.style.setProperty('--big', Math.round(Math.max(w * .4, Math.min(want, most))) + 'px');
@@ -1191,7 +1201,7 @@ document.addEventListener('click', e => {
   else if (b.id === 'copyLoad') loadCopy();
   else if (b.id === 'log') invoke('show_log').catch(showError);
   else if (d.drop) drop(+d.drop);
-  else if (d.zoom) { const r = b.getBoundingClientRect(); S.zoom = S.zoom ? null : { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; render(); }
+  else if (d.zoom) { const r = b.getBoundingClientRect(), bar = b.querySelector('.kindbox')?.offsetHeight ?? 0; S.zoom = S.zoom ? null : { x: (e.clientX - r.left) / r.width, y: Math.min(1, (e.clientY - r.top) / (r.height - bar)) }; render(); }
   if (b.tagName === 'BUTTON' && e.detail && !S.lib) b.blur();
 });
 document.addEventListener('error', e => {

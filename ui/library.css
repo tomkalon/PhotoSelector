@@ -403,6 +403,9 @@ body.lib :is(#notice,#update,#moved):not([hidden])~#library{margin-top:14px}
 #take .how{display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px 22px}
 #take .how>div{display:grid;gap:8px}#take .how>div[hidden]{display:none}
 #take .how b{font-size:14px}
+#take .names{display:flex;gap:8px}#take .names .lseg button{padding:0 16px;white-space:nowrap}#take .names input{width:210px;padding:0 18px;border:0;border-radius:23px;background:#0f1013;color:#fff;font:inherit;font-weight:600;user-select:text}#take .names input[hidden]{display:none}#take .names input:focus-visible{outline:2px solid #fff}
+#take #takeSaid{align-self:center;margin:0;font-size:14px;overflow-wrap:anywhere}#take #takeSaid.bad{color:#ffb4a8}
+#take .shots [data-nr]::after{content:attr(data-nr);position:absolute;left:10px;top:10px;box-sizing:border-box;min-width:30px;padding:4px 9px;border-radius:15px;background:#fff;color:var(--ink);font-weight:700;font-size:14px;line-height:22px;text-align:center}
 #take .lseg{margin:0}#take .lseg button{min-width:72px}
 #take .how .go{display:flex;gap:10px;margin-left:auto}
 #spare{width:min(1000px,calc(100vw - 48px));max-width:none;height:min(760px,calc(100vh - 48px));max-height:none;overflow:hidden}#spare[open]{display:flex;flex-direction:column;gap:16px}#spare p{margin:0}#spare>p{color:#d3d5da;line-height:1.45}

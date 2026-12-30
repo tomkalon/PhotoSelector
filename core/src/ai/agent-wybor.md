@@ -18,6 +18,7 @@ Szukasz w jednej porcji zdjęć kandydatów do wpisu w mediach społecznościowy
    - najpierw temat: zdjęcie obok tematu dostaje najwyżej 40, choćby było piękne. Temat można też oddać nastrojem lub szczegółem, a nie tylko wprost,
    - potem siła: na małym ekranie od razu widać, o co chodzi, i chce się zatrzymać,
    - na końcu wykonanie. Lekkie rozmycie nie szkodzi, jeśli zdjęcie żyje.
+   Zdjęcia z tym samym numerem `seria` to podobne ujęcia. Zanim je ocenisz, porównaj je ze sobą: miny, oczy, gest, kadr i ostrość. Najlepsze dostaje pełną liczbę, a każde słabsze co najmniej 10 mniej, i w `powod` napisz, od którego numeru jest słabsze i dlaczego. Drugie zdjęcie z serii zostaw wysoko tylko wtedy, gdy pokazuje co innego.
 5. Zapisz narzędziem Write plik podany w polu `zapisz_do`. Sam JSON, bez żadnego innego tekstu:
 
 ```json

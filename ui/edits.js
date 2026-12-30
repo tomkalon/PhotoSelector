@@ -56,7 +56,6 @@ function saySign(x, yes) {
 }
 /** `said`: nazwa wersji już mówi o znaku. Na małym zdjęciu wystarcza ikona. */
 const signTag = (id, said, small) => hasSign(id) && !said ? `<span class="tag signed${small ? ' letter' : ''}" role="img" aria-label="Ma znak wodny" title="Ma znak wodny">${icon('sign')}${small ? '' : 'Ze znakiem'}</span>` : '';
-const fixTag = id => S.edits[id] ? '<span class="tag fixed" title="To zapisane ustawienia, plik na dysku jest bez zmian. Ocena dotyczy zdjęcia sprzed poprawki.">Z poprawką</span>' : '';
 
 /** Różnica w EV i barwie zwykłymi słowami, np. „−0,8 EV, chłodniej”. */
 function lookWords({ light: l, color: c }) {

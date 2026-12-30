@@ -330,6 +330,9 @@ impl Store {
             if copy && !a.apart {
                 return None;
             }
+            if !a.even && a.width.max(a.height) < analyze::EDGE as u32 && crate::meta::may_be_jpg(Path::new(&f.rel)) {
+                return None;
+            }
             // oceny sprzed 0.5.2 nie mają obrazka do serii, a miniatura wystarczy, żeby go dorobić
             if a.look.is_empty() {
                 a.look = alike::look(&std::fs::read(&th).unwrap_or_default());
