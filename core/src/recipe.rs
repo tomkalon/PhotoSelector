@@ -85,7 +85,7 @@ impl Recipe {
             if let Some(text) = jpg.get(pos + 4..end).filter(|_| kind == 0xFE).and_then(|v| v.strip_prefix(NOTE)) {
                 let r = serde_json::from_slice::<Self>(text).ok()?;
                 // sama nazwa pliku, bo z cudzej kopii mogłaby przyjść ścieżka
-                let plain = Path::new(&r.name).file_name().is_some_and(|n| n == r.name.as_str()) && meta::is_jpg(Path::new(&r.name));
+                let plain = Path::new(&r.name).file_name().is_some_and(|n| n == r.name.as_str()) && meta::may_be_jpg(Path::new(&r.name));
                 let fair = plain && r.edit.valid() && r.photo.iter().all(|v| (1..=65_535).contains(v));
                 return (fair && meta::jpg_orientation(jpg) <= 1 && print(jpg).as_ref() == Some(&r.copy)).then_some(r);
             }

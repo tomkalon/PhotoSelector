@@ -15,6 +15,10 @@ To ekran startowy. **Dodaj folder** wskazuje miejsce, w którym trzymasz zdjęci
 Program tylko je czyta: pliki zostają tam, gdzie są, a biblioteka odzwierciedla prawdziwe foldery.
 Sesja to jeden folder ze zdjęciami razem z podfolderami JPG i RAW. Para JPG + RAW jest jednym ujęciem.
 
+JPG ze złą końcówką (`.png`, `.webp`, `.heic`, `.jfif`, `.jpe`), na przykład zapisany ze strony internetowej, program poznaje
+po zawartości i traktuje jak każdy inny JPG. Prawdziwych plików PNG, WebP i HEIC nie pokazuje, a gdy w dodawanym folderze
+są tylko takie, mówi o tym.
+
 - **Sesje**: największa jest ostatnia niedokończona selekcja, z przyciskiem **Kontynuuj**. Przełącznik u góry
   zmienia układ: **Scena** pokazuje jedną sesję na całe okno, a **Oś czasu** wszystkie naraz, z listą miesięcy,
   nazw albo folderów po lewej.

@@ -46,7 +46,7 @@ function fake({ kind }) {
       case 'version': return '0.3.0';
       case 'library': if (!(Number.isInteger(args.rev) && args.rev >= 0)) throw 'zły numer listy: ' + args.rev; return JSON.parse(JSON.stringify({ rev, stamp: 7, data: args.rev !== rev ? { places, main, sessions, cams, lenses, shots: shots.filter(Boolean), errors: [] } : null, scan, refreshing: !!scan, job, moved, restorable: !!window.bin }));
       case 'pick': return window.picked ?? null;
-      case 'library_add': { if (places.some(p => p.path === args.path)) return false; places.push({ path: args.path, offline: false }); fill(args.path + '\\Nowa', places.length - 1, '2026-08-01', 12, 0, 0); rev++; return true; }
+      case 'library_add': { const { path } = args, r = { added: false, path, within: null, other: window.strange ?? null, ...window.inside }; if (r.within || places.some(p => p.path === path)) return r; places.push({ path: args.path, offline: false }); fill(args.path + '\\Nowa', places.length - 1, '2026-08-01', 12, 0, 0); rev++; return { ...r, added: true }; }
       case 'library_remove': { places.splice(places.findIndex(p => p.path === args.path), 1); if (!places.length) { sessions.length = shots.length = 0; } rev++; return; }
       case 'library_main': main = args.path; if (main && !places.some(p => (main + '\\').startsWith(p.path + '\\'))) places.push({ path: main, offline: false }); rev++; return;
       case 'library_originals': return { crowded: !!window.binFull, rows: window.originals ?? [] };
@@ -319,6 +319,17 @@ async function browse(browser) {
   await at(() => { window.picked = 'D:\\Karta'; });
   await page.click(go('add'));
   await page.waitForFunction(() => B.sessions.length === 9);
+  // drugi raz ten sam folder, potem leżący w innym, a na końcu bez zdjęć, które program czyta
+  const add = async set => { await at(x => { Object.assign(window, { strange: null, inside: null, picked: 'D:\\Karta' }, x); return addPlace(); }, set); return [await text('#message'), await page.locator('#noteAct').isVisible()]; };
+  await key('Escape');
+  assert.deepEqual(await add({}), ['„Karta” jest już w bibliotece.', true]);
+  await page.click('#noteAct'); assert.deepEqual(await at(() => [B.view, B.sessions.find(s => s.id === B.at).root, $('notice').hidden]), ['photos', 'D:\\Karta\\Nowa', true]);
+  await at(() => { B.view = 'sessions'; renderLib(); });
+  assert.deepEqual(await add({ picked: 'D:\\Karta\\Stara', inside: { within: 'D:\\Karta' } }), ['„Stara” jest już w bibliotece, bo leży w „Karta”.', true]);
+  await page.click('#noteAct'); assert.ok((await text('#message')).includes('jeszcze wczytuje'));
+  assert.deepEqual(await add({ picked: 'D:\\Karta\\Wycieczka', inside: { within: 'D:\\Karta' }, strange: { PNG: 31, HEIC: 2 } }), ['W „Wycieczka” nie ma zdjęć, które program czyta. Czyta JPG, RAF, NEF i ARW, a tu są: PNG (31), HEIC (2).', false]); await shot('zle-pliki');
+  assert.deepEqual(await add({ picked: 'D:\\Karta\\Pusty', inside: { within: 'D:\\Karta' }, strange: {} }), ['W „Pusty” nie ma zdjęć.', false]);
+  await at(() => { S.note = ''; note(); });
   await page.click(go('tools'));
   await page.click('[data-place="D:\\\\Karta"]');
   await page.waitForFunction(() => B.places.length === 1);

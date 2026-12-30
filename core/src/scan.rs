@@ -159,6 +159,7 @@ fn distance(a: &Path, b: &Path) -> usize {
     a.len() + b.len() - 2 * common
 }
 
+/// Na liście są tylko JPG-i i RAW-y. Plików tu nie otwieramy, bo dysk może być odłączony.
 pub fn pair(found: Vec<Found>) -> Vec<Shot> {
     let mut by: BTreeMap<(String, Option<i64>, u32, String), Vec<Found>> = BTreeMap::new();
     let mut lone = Vec::new();
@@ -192,7 +193,7 @@ pub fn pair(found: Vec<Found>) -> Vec<Shot> {
         });
     };
     for files in by.values() {
-        let (mut jpgs, mut raws): (Vec<&Found>, Vec<&Found>) = files.iter().partition(|f| meta::is_jpg(&f.path));
+        let (mut jpgs, mut raws): (Vec<&Found>, Vec<&Found>) = files.iter().partition(|f| !meta::is_raw(&f.path));
         let rank = |f: &Found| (f.path.components().count(), f.file.rel.clone());
         raws.sort_by_key(|f| rank(f));
         let raw = raws.first().copied();
@@ -202,7 +203,7 @@ pub fn pair(found: Vec<Found>) -> Vec<Shot> {
         add(jpgs.first().copied(), raw, copies);
     }
     for f in &lone {
-        if meta::is_jpg(&f.path) { add(Some(f), None, vec![]) } else { add(None, Some(f), vec![]) }
+        if meta::is_raw(&f.path) { add(None, Some(f), vec![]) } else { add(Some(f), None, vec![]) }
     }
     // ta sama nazwa, ale inne dane: nie łączymy, tylko ostrzegamy
     let mut names: BTreeMap<String, (bool, bool)> = BTreeMap::new();

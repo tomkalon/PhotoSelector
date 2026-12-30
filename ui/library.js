@@ -551,11 +551,21 @@ async function select(path, text, how) {
   render();
   return true;
 }
+/** Przewija do pierwszej sesji z folderu `path`, bez filtrów, które mogłyby ją schować. */
+function showPlace(path) {
+  const low = path.toLowerCase(), s = B.sessions.find(s => `${s.root.toLowerCase()}\\`.startsWith(`${low}\\`));
+  if (!s) { say('Program jeszcze wczytuje ten folder. Spróbuj za chwilę.'); return note(); }
+  S.note = ''; note();
+  B.view = 'photos'; B.f = {}; renderLib(); jump(s);
+}
 async function addPlace() {
   try {
     const path = await busy('Wybierz folder ze zdjęciami', () => invoke('pick'));
     if (!path) return;
-    S.note = await invoke('library_add', { path }) ? '' : 'Ten folder jest już w bibliotece.';
+    const r = await invoke('library_add', { path }), last = p => p.split(/[\\/]/).filter(Boolean).at(-1), name = last(r.path), kinds = Object.entries(r.other ?? {}).map(([k, n]) => `${k} (${n})`).join(', ');
+    if (r.other) say(kinds ? `W „${name}” nie ma zdjęć, które program czyta. Czyta JPG, RAF, NEF i ARW, a tu są: ${kinds}.` : `W „${name}” nie ma zdjęć.`);
+    else if (r.added) S.note = '';
+    else say(r.within ? `„${name}” jest już w bibliotece, bo leży w „${last(r.within)}”.` : `„${name}” jest już w bibliotece.`, 'Pokaż', () => showPlace(r.path));
     note();
     await again();
   } catch (e) { showError(e); }

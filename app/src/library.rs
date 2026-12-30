@@ -777,8 +777,23 @@ pub fn library_refresh(app: Shared) {
 }
 
 #[tauri::command(async)]
-pub fn library_add(path: String, app: Shared) -> Result<bool, String> {
-    add(app.inner(), Path::new(&path))
+pub fn library_add(path: PathBuf, app: Shared) -> Result<Added, String> {
+    let added = add(app.inner(), &path)?;
+    let within = match &*lock(&app.library.saved) {
+        Ok(s) if !added => s.places.iter().find(|p| library::inside(&path, p) && library::low(p) != library::low(&path)).cloned(),
+        _ => None,
+    };
+    Ok(Added { added, within, other: library::strangers(&path), path })
+}
+/// Co się stało po wskazaniu folderu. Okno mówi z tego, dlaczego nic nowego nie widać.
+#[derive(Serialize)]
+pub struct Added {
+    added: bool,
+    path: PathBuf,
+    /// Folder biblioteki, w którym wskazany już leży.
+    within: Option<PathBuf>,
+    /// Obrazy, których program nie czyta, według rodzaju. `None`, gdy są też zdjęcia, które czyta.
+    other: Option<BTreeMap<String, usize>>,
 }
 pub fn add(app: &Arc<App>, path: &Path) -> Result<bool, String> {
     let place = std::path::absolute(path).map_err(|e| e.to_string())?;
@@ -1614,7 +1629,7 @@ fn whole(app: &App, id: u32) -> Result<(Whole, PathBuf, Vec<Shot>, Groups), Stri
         let copies =
             s.copies.iter().map(|rel| root.join(rel)).map(|p| std::iter::once(p.clone()).chain(transfer::sidecars(&p)).filter_map(|p| extra(&p)).collect());
         for mut group in std::iter::once::<Vec<FileRef>>(own).chain(copies) {
-            let hidden: Vec<_> = group.iter().filter(|f| meta::is_jpg(Path::new(&f.rel))).flat_map(|f| kept::files(root, &f.rel)).collect();
+            let hidden: Vec<_> = group.iter().filter(|f| meta::is_jpg(&root.join(&f.rel))).flat_map(|f| kept::files(root, &f.rel)).collect();
             group.extend(hidden);
             groups.push(group.into_iter().filter(|f| seen.insert(library::low(&root.join(&f.rel)))).collect());
         }

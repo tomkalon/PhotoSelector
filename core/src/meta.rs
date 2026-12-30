@@ -68,8 +68,21 @@ fn bad(m: &str) -> io::Error {
 pub fn ext(path: &Path) -> String {
     path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
+/// Końcówki, pod którymi strony i telefony zapisują czasem zwykłe JPG-i.
+const GUISES: [&str; 5] = ["png", "webp", "heic", "jfif", "jpe"];
+/// Czy to JPG. Plik ze złą końcówką poznajemy po zawartości, więc musi być na dysku.
 pub fn is_jpg(path: &Path) -> bool {
-    matches!(ext(path).as_str(), "jpg" | "jpeg")
+    let kind = ext(path);
+    let start = || {
+        let mut b = [0; 3];
+        File::open(path).and_then(|mut f| f.read_exact(&mut b)).is_ok_and(|()| b == [0xFF, 0xD8, 0xFF])
+    };
+    matches!(kind.as_str(), "jpg" | "jpeg") || GUISES.contains(&kind.as_str()) && start()
+}
+/// Czy pod taką nazwą może być JPG. Nie zagląda do pliku.
+pub fn may_be_jpg(path: &Path) -> bool {
+    let kind = ext(path);
+    matches!(kind.as_str(), "jpg" | "jpeg") || GUISES.contains(&kind.as_str())
 }
 pub fn is_raw(path: &Path) -> bool {
     matches!(ext(path).as_str(), "raf" | "nef" | "arw")

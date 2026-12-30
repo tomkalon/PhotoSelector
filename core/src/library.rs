@@ -48,7 +48,7 @@ pub fn heart(root: &Path, s: &Shot) -> String {
     s.identity().unwrap_or_else(|| format!("|{}", low(&root.join(&s.source().rel))))
 }
 
-fn inside(a: &Path, b: &Path) -> bool {
+pub fn inside(a: &Path, b: &Path) -> bool {
     Path::new(&low(a)).starts_with(low(b))
 }
 
@@ -101,23 +101,48 @@ pub fn sessions(place: &Path, files: &[Entry]) -> Vec<Session> {
         .collect()
 }
 
-/// Zdjęcia w folderze i podfolderach. Kosza i folderów systemowych nie przeglądamy.
-fn list(place: &Path) -> Vec<FileRef> {
+/// Pliki w folderze i podfolderach. Kosza i folderów systemowych nie przeglądamy.
+fn walk(place: &Path) -> impl Iterator<Item = walkdir::DirEntry> {
     let skip = |e: &walkdir::DirEntry| {
         let name = e.file_name().to_string_lossy();
         e.depth() > 0 && e.file_type().is_dir() && (name.starts_with(['$', '.']) || name == "System Volume Information")
     };
     walkdir::WalkDir::new(place)
         .into_iter()
-        .filter_entry(|e| !skip(e))
+        .filter_entry(move |e| !skip(e))
         .flatten()
-        .filter(|e| e.file_type().is_file() && !e.file_name().to_string_lossy().starts_with("._") && (meta::is_jpg(e.path()) || meta::is_raw(e.path())))
+        .filter(|e| e.file_type().is_file() && !e.file_name().to_string_lossy().starts_with("._"))
+}
+
+/// Zdjęcia, które program czyta.
+fn list(place: &Path) -> Vec<FileRef> {
+    let all: Vec<_> = walk(place)
+        .filter(|e| meta::may_be_jpg(e.path()) || meta::is_raw(e.path()))
         .filter_map(|e| {
             // Windows podaje rozmiar i datę razem z listą plików, bez otwierania ich
             let (size, mtime) = scan::facts(&e.metadata().ok()?).ok()?;
             Some(FileRef { rel: e.path().strip_prefix(place).ok()?.to_string_lossy().into_owned(), size, mtime })
         })
-        .collect()
+        .collect();
+    // do pliku zaglądamy tylko przy podejrzanej końcówce
+    all.into_par_iter().filter(|f| meta::is_raw(Path::new(&f.rel)) || meta::is_jpg(&place.join(&f.rel))).collect()
+}
+
+/// Obrazy, których program nie czyta, według rodzaju. `None`, gdy w folderze jest choć jedno zdjęcie, które czyta.
+pub fn strangers(place: &Path) -> Option<BTreeMap<String, usize>> {
+    const KINDS: [&str; 18] =
+        ["png", "webp", "heic", "heif", "avif", "gif", "bmp", "tif", "tiff", "jxl", "psd", "cr2", "cr3", "dng", "orf", "rw2", "pef", "srw"];
+    let mut out = BTreeMap::new();
+    for e in walk(place) {
+        if meta::is_raw(e.path()) || meta::is_jpg(e.path()) {
+            return None;
+        }
+        let kind = meta::ext(e.path());
+        if KINDS.contains(&kind.as_str()) {
+            *out.entry(kind.to_uppercase()).or_default() += 1;
+        }
+    }
+    Some(out)
 }
 
 /// Ile plików jest już wczytanych i ile razem trzeba.
@@ -232,6 +257,35 @@ mod tests {
         s.opened(Path::new("D:\\Z\\b"), 2);
         s.opened(Path::new("d:\\z\\A"), 3);
         assert_eq!(s.recent.iter().map(|r| r.1).collect::<Vec<_>>(), [3, 2]);
+    }
+
+    #[test]
+    fn a_jpg_with_a_wrong_ending_is_a_photo_and_a_real_png_is_not() {
+        let dir = std::env::temp_dir().join(format!("photoselector-koncowki-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["JPG w PNG", "PNG", "Puste"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let jpg = crate::analyze::encode_copy(&image::RgbImage::new(64, 48), None, None).unwrap();
+        std::fs::write(dir.join("JPG w PNG/a.png"), &jpg).unwrap();
+        std::fs::write(dir.join("PNG/b.PNG"), b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(dir.join("PNG/c.heic"), b"\0\0\0\x18ftypheic").unwrap();
+        std::fs::write(dir.join("PNG/d.png"), b"x").unwrap();
+        std::fs::write(dir.join("Puste/opis.txt"), "x").unwrap();
+        let all = refresh(&dir, &[], &Progress::default(), |_| true).unwrap();
+        assert_eq!(all.iter().map(|e| e.file.rel.as_str()).collect::<Vec<_>>(), ["JPG w PNG\\a.png"]);
+        let s = sessions(&dir, &all);
+        assert!(s.len() == 1 && s[0].shots[0].jpg.is_some() && s[0].shots[0].raw.is_none());
+        // selekcja widzi to samo co biblioteka i umie taki plik ocenić
+        let one = scan::session(&dir.join("JPG w PNG")).0;
+        assert_eq!((one.len(), one[0].name.as_str(), one[0].jpg.is_some()), (1, "a", true));
+        assert!(crate::analyze::analyze(&dir.join("JPG w PNG/a.png"), true).is_ok() && scan::session(&dir.join("PNG")).0.is_empty());
+        // odłączony dysk nie robi z niego RAW-a
+        let away = sessions(Path::new("Q:\\nie ma"), &all);
+        assert!(away[0].shots[0].jpg.is_some());
+        let named = |d: &str| strangers(&dir.join(d)).map(|m| m.into_iter().collect::<Vec<_>>());
+        assert_eq!((named("JPG w PNG"), named("PNG"), named("Puste")), (None, Some(vec![("HEIC".into(), 1), ("PNG".into(), 2)]), Some(vec![])));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

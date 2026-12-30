@@ -115,7 +115,7 @@ struct Work {
 }
 impl Work {
     fn new(app: &App, root: PathBuf, file: FileRef) -> Result<Self, String> {
-        if !meta::is_jpg(Path::new(&file.rel)) {
+        if meta::is_raw(Path::new(&file.rel)) {
             return Err(format!("{} to sam RAW. Potrzebne jest zdjęcie z JPG.", file.rel));
         }
         let edit = app.store.edit(&root, &file).filter(Edit::valid);
