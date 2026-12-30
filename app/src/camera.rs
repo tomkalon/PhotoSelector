@@ -2,16 +2,29 @@
 use crate::{App, Shared, library, log};
 use photoselector_camera::import::{Air, Import, Radio, Run, Task, View};
 use photoselector_camera::makes::{self, MAKES, Make};
-use photoselector_core::{lock, scan, scan::FileRef, store::Fate, transfer};
+use photoselector_camera::nikon::{self, Direct, Home, Own};
+use photoselector_camera::vault::Vault;
+use photoselector_core::{analyze, lock, scan, scan::FileRef, store::Fate, store::Store, transfer};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-#[derive(Default)]
 pub struct Camera {
     pub import: Arc<Import>,
     trip: Mutex<Option<Trip>>,
+    /// Ostatnia droga do aparatu, do dokończenia przerwanej kolejki.
+    route: Mutex<Route>,
+    /// Zapamiętana sieć aparatu.
+    vault: Arc<Vault>,
+}
+
+/// Marka, sposób łączenia i początek nazw zdjęć w aparacie.
+#[derive(Clone, Default, Deserialize)]
+pub struct Route {
+    make: String,
+    way: String,
+    prefix: String,
 }
 
 /// Dokąd idzie bieżąca kolejka.
@@ -29,6 +42,8 @@ pub struct Answer {
     trip: Option<Trip>,
     /// Nazwa i czas zdjęć usuniętych kiedyś w programie. Tylko na początku połączenia.
     gone: Vec<(String, i64)>,
+    /// Hasło do Wi-Fi aparatu jest zapamiętane.
+    saved: bool,
 }
 
 #[derive(Deserialize)]
@@ -51,6 +66,9 @@ struct Item {
 }
 
 impl Camera {
+    pub fn new(store: &Store) -> Self {
+        Self { import: Arc::default(), trip: Mutex::default(), route: Mutex::default(), vault: Arc::new(Vault::new(store.camera())) }
+    }
     pub fn working(&self) -> bool {
         self.import.working()
     }
@@ -64,7 +82,7 @@ impl Camera {
 
 fn connect<A: Air>(app: &Arc<App>, air: impl FnOnce() -> A + Send + 'static) -> Result<(), String> {
     if app.phone.working() {
-        return Err("Najpierw zakończ odbieranie zdjęć z telefonu, bo na czas pobierania komputer zmieni sieć.".into());
+        return Err("Najpierw zakończ odbieranie zdjęć z telefonu.".into());
     }
     app.phone.inbox.end();
     log::write("APARAT", "łączenie");
@@ -105,7 +123,7 @@ fn answer(app: &App, link: u32, from: usize, want: Vec<u32>, open: bool) -> Answ
             })
             .collect()
     };
-    Answer { view, trip: lock(&app.camera.trip).clone(), gone }
+    Answer { view, trip: lock(&app.camera.trip).clone(), gone, saved: app.camera.vault.saved() }
 }
 
 /// Marki do wyboru, także te, które program dopiero będzie obsługiwał.
@@ -113,15 +131,43 @@ fn answer(app: &App, link: u32, from: usize, want: Vec<u32>, open: bool) -> Answ
 pub fn camera_makes() -> &'static [Make] {
     &MAKES
 }
-/// Na razie jest jedna droga do aparatu. Gdy dojdzie druga marka, tu się je rozdziela.
 #[tauri::command(async)]
-pub fn camera_connect(make: String, app: Shared) -> Result<(), String> {
-    makes::ready(&make)?;
-    connect(app.inner(), Radio::default)
+pub fn camera_connect(route: Route, app: Shared) -> Result<(), String> {
+    go(app.inner(), &route)?;
+    *lock(&app.camera.route) = route;
+    Ok(())
+}
+/// Tu rozdzielają się marki i drogi do aparatu.
+fn go(app: &Arc<App>, route: &Route) -> Result<(), String> {
+    let way = makes::way(&route.make, &route.way)?;
+    if route.make != "nikon" {
+        return connect(app, Radio::default);
+    }
+    let prefix = match nikon::prefix(&route.prefix) {
+        Some(p) => p,
+        None if way.names => return Err("Początek nazwy ma trzy litery albo cyfry, tak jak w aparacie, na przykład DSC.".into()),
+        None => String::new(),
+    };
+    let own = Own { guid: app.store.computer().map_err(|e| e.to_string())?, prefix, polish: analyze::tile };
+    if way.moves {
+        let vault = app.camera.vault.clone();
+        connect(app, || Direct::new(own, vault))
+    } else {
+        connect(app, || Home::new(own))
+    }
 }
 #[tauri::command(async)]
-pub fn camera_choose(which: usize, app: Shared) {
+pub fn camera_choose(which: Option<usize>, app: Shared) {
     app.camera.import.choose(which);
+}
+/// Hasło z ekranu aparatu albo zgoda na parowanie. Nie trafia do dziennika.
+#[tauri::command(async)]
+pub fn camera_answer(text: String, app: Shared) {
+    app.camera.import.answer(text);
+}
+#[tauri::command(async)]
+pub fn camera_forget(app: Shared) -> Result<(), String> {
+    app.camera.vault.forget().map_err(|e| format!("Nie udało się usunąć hasła: {e}"))
 }
 #[tauri::command(async)]
 pub fn camera_leave(app: Shared) {
@@ -136,7 +182,8 @@ pub fn camera_halt(app: Shared) {
 #[tauri::command(async)]
 pub fn camera_resume(app: Shared) -> Result<(), String> {
     if !app.camera.import.resume()? {
-        connect(app.inner(), Radio::default).inspect_err(|_| app.camera.import.leave())?;
+        let route = lock(&app.camera.route).clone();
+        go(app.inner(), &route).inspect_err(|_| app.camera.import.leave())?;
     }
     Ok(())
 }
@@ -179,8 +226,8 @@ fn fetch(app: &App, order: Order) -> Result<(), String> {
         for (p, i) in items.iter().filter(|(_, i)| if raw { i.raw } else { i.jpg }) {
             let room = i.session.and_then(|id| homes.get(&id)).or(main.as_ref()).ok_or("Wybierz folder")?;
             let (handle, name, dir) = if raw {
-                let stem = Path::new(&p.name).file_stem().unwrap_or_default().to_string_lossy().into_owned();
-                (p.raw.ok_or_else(|| format!("{} nie ma RAW", p.name))?, stem + ".RAF", &room.homes.1)
+                let (handle, name) = p.raw.zip(p.raw_name.clone()).ok_or_else(|| format!("{} nie ma RAW", p.name))?;
+                (handle, name, &room.homes.1)
             } else {
                 (p.handle, p.name.clone(), &room.homes.0)
             };
@@ -218,9 +265,9 @@ mod fake;
 mod tests {
     use super::fake::{Card, camera, folder, photo};
     use super::*;
-    use photoselector_camera::import::{Phase, Step};
+    use photoselector_camera::import::{Desk, Phase, Step, fuji};
+    use photoselector_camera::talk::Talk;
     use photoselector_camera::{Result as Got, session::Dial};
-    use photoselector_core::store::Store;
     use std::sync::atomic::AtomicBool;
     use std::time::{Duration, Instant};
 
@@ -229,8 +276,8 @@ mod tests {
         fn find(&mut self, _: &AtomicBool) -> Got<Vec<String>> {
             Ok(vec!["X-S20".into()])
         }
-        fn wake(&mut self, _: usize, _: &Arc<AtomicBool>, _: &dyn Fn(&str)) -> Got<Dial> {
-            Ok(self.0.take().unwrap())
+        fn open(&mut self, _: usize, desk: &Desk) -> Got<Box<dyn Talk>> {
+            fuji(self.0.take().unwrap(), desk)
         }
         fn back(&mut self, _: u64) -> bool {
             true
@@ -325,5 +372,20 @@ mod tests {
         app.library.finish();
         std::thread::sleep(Duration::from_millis(300));
         let _ = (std::fs::remove_dir_all(&data), std::fs::remove_dir_all(&place));
+    }
+
+    #[test]
+    fn a_route_is_checked_before_the_radio_starts() {
+        let data = folder("app-droga");
+        let app = Arc::new(App::new(Store::new(data.clone()).unwrap(), 7, false).unwrap());
+        let route = |make: &str, way: &str, prefix: &str| Route { make: make.into(), way: way.into(), prefix: prefix.into() };
+        assert!(go(&app, &route("canon", "home", "DSC")).unwrap_err().contains("obsługiwany"));
+        assert!(go(&app, &route("nikon", "bluetooth", "DSC")).unwrap_err().contains("sposobu"));
+        assert!(go(&app, &route("nikon", "home", "D/C")).unwrap_err().contains("trzy litery"));
+        assert!(!app.camera.working());
+        // numer komputera jest stały, bo aparat zna go z parowania
+        assert_eq!(app.store.computer().unwrap(), Store::new(data.clone()).unwrap().computer().unwrap());
+        app.library.finish();
+        let _ = std::fs::remove_dir_all(&data);
     }
 }

@@ -32,6 +32,8 @@ pub struct Wifi {
     handle: isize,
     guid: GUID,
     net: Network,
+    /// Adres i port aparatu. Bez adresu aparat jest pierwszy w swojej sieci, na przykład 192.168.1.1.
+    at: (Option<Ipv4Addr>, u16),
     /// Sieć, do której wrócimy na końcu.
     before: Option<Vec<u16>>,
     /// Adres, z którego otwarto ostatnie połączenie.
@@ -80,8 +82,58 @@ fn current(handle: isize, guid: &GUID) -> Result<Option<Current>> {
     }
 }
 
+/// Sieć Wi-Fi w zasięgu. Celowo bez `Debug`, bo nazwa nie może trafić do dziennika.
+#[derive(Clone)]
+pub struct Near {
+    pub ssid: String,
+    /// Siła sygnału, od 0 do 100.
+    pub signal: u32,
+    /// Windows ma zapisane hasło do tej sieci.
+    pub known: bool,
+}
+
+/// Nazwa, jaką nadają swojej sieci aparaty: marka albo model, na przykład `Z5_2`.
+fn camera_like(ssid: &str) -> bool {
+    let s = ssid.to_ascii_lowercase();
+    s.contains("nikon") || s.starts_with('z') && s[1..].trim_start_matches([' ', '_', '-']).starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// Sieci w zasięgu: najpierw podobne do aparatu, potem od najsilniejszej. Szuka około czterech sekund.
+pub fn near(stop: &AtomicBool) -> Result<Vec<Near>> {
+    let w = Wifi::new(Network { ssid: String::new(), password: String::new() }, Arc::default())?;
+    // SAFETY: poprawny uchwyt i karta. Odmowa szukania nie szkodzi, bo Windows ma też listę sprzed chwili.
+    unsafe { WlanScan(w.handle as HANDLE, &w.guid, null(), null(), null()) };
+    for _ in 0..40 {
+        if stop.load(Ordering::SeqCst) {
+            return Err(Fault::Stopped);
+        }
+        sleep(Duration::from_millis(100));
+    }
+    let mut list: *mut WLAN_AVAILABLE_NETWORK_LIST = null_mut();
+    let mut all: Vec<Near> = vec![];
+    // SAFETY: lista pochodzi z Windows i ma tyle wpisów, ile podaje. Zwalniamy ją raz, po skopiowaniu.
+    unsafe {
+        call("lista sieci", WlanGetAvailableNetworkList(w.handle as HANDLE, &w.guid, 0, null(), &mut list))?;
+        let rows = std::slice::from_raw_parts((&raw const (*list).Network).cast::<WLAN_AVAILABLE_NETWORK>(), (*list).dwNumberOfItems as usize);
+        for r in rows {
+            let Ok(ssid) = std::str::from_utf8(&r.dot11Ssid.ucSSID[..(r.dot11Ssid.uSSIDLength as usize).min(32)]) else { continue };
+            let known = r.dwFlags & WLAN_AVAILABLE_NETWORK_HAS_PROFILE != 0;
+            // ta sama sieć ma osobny wpis dla każdego zapisanego profilu
+            if let Some(old) = all.iter_mut().find(|n| n.ssid == ssid) {
+                old.known |= known;
+                old.signal = old.signal.max(r.wlanSignalQuality);
+            } else if !ssid.is_empty() {
+                all.push(Near { ssid: ssid.into(), signal: r.wlanSignalQuality, known });
+            }
+        }
+        WlanFreeMemory(list.cast());
+    }
+    all.sort_by_key(|n| std::cmp::Reverse((camera_like(&n.ssid), n.signal)));
+    Ok(all)
+}
+
 /// Adres IPv4 karty Wi-Fi w sieci aparatu, dopiero gdy Windows skończył go sprawdzać.
-fn address(guid: &GUID) -> Option<Ipv4Addr> {
+fn address(guid: &GUID, camera: Option<Ipv4Addr>) -> Option<Ipv4Addr> {
     // SAFETY: tabela pochodzi z Windows i ma tyle wierszy, ile podaje. Zwalniamy ją raz.
     unsafe {
         let mut luid: NET_LUID_LH = std::mem::zeroed();
@@ -97,7 +149,7 @@ fn address(guid: &GUID) -> Option<Ipv4Addr> {
             .iter()
             .filter(|r| r.InterfaceLuid.Value == luid.Value && r.DadState == IpDadStatePreferred)
             .map(|r| Ipv4Addr::from(u32::from_be(r.Address.Ipv4.sin_addr.S_un.S_addr)))
-            .find(|a| a.octets()[..3] == CAMERA.octets()[..3] && *a != CAMERA);
+            .find(|a| camera.map_or(!a.is_link_local(), |c| a.octets()[..3] == c.octets()[..3] && *a != c));
         FreeMibTable(table.cast());
         found
     }
@@ -106,6 +158,10 @@ fn address(guid: &GUID) -> Option<Ipv4Addr> {
 impl Wifi {
     /// Przygotowuje kartę Wi-Fi i zapamiętuje obecną sieć. Niczego jeszcze nie przełącza.
     pub fn new(net: Network, stop: Arc<AtomicBool>) -> Result<Self> {
+        Self::to(net, Some(CAMERA), PORT, stop)
+    }
+    /// To samo dla aparatu pod innym adresem.
+    pub fn to(net: Network, camera: Option<Ipv4Addr>, port: u16, stop: Arc<AtomicBool>) -> Result<Self> {
         let (mut version, mut handle, mut list) = (0u32, null_mut(), null_mut());
         // SAFETY: wskaźniki wyników są poprawne, a listę zwalniamy po odczycie.
         let guid = unsafe {
@@ -117,7 +173,8 @@ impl Wifi {
             WlanFreeMemory(list.cast());
             guid
         };
-        let mut w = Self { handle: handle as isize, guid: guid.unwrap_or(GUID::from_u128(0)), net, before: None, used: Mutex::new(None), stop };
+        let mut w =
+            Self { handle: handle as isize, guid: guid.unwrap_or(GUID::from_u128(0)), net, at: (camera, port), before: None, used: Mutex::new(None), stop };
         if guid.is_none() {
             return Err(Fault::Needs("Włącz Wi-Fi w Windows.".into()));
         }
@@ -175,7 +232,7 @@ impl Wifi {
                     r?;
                     asked = Some(Instant::now());
                 }
-            } else if let Some(own) = address(&self.guid) {
+            } else if let Some(own) = address(&self.guid, self.at.0) {
                 // zaraz po połączeniu Windows potrafi jeszcze zmienić adres, a to zrywa rozmowę
                 let since = match steady {
                     Some((a, t)) if a == own => t,
@@ -197,9 +254,27 @@ impl Wifi {
         }
         Err(if back { Fault::Gone } else { Fault::Lost(format!("Wi-Fi aparatu: {last}")) })
     }
+    /// Kanał i szybkość łącza do raportu. Kanały od 36 to szybsze pasmo 5 GHz.
+    pub fn radio(&self) -> String {
+        let (mut size, mut data) = (0u32, null_mut());
+        // SAFETY: poprawny uchwyt i karta, a wyniki zwalniamy tą samą biblioteką po odczycie.
+        unsafe {
+            let mut channel = 0u32;
+            if WlanQueryInterface(self.handle as HANDLE, &self.guid, wlan_intf_opcode_channel_number, null(), &mut size, &mut data, null_mut()) == 0 {
+                channel = data.cast::<u32>().read_unaligned();
+                WlanFreeMemory(data);
+            }
+            if WlanQueryInterface(self.handle as HANDLE, &self.guid, wlan_intf_opcode_current_connection, null(), &mut size, &mut data, null_mut()) != 0 {
+                return format!("kanał {channel}");
+            }
+            let a = (*(data as *const WLAN_CONNECTION_ATTRIBUTES)).wlanAssociationAttributes;
+            WlanFreeMemory(data);
+            format!("kanał {channel}, sygnał {}%, odbiór {} Mb/s, wysyłanie {} Mb/s", a.wlanSignalQuality, a.ulRxRate / 1000, a.ulTxRate / 1000)
+        }
+    }
     /// Stan sieci do raportu, bez nazw i adresów.
     pub fn state(&self) -> String {
-        let (here, now, used) = (self.here(), address(&self.guid), *self.used.lock().unwrap_or_else(|e| e.into_inner()));
+        let (here, now, used) = (self.here(), address(&self.guid, self.at.0), *self.used.lock().unwrap_or_else(|e| e.into_inner()));
         format!(
             "w sieci aparatu: {}, adres: {}",
             match here {
@@ -216,9 +291,11 @@ impl Wifi {
     }
     /// Z adresu karty Wi-Fi, żeby połączenie nie poszło inną siecią.
     fn tcp(&self, own: Ipv4Addr) -> io::Result<TcpStream> {
+        let [a, b, c, _] = own.octets();
+        let camera = self.at.0.unwrap_or(Ipv4Addr::new(a, b, c, 1));
         let s = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None)?;
         s.bind(&SocketAddr::from((own, 0)).into())?;
-        s.connect_timeout(&SocketAddr::from((CAMERA, PORT)).into(), Duration::from_secs(5))?;
+        s.connect_timeout(&SocketAddr::from((camera, self.at.1)).into(), Duration::from_secs(5))?;
         s.set_tcp_nodelay(true)?;
         s.set_read_timeout(Some(Duration::from_secs(12)))?;
         s.set_write_timeout(Some(Duration::from_secs(12)))?;
@@ -271,6 +348,12 @@ impl Drop for Wifi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cameras_are_told_from_home_networks() {
+        assert!(["Z5_2_1234567", "Z 8", "NIKON-1", "Z_6"].iter().all(|n| camera_like(n)));
+        assert!(!["zosia", "Z", "", "Dom 5G", "ż5"].iter().any(|n| camera_like(n)));
+    }
 
     #[test]
     fn profile_escapes_and_checks() {

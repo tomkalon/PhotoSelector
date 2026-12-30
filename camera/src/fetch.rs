@@ -1,5 +1,6 @@
 //! Zapis pobieranych plików. Do końca leżą obok pod nazwą z „.part”, więc niepełne zdjęcie nigdy nie udaje gotowego.
-use crate::session::{Item, Kind, Session};
+use crate::session::{Item, Kind};
+use crate::talk::Talk;
 use crate::{Fault, Result};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -21,15 +22,16 @@ fn disk(e: std::io::Error) -> Fault {
 fn looks_right(head: &[u8], kind: Kind) -> bool {
     match kind {
         Kind::Jpg => head.starts_with(&[0xff, 0xd8, 0xff]),
-        Kind::Raw => head.starts_with(b"FUJIFILMCCD-RAW"),
+        // RAF z Fujifilm, a NEF to zwykły TIFF
+        Kind::Raw => [&b"FUJIFILMCCD-RAW"[..], b"II*\0", b"MM\0*"].iter().any(|m| head.starts_with(m)),
         Kind::Other => true,
     }
 }
 
 /// Pobiera plik do folderu, a z podaną nazwą tylko wtedy, gdy pod tym numerem nadal jest ten plik. Przerwane pobieranie zaczyna od miejsca, w którym się skończyło. Niczego nie nadpisuje.
-pub fn save(s: &mut Session, handle: u32, name: Option<&str>, dir: &Path, progress: &mut dyn FnMut(&Item, u64)) -> Result<Saved> {
-    s.transfer(true)?;
-    let item = s.info(handle)?.ok_or(Fault::Needs("Tego zdjęcia nie ma już na karcie.".into()))?;
+pub fn save(s: &mut dyn Talk, handle: u32, name: Option<&str>, dir: &Path, progress: &mut dyn FnMut(&Item, u64)) -> Result<Saved> {
+    s.ready()?;
+    let item = s.item(handle)?.ok_or(Fault::Needs("Tego zdjęcia nie ma już na karcie.".into()))?;
     if let Some(name) = name.filter(|n| *n != item.name) {
         return Err(Fault::Needs(format!("Na karcie nie ma już pliku {name}.")));
     }
@@ -54,7 +56,7 @@ pub fn save(s: &mut Session, handle: u32, name: Option<&str>, dir: &Path, progre
     file.set_len(from).and_then(|_| file.seek(SeekFrom::End(0))).map_err(disk)?;
     let mut got = from;
     progress(&item, got);
-    s.download(&item, from, &mut |b| {
+    s.fetch(&item, from, &mut |b| {
         file.write_all(b)?;
         got += b.len() as u64;
         progress(&item, got);

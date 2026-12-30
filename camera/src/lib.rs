@@ -1,12 +1,19 @@
-//! Import zdjęć z aparatu Fujifilm: Bluetooth budzi Wi-Fi aparatu, a zdjęcia idą przez Wi-Fi.
-//! Tylko odczyt: nic tu nie kasuje ani nie zmienia plików na karcie. Protokół opisuje `camera/PROTOKOL.md`.
+//! Import zdjęć z aparatów Fujifilm (Bluetooth budzi Wi-Fi) i Nikon (domowa sieć albo Wi-Fi aparatu).
+//! Tylko odczyt: nic tu nie kasuje ani nie zmienia plików na karcie. Protokoły opisują `camera/PROTOKOL.md` i `camera/NIKON.md`.
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo, clippy::unimplemented, clippy::dbg_macro))]
 #[cfg(windows)]
 pub mod ble;
+pub mod exif;
 pub mod fetch;
+pub mod home;
 pub mod import;
 pub mod makes;
+pub mod nikon;
+pub mod ptpip;
 pub mod session;
+pub mod talk;
+#[cfg(windows)]
+pub mod vault;
 #[cfg(windows)]
 pub mod wifi;
 
@@ -14,6 +21,7 @@ pub mod wifi;
 pub const CLIENT: &str = "PhotoSelector";
 
 /// Sieć aparatu. Celowo bez `Debug`: nazwa i hasło nie mogą trafić do dziennika.
+#[derive(Clone)]
 pub struct Network {
     pub ssid: String,
     pub password: String,

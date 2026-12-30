@@ -231,6 +231,23 @@ impl Store {
     pub fn films(&self) -> PathBuf {
         self.dir.join("recipe.jsonl")
     }
+    /// Losowy, stały numer tego komputera. Po nim aparat Nikon poznaje, z kim go sparowano.
+    pub fn computer(&self) -> std::io::Result<[u8; 16]> {
+        use std::hash::{BuildHasher, Hasher};
+        let file = self.dir.join("komputer.bin");
+        if let Some(id) = std::fs::read(&file).ok().and_then(|b| b.try_into().ok()) {
+            return Ok(id);
+        }
+        // ziarno skrótu w bibliotece Rusta pochodzi z losowości systemu
+        let half = || std::hash::RandomState::new().build_hasher().finish();
+        let id = (u128::from(half()) << 64 | u128::from(half())).to_le_bytes();
+        write(&file, &id)?;
+        Ok(id)
+    }
+    /// Zaszyfrowane hasło do Wi-Fi aparatu. Nie wchodzi do kopii danych, bo na innym komputerze i tak byłoby nieczytelne.
+    pub fn camera(&self) -> PathBuf {
+        self.dir.join("aparat.bin")
+    }
     pub fn clip(&self) -> PathBuf {
         self.dir.join("clip")
     }

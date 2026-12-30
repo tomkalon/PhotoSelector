@@ -5,9 +5,10 @@ w serie od najlepszego do najsłabszego i przenosi odrzucone pary do Kosza.
 
 - `core/` – silnik: metadane, parowanie, ocena, serie, pamięć podręczna, Kosz
 - `app/` – okno (Tauri 2)
-- `camera/` – import z aparatu Fujifilm przez Bluetooth i Wi-Fi ([opis](camera/PROTOKOL.md))
+- `camera/` – import z aparatów Fujifilm ([opis](camera/PROTOKOL.md)) i Nikon ([opis](camera/NIKON.md))
 - `phone/` – odbieranie zdjęć z telefonu przez domowe Wi-Fi: kod QR, mały serwer i strona, którą otwiera telefon
 - `ui/` – interfejs, zwykły HTML/CSS/JS bez kroku budowania
+- `store/` – paczka do Sklepu Microsoft
 
 ## Biblioteka
 
@@ -79,22 +80,36 @@ skąd i dokąd trafiły. Program zmienia tylko własne zapisy, a pliki zostają 
 
 ## Import z aparatu
 
-Przycisk **Importuj** w nagłówku biblioteki, a potem **Z aparatu**, pobiera zdjęcia z aparatu Fujifilm bez kabla i bez wyjmowania karty.
-Markę wybiera się na ekranie połączenia. Na razie działa Fujifilm, sprawdzony na X-S20, a kolejne dojdą na tej samej liście.
-Aparat musi być wcześniej sparowany z Windows przez Bluetooth.
+Przycisk **Importuj** w nagłówku biblioteki, a potem **Z aparatu**, pobiera zdjęcia z aparatu bez kabla i bez wyjmowania karty.
+Markę wybiera się na ekranie połączenia. Działają Fujifilm, sprawdzony na X-S20, i Nikon, sprawdzony na Z5II.
 
-1. **Połącz przez Bluetooth** szuka aparatu i przechodzi na jego Wi-Fi. Gdy komputer nie ma kabla, na ten czas
-   znika internet. Aparat może poprosić o zgodę na swoim ekranie.
-2. Na liście są tylko JPG-i, od najnowszych. Filtry to **Nowe**, **Wszystkie** i **Brakuje RAW**.
+**Fujifilm.** Aparat musi być wcześniej sparowany z Windows przez Bluetooth. **Połącz przez Bluetooth** szuka aparatu
+i przechodzi na jego Wi-Fi. Gdy komputer nie ma kabla, na ten czas znika internet. Aparat może poprosić o zgodę na swoim ekranie.
+
+**Nikon** (w wydaniach po 0.15.0) ma dwie drogi:
+
+- **Domowa sieć**: w aparacie **Menu sieciowe**, **Połącz z komputerem**, i ta sama sieć, w której jest komputer.
+  Internet działa cały czas. Za pierwszym razem aparat i program pokażą kod. Gdy jest taki sam, potwierdza się go w programie.
+  Aparat podaje w tej sieci tylko numery zdjęć, więc początek nazwy, na przykład `DSC` albo `NIK`, wpisuje się w programie.
+- **Wi-Fi aparatu**: w aparacie **Połącz z urz. intelig.**, **Połączenie Wi-Fi**. Sieć wybiera się z listy, a hasło przepisuje
+  z ekranu. Na czas pobierania internet może nie działać. Aparat podaje pełne nazwy, a program zapamiętuje ich początek.
+
+Zdjęcia z obu kart są na jednej liście. JPG i RAW łączą się w parę także wtedy, gdy leżą na osobnych kartach, a kopia tego
+samego zdjęcia z drugiej karty jest pomijana. Filmy też.
+
+Dalej jest tak samo dla obu marek:
+
+1. Na liście są tylko JPG-i, od najnowszych. Filtry to **Nowe**, **Wszystkie** i **Brakuje RAW**.
    Zdjęcia, które masz już w bibliotece albo wcześniej usunąłeś, są podpisane.
-3. Format jest jeden dla całej kolejki: **JPG**, **RAW** albo **JPG + RAW**. Pliki trafiają do nowej sesji
+2. Format jest jeden dla całej kolejki: **JPG**, **RAW** albo **JPG + RAW**. Pliki trafiają do nowej sesji
    albo do istniejącej. Przy obu formatach najpierw idą JPG-i.
-4. **Brakuje RAW** dogrywa RAW-y do zdjęć, które zostały po selekcji. Każdy trafia do sesji swojego JPG.
+3. **Brakuje RAW** dogrywa RAW-y do zdjęć, które zostały po selekcji. Każdy trafia do sesji swojego JPG.
 
 - Nic nie jest nadpisywane, a z aparatu nic nie jest kasowane.
 - Przerwane pobieranie można dokończyć, dopóki program jest otwarty. Pobierze tylko brakujące pliki.
 - Po pobraniu całej kolejki program rozłącza aparat i wraca do poprzedniej sieci Wi-Fi.
-- Nazwa sieci aparatu, jej hasło i adresy nie są nigdzie zapisywane.
+- Nazwę i hasło Wi-Fi Nikona program zapamiętuje po udanym połączeniu, zaszyfrowane przez Windows (DPAPI). Odczyta je tylko
+  to samo konto na tym samym komputerze, a **Zapomnij** na ekranie połączenia je usuwa. Dla Fujifilm nic nie jest zapisywane.
 
 ## Zdjęcia z telefonu
 
@@ -662,6 +677,20 @@ Wydanie nowej wersji:
 Repozytorium z wydaniami wskazuje `REPO` w `app/src/update.rs`. Musi być publiczne.
 
 Przy pierwszym uruchomieniu nowej wersji okienko **Co nowego** krótko pokazuje zmiany. Te same opisy są w [upgrades.md](upgrades.md).
+
+## Wersja ze Sklepu Microsoft
+
+Ten sam program w paczce MSIX. Różni się trzema rzeczami:
+
+- Aktualizuje go Sklep, więc własne sprawdzanie nowej wersji jest wyłączone.
+- Dane ma we własnym folderze: `%LOCALAPPDATA%\Packages\<nazwa paczki>\LocalState\dane`. Przy pierwszym uruchomieniu kopiuje tam
+  oznaczenia i ustawienia wersji z GitHuba. Potem każda wersja zapisuje już tylko swoje, więc lepiej używać jednej.
+- Odinstalowanie usuwa te dane. **Zapisz kopię** w ustawieniach pozwala je zachować. Zdjęć to nie dotyczy.
+
+Paczkę tworzy `store/pack.cjs` (potrzebny jest Windows SDK), a teksty do Sklepu są w [store/opis.md](store/opis.md). Sklep nie przyjmuje numeru
+zaczynającego się od zera, dlatego pierwszą wersją będzie tam 1.0.0.
+
+Co program robi z danymi, opisuje [polityka prywatności](privacy.md).
 
 ## Praca z Claude Code (dla programisty)
 

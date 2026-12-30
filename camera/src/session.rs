@@ -1,6 +1,9 @@
 //! Rozmowa z aparatem po TCP: otwarcie sesji, lista plików, miniatury i pobieranie kawałkami.
+use crate::talk::{Photo, Talk};
 use crate::{CLIENT, Fault, Result};
+use std::collections::HashSet;
 use std::io::{self, Read, Write};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
@@ -95,18 +98,20 @@ pub struct Session {
     pub handles: Vec<u32>,
     /// Ile razy wznowiono połączenie.
     pub reconnects: usize,
+    /// Numery RAW i to, po której stronie numeru JPG leżą.
+    pairs: (HashSet<u32>, Option<i32>),
 }
 
-fn u16_at(b: &[u8], at: usize) -> Option<u16> {
+pub(crate) fn u16_at(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
 }
-fn u32_at(b: &[u8], at: usize) -> Option<u32> {
+pub(crate) fn u32_at(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
-fn words(v: &[u32]) -> Vec<u8> {
+pub(crate) fn words(v: &[u32]) -> Vec<u8> {
     v.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
-fn lost(e: io::Error) -> Fault {
+pub(crate) fn lost(e: io::Error) -> Fault {
     Fault::Lost(match e.kind() {
         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => "aparat przestał odpowiadać".into(),
         io::ErrorKind::UnexpectedEof => "aparat zamknął połączenie".into(),
@@ -115,7 +120,7 @@ fn lost(e: io::Error) -> Fault {
 }
 
 /// Napis PTP: liczba znaków z zerem na końcu, potem UTF-16. Zwraca też, gdzie się kończy.
-fn text(b: &[u8], at: usize) -> Option<(String, usize)> {
+pub(crate) fn text(b: &[u8], at: usize) -> Option<(String, usize)> {
     let n = *b.get(at)? as usize;
     let end = at + 1 + n * 2;
     let units: Vec<u16> = b.get(at + 1..end)?.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
@@ -129,7 +134,7 @@ fn safe(name: &str) -> bool {
 }
 
 /// Opis pliku (ObjectInfo). `None`, gdy to folder albo coś bez zwykłej nazwy.
-fn item(handle: u32, b: &[u8]) -> Option<Item> {
+pub(crate) fn item(handle: u32, b: &[u8]) -> Option<Item> {
     let (name, at) = text(b, 52)?;
     if !safe(&name) {
         return None;
@@ -140,7 +145,7 @@ fn item(handle: u32, b: &[u8]) -> Option<Item> {
         handle,
         kind: match ext.as_str() {
             "jpg" | "jpeg" => Kind::Jpg,
-            "raf" => Kind::Raw,
+            "raf" | "nef" => Kind::Raw,
             _ => Kind::Other,
         },
         name,
@@ -150,7 +155,7 @@ fn item(handle: u32, b: &[u8]) -> Option<Item> {
 }
 
 /// Liczba i tyle samo identyfikatorów.
-fn list(b: &[u8]) -> Result<Vec<u32>> {
+pub(crate) fn list(b: &[u8]) -> Result<Vec<u32>> {
     if b.is_empty() {
         return Ok(vec![]);
     }
@@ -180,6 +185,7 @@ impl Session {
             raw: false,
             handles: vec![],
             reconnects: 0,
+            pairs: Default::default(),
         };
         let mut broke = None;
         for tries in 1.. {
@@ -510,6 +516,77 @@ impl Session {
                 let _ = l.write_all(&words(&[8, u32::MAX]));
             }
         }
+    }
+}
+
+/// Po której stronie numeru JPG leży numer jego RAW. W X-S20 to o jeden mniej.
+fn raw_side(s: &mut Session, raws: &HashSet<u32>) -> Result<Option<i32>> {
+    for h in s.handles.iter().copied().take(40).collect::<Vec<_>>() {
+        for side in [-1, 1] {
+            let r = h.wrapping_add_signed(side);
+            if raws.contains(&r)
+                && let (Some(a), Some(b)) = (s.info(h)?, s.info(r)?)
+                && b.kind == Kind::Raw
+                && stem(&a.name).eq_ignore_ascii_case(&stem(&b.name))
+            {
+                return Ok(Some(side));
+            }
+        }
+    }
+    Ok(None)
+}
+fn stem(name: &str) -> String {
+    Path::new(name).file_stem().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+impl Talk for Session {
+    fn list(&mut self) -> Result<Vec<u32>> {
+        // mniejsze kawałki idą tak samo szybko, a postęp jest płynny i przerwać można od razu
+        self.step = self.step.min(STEP);
+        let raws: HashSet<u32> = self.raws()?.into_iter().collect();
+        let side = raw_side(self, &raws)?;
+        (self.log)(&format!("JPG na karcie: {}, RAW: {}, numer RAW względem JPG: {side:?}", self.handles.len(), raws.len()));
+        self.pairs = (raws, side);
+        Ok(self.handles.clone())
+    }
+    fn photo(&mut self, handle: u32) -> Result<Option<Photo>> {
+        let (raws, side) = &self.pairs;
+        let raw = side.map(|d| handle.wrapping_add_signed(d)).filter(|r| raws.contains(r));
+        Ok(self.info(handle)?.filter(|x| x.kind == Kind::Jpg).map(|x| Photo {
+            handle,
+            raw_name: raw.map(|_| stem(&x.name) + ".RAF"),
+            name: x.name,
+            taken: x.taken,
+            raw,
+        }))
+    }
+    fn small(&mut self, handle: u32) -> Result<Option<Vec<u8>>> {
+        self.transfer(false)?;
+        self.thumb(handle)
+    }
+    fn beat(&mut self) -> Result<()> {
+        self.keep_alive()
+    }
+    fn ready(&mut self) -> Result<()> {
+        self.transfer(true)
+    }
+    fn item(&mut self, handle: u32) -> Result<Option<Item>> {
+        self.info(handle)
+    }
+    fn resume_at(&self, at: u64) -> u64 {
+        self.resume_at(at)
+    }
+    fn fetch(&mut self, item: &Item, from: u64, write: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> Result<()> {
+        self.download(item, from, write)
+    }
+    fn alive(&self) -> bool {
+        self.alive()
+    }
+    fn again(&self) -> usize {
+        self.reconnects
+    }
+    fn end(self: Box<Self>) {
+        self.close();
     }
 }
 

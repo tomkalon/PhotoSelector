@@ -1,6 +1,6 @@
 {
   "root": true,
-  "files": { "includes": ["ui/**/*.js", "ui/**/*.css", "tests/**/*.cjs", "!!target"] },
+  "files": { "includes": ["ui/**/*.js", "ui/**/*.css", "tests/**/*.cjs", "store/*.cjs", "!!target"] },
   "formatter": { "enabled": false },
   "assist": { "enabled": false },
   "linter": {

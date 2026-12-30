@@ -17,6 +17,7 @@ mod preset;
 mod raw;
 mod recipe;
 mod shell;
+mod shop;
 mod sign;
 mod update;
 use photoselector_core::{
@@ -133,7 +134,7 @@ impl App {
             films: Mutex::new(photoselector_core::film::Films::new(store.films())),
             desk: Default::default(),
             ai: Mutex::default(),
-            camera: Default::default(),
+            camera: camera::Camera::new(&store),
             phone: Default::default(),
             store,
             project: Mutex::new(None),
@@ -784,9 +785,18 @@ fn version() -> &'static str {
     update::VERSION
 }
 
+/// Program ze Sklepu Microsoft aktualizuje Sklep.
+#[tauri::command(async)]
+fn from_store() -> bool {
+    shop::family().is_some()
+}
+
 /// Numer nowszej wersji na GitHubie albo nic. O braku internetu mówi tylko wtedy, gdy ktoś sam o to zapytał.
 #[tauri::command(async)]
 fn check_update(asked: Option<bool>, app: Shared) -> Result<Option<String>, String> {
+    if from_store() {
+        return Ok(None);
+    }
     let r = match update::check() {
         Ok(r) => r,
         Err(e) => {
@@ -943,12 +953,22 @@ fn main() {
     let window = tauri::Builder::default()
         .setup(|t| {
             let start = || -> Result<(), Box<dyn std::error::Error>> {
-                let dir = std::env::var_os("PHOTOSELECTOR_DATA").map(PathBuf::from).map_or_else(|| t.path().app_local_data_dir(), Ok)?;
+                let own = std::env::var_os("PHOTOSELECTOR_DATA").map(PathBuf::from);
+                let old = t.path().app_local_data_dir()?;
+                let store = shop::family().filter(|_| own.is_none()).and_then(|f| shop::home(&old, &f));
+                let moved = store
+                    .as_ref()
+                    .map_or(Ok(false), |new| shop::bring(&old, new))
+                    .map_err(|e| format!("Nie udało się przejąć oznaczeń z poprzedniej wersji programu. Zamknij ją i otwórz program jeszcze raz.\n\n{e}"))?;
+                let dir = own.or_else(|| store.clone()).unwrap_or_else(|| old.clone());
                 let crashed = log::start(dir.join("logs"));
                 let session = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
-                let app = Arc::new(App::new(Store::new(dir)?, session, crashed)?);
+                let app = Arc::new(App::new(Store::new(dir.clone())?, session, crashed)?);
                 t.manage(app.clone());
                 std::thread::spawn(move || {
+                    if moved {
+                        log::write("SKLEP", &format!("przejęto dane poprzedniej wersji i {} plików pamięci podręcznej", shop::link_cache(&old, &dir)));
+                    }
                     let n = app.store.tidy();
                     if n > 0 {
                         log::write("PAMIĘĆ", &format!("usunięto {n} niepotrzebnych plików pamięci podręcznej"));
@@ -956,7 +976,11 @@ fn main() {
                 });
                 // okno dopiero teraz (`create: false` w konfiguracji), żeby jego błąd trafił do dziennika
                 for w in &t.config().app.windows {
-                    tauri::WebviewWindowBuilder::from_config(t.handle(), w)?.build()?;
+                    let mut w = tauri::WebviewWindowBuilder::from_config(t.handle(), w)?;
+                    if let Some(dir) = &store {
+                        w = w.data_directory(dir.clone());
+                    }
+                    w.build()?;
                 }
                 Ok(())
             };
@@ -1115,6 +1139,7 @@ fn main() {
             color::lut_undo,
             fullscreen,
             version,
+            from_store,
             check_update,
             install_update,
             release_page,
@@ -1155,6 +1180,8 @@ fn main() {
             camera::camera_makes,
             camera::camera_connect,
             camera::camera_choose,
+            camera::camera_answer,
+            camera::camera_forget,
             camera::camera_leave,
             camera::camera_halt,
             camera::camera_resume,

@@ -1,16 +1,17 @@
 'use strict';
 /* Import z aparatu: połączenie, wybór zdjęć i pobieranie. Stan trzyma w `IM`, a listy sesji i folderów bierze z biblioteki. Zdjęcia z telefonu są w phone.js. */
-Object.assign(ICONS, { blue: 'M7 7.500l10 9-5 4.500V3l5 4.500-10 9' });
+Object.assign(ICONS, { blue: 'M7 7.500l10 9-5 4.500V3l5 4.500-10 9', air: 'M4 10a11.500 11.500 0 0 1 16 0M7 13.300a7.200 7.200 0 0 1 10 0M9.900 16.500a3 3 0 0 1 4.200 0M12 19.500v.010' });
 
-const IM = { open: false, from: 'cam', screen: 'connect', phase: 'off', name: '', cams: [], error: null, link: 0, total: 0, seen: 0, photos: [], by: new Map(), ready: new Set(), queue: null, trip: null, gone: new Map(),
+const IM = { open: false, from: 'cam', screen: 'connect', phase: 'off', name: '', cams: [], code: null, error: null, link: 0, known: 0, way: null, prefix: 'DSC', saved: false, short: false, detour: false, total: 0, seen: 0, photos: [], by: new Map(), ready: new Set(), queue: null, trip: null, gone: new Map(),
   fresh: true, place: null, target: null, wrong: '', checks: 0, see: 'new', fmt: 'jpg', sets: { list: new Set(), raw: new Set() }, auto: { list: false, raw: true }, last: null, menu: false, sending: false,
   makes: [], make: null, source: null, library: new Map(), sizes: [16e6, 28e6], shown: [], days: [], spots: new Map(), grid: null, nodes: new Map(), polling: false };
-try { IM.make = localStorage.getItem('importMake'); if (localStorage.getItem('importFrom') === 'tel') IM.from = 'tel'; const f = localStorage.getItem('importFormat'); if (['jpg', 'raw', 'both'].includes(f)) IM.fmt = f; } catch { /* zostaje JPG */ }
+try { IM.make = localStorage.getItem('importMake'); IM.way = localStorage.getItem('importWay'); IM.prefix = localStorage.getItem('importPrefix') ?? IM.prefix; if (localStorage.getItem('importFrom') === 'tel') IM.from = 'tel'; const f = localStorage.getItem('importFormat'); if (['jpg', 'raw', 'both'].includes(f)) IM.fmt = f; } catch { /* zostaje JPG */ }
 
 const cam = $('camera'), camAt = name => cam.querySelector(`[data-c="${name}"]`);
 const camGrid = camAt('grid'), camBox = camAt('box');
-const PHASES = ['off', 'search', 'choose', 'bluetooth', 'wifi', 'consent', 'list', 'on', 'closing'];
-const joining = () => ['search', 'choose', 'bluetooth', 'wifi', 'consent', 'list'].includes(IM.phase);
+const joining = () => !['off', 'on', 'closing'].includes(IM.phase);
+/** Program czeka na coś, co trzeba zrobić na ekranie połączenia. */
+const asking = () => ['choose', 'network', 'password', 'pair'].includes(IM.phase);
 const going = () => IM.queue?.run === 'going';
 const filesWord = n => pl(n, 'plik', 'pliki', 'plików');
 const stemOf = name => name.replace(/\.[^.]*$/, '').toLowerCase();
@@ -50,16 +51,25 @@ const SEE = { new: ['Nowe', p => !p.have && !p.gone], all: ['Wszystkie', () => t
 function absorb(a) {
   const before = IM.queue, was = IM.phase;
   if (a.link !== IM.link) {
-    Object.assign(IM, { link: a.link, photos: [], by: new Map(), ready: new Set(), last: null, sets: { list: new Set(), raw: new Set() }, auto: { list: false, raw: true } });
+    Object.assign(IM, { link: a.link, known: 0, photos: [], by: new Map(), ready: new Set(), last: null, sets: { list: new Set(), raw: new Set() }, auto: { list: false, raw: true } });
     IM.gone = new Map();
     for (const [name, time] of a.gone) { if (!IM.gone.has(name)) IM.gone.set(name, []); IM.gone.get(name).push(time); }
     IM.nodes.clear(); camBox.replaceChildren(); camGrid.scrollTop = 0;
   }
-  Object.assign(IM, { phase: a.phase, name: a.name, cams: a.cams, error: a.error, total: a.total, seen: a.seen, queue: a.queue, trip: a.trip });
+  Object.assign(IM, { phase: a.phase, name: a.name, cams: a.cams, code: a.code, saved: a.saved, error: a.error, total: a.total, seen: a.seen, queue: a.queue, trip: a.trip });
   const fresh = readLibrary();
-  for (const p of a.photos) { p.time = secondsOf(p.taken); IM.photos.push(p); IM.by.set(p.handle, p); if (!fresh) place(p); }
+  IM.known += a.photos.length;
+  for (const x of a.photos) {
+    // to samo zdjęcie drugi raz: znalazł się jego RAW, na przykład na drugiej karcie
+    const old = IM.by.get(x.handle), p = old ? Object.assign(old, x) : x;
+    if (!old) { p.time = secondsOf(p.taken); IM.photos.push(p); IM.by.set(p.handle, p); }
+    if (!fresh) place(p);
+  }
+  if (a.photos.length && !camWay()?.names) camLearn(IM.photos[0].name);
   if (fresh) IM.photos.forEach(place);
   a.ready.forEach(h => IM.ready.add(h));
+  // dokańczanie kolejki może znów zapytać o sieć albo hasło
+  if (IM.screen === 'load' && asking() && !byPhone()) { IM.screen = 'connect'; IM.detour = true; } else if (IM.detour && !asking()) { IM.detour = false; if (IM.screen === 'connect' && IM.queue) IM.screen = 'load'; }
   if (IM.screen === 'pick' && IM.phase !== 'on') { IM.screen = 'connect'; IM.menu = false; }
   if (was !== 'off' && IM.phase === 'off' && IM.error && !IM.open && !before) camNote(IM.error);
   if (was !== 'off' && IM.phase === 'off' && IM.open && byPhone()) telStart().catch(showError);
@@ -80,7 +90,7 @@ function camNote(text) { S.note = text; note(); }
 /** Widoczne zdjęcia bez miniatury. O resztę nie prosimy, bo aparat oddaje je po kolei. */
 const camWant = () => !IM.open ? [] : IM.screen === 'pick' ? [...IM.nodes].filter(([k]) => typeof k === 'number' && !IM.ready.has(k)).map(x => x[0]).sort((a, b) => b - a).slice(0, 150) : IM.screen === 'load' ? (IM.queue?.tape ?? []).map(t => t[2]).filter(h => !IM.ready.has(h)) : [];
 /** Jedno pytanie o stan naraz, żeby żadne zdjęcie nie doszło dwa razy. */
-const camAsk = () => IM.asking = (IM.asking ?? Promise.resolve()).catch(() => {}).then(async () => absorb(await invoke('camera', { link: IM.link, from: IM.photos.length, want: camWant(), open: IM.open })));
+const camAsk = () => IM.asking = (IM.asking ?? Promise.resolve()).catch(() => {}).then(async () => absorb(await invoke('camera', { link: IM.link, from: IM.known, want: camWant(), open: IM.open })));
 async function camPull() {
   if (IM.polling) return;
   IM.polling = true;
@@ -139,6 +149,13 @@ function camDest() {
 /* Ekran połączenia i pobierania */
 const camButton = (a, label, main, ic = '', after = '') => `<button class="${main ? 'main' : 'bar solo'}" data-cam="${a}">${ic ? icon(ic) : ''}${label}${after ? icon(after) : ''}</button>`;
 const camMake = () => IM.makes.find(m => m.id === IM.make && m.ready) ?? IM.makes.find(m => m.ready);
+const camWay = () => camMake()?.ways.find(w => w.id === IM.way) ?? camMake()?.ways[0];
+const camKeep = (key, value) => { try { localStorage.setItem(key, value); } catch { /* bez zapisu działa do zamknięcia */ } };
+/** Początek nazwy z aparatu, który podaje nazwy. Przyda się tam, gdzie ich nie podaje. */
+function camLearn(name) {
+  const m = /^(?:_([A-Z0-9]{3})|([A-Z0-9]{3})_)\d{4}\./i.exec(name), text = (m?.[1] ?? m?.[2])?.toUpperCase();
+  if (text && text !== IM.prefix && camMake()?.ways.some(w => w.names)) camKeep('importPrefix', IM.prefix = text);
+}
 const camConsent = () => camMake()?.consent || 'Jeśli aparat zapyta o połączenie, potwierdź na jego ekranie.';
 /** Lista marek z programu. Te, których jeszcze nie obsługuje, widać, ale nie da się ich wybrać. */
 async function camMakes() {
@@ -147,18 +164,26 @@ async function camMakes() {
   camRender();
 }
 const makeCards = () => `<li><div class="makes" role="group" aria-label="Aparat">${IM.makes.map(m => `<button class="mk" data-cam="make:${m.id}" aria-pressed="${m === camMake()}"${m.ready ? '' : ' disabled'}><b>${esc(m.name)}</b><span>${esc(m.about)}</span></button>`).join('')}</div></li>`;
+/** Drogi do aparatu, gdy marka ma więcej niż jedną, i początek nazw, gdy aparat ich nie podaje. */
+const wayRow = w => (camMake()?.ways.length ?? 0) < 2 ? '' : `<li class="wayrow"><div class="lseg" role="group" aria-label="Sposób połączenia">${camMake().ways.map(x => `<button data-cam="way:${x.id}" aria-pressed="${x === w}">${esc(x.name)}</button>`).join('')}</div>${w.names ? '<label class="pre" title="Początek nazw zdjęć, taki jak w aparacie. W tej sieci aparat nie podaje nazw, tylko numery."><em>Nazwy</em><input id="camPre" maxlength="3" autocomplete="off" spellcheck="false" aria-label="Początek nazw zdjęć"><em>_0001.JPG</em></label>' : w.locked && IM.saved ? '<span class="kept"><em>Hasło zapamiętane</em><button class="link" data-cam="forget">Zapomnij</button></span>' : ''}</li>`;
+const netList = () => `<div class="pickl nets" role="group" aria-label="Sieci w zasięgu">${IM.cams.map((n, i) => `<button data-cam="choose:${i}">${icon('air')}<span>${esc(n)}</span></button>`).join('')}</div>`;
 function connectScreen() {
-  const at = { search: 1, choose: 1, bluetooth: 1, wifi: 2, consent: 3, list: 4, on: 5 }[IM.phase] ?? 0, fresh = IM.photos.filter(SEE.new[1]).length;
-  const eye = { off: IM.error ? 'Nie połączono' : 'Import zdjęć', search: 'Szukam aparatu', choose: 'Znaleziono kilka aparatów', bluetooth: 'Łączenie przez Bluetooth', wifi: 'Przechodzę na Wi-Fi aparatu', consent: 'Czekam na zgodę aparatu', list: 'Wczytuję listę zdjęć', on: 'Połączono', closing: 'Rozłączam' }[IM.phase];
-  const lead = { off: because(IM.error) || `${camMake()?.before ?? 'Włącz aparat.'} Na czas pobierania komputer przejdzie na Wi-Fi aparatu, więc internet może nie działać. Potem wróci do Twojej sieci.`,
-    choose: 'Wybierz, z którym się połączyć.', consent: camConsent(), closing: 'Komputer wraca do Twojej sieci Wi-Fi.',
-    on: `${photosWord(IM.total)} na karcie.${IM.seen < IM.total ? ' Wczytuję ich opisy, a wybierać możesz już teraz.' : ` Nowe: ${fresh}.`}` }[IM.phase] ?? 'To chwilę potrwa. Możesz już wybrać, dokąd zapisać zdjęcia.';
-  const steps = IM.phase === 'closing' ? '' : IM.phase === 'off' ? makeCards() : ['Bluetooth', 'Wi-Fi aparatu', 'Zgoda aparatu', 'Lista zdjęć'].map((name, i) => `<li class="${at > i + 1 ? 'ok' : at === i + 1 ? 'now' : ''}"><span>${at > i + 1 ? icon('keep') : i + 1}</span>${name}</li>`).join('');
-  const acts = IM.phase === 'off' ? camButton('connect', IM.error ? 'Spróbuj jeszcze raz' : 'Połącz przez Bluetooth', true, 'blue')
+  const way = camWay(), parts = way?.steps ?? [], at = IM.phase === 'on' ? 99 : parts.findIndex(s => s.during.includes(IM.phase)) + 1, nets = parts[0]?.during.includes('network'), fresh = IM.photos.filter(SEE.new[1]).length;
+  const eye = { off: IM.error ? 'Nie połączono' : 'Import zdjęć', search: nets ? 'Szukam sieci' : 'Szukam aparatu', network: 'Sieci w zasięgu', password: 'Hasło do sieci aparatu', join: 'Łączę się z aparatem', pair: 'Parowanie, tylko za pierwszym razem', choose: 'Znaleziono kilka aparatów', bluetooth: 'Łączenie przez Bluetooth', wifi: 'Przechodzę na Wi-Fi aparatu', consent: 'Czekam na zgodę aparatu', list: 'Wczytuję listę zdjęć', on: 'Połączono', closing: 'Rozłączam' }[IM.phase];
+  const lead = { off: because(IM.error) || (way?.before ?? 'Włącz aparat.'), network: IM.cams.length ? 'Aparat pokazuje nazwę swojej sieci na ekranie.' : 'Nie widać żadnej sieci. Sprawdź, czy aparat pokazuje swoją nazwę i hasło.',
+    password: IM.short ? 'Hasło ma co najmniej 8 znaków. Przepisz je dokładnie z ekranu aparatu.' : 'Przepisz je z ekranu aparatu. Program zapamięta je zaszyfrowane, tylko na tym komputerze.', pair: 'Czy aparat pokazuje ten sam kod? Po potwierdzeniu wróci do sieci za kilkanaście sekund.',
+    choose: 'Wybierz, z którym się połączyć.', consent: camConsent(), closing: way?.moves ? 'Komputer wraca do Twojej sieci Wi-Fi.' : 'To chwilę potrwa.',
+    on: IM.seen < IM.total ? `Wczytuję opisy: ${IM.seen} z ${IM.total}. Wybierać możesz już teraz.` : `${photosWord(IM.photos.length)} w aparacie. Nowe: ${fresh}.` }[IM.phase] ?? 'To chwilę potrwa. Możesz już wybrać, dokąd zapisać zdjęcia.';
+  const steps = IM.phase === 'closing' ? '' : IM.phase === 'off' ? makeCards() + (way ? wayRow(way) : '') : parts.map(({ name }, i) => `<li class="${at > i + 1 ? 'ok' : at === i + 1 ? 'now' : ''}"><span>${at > i + 1 ? icon('keep') : i + 1}</span>${esc(name)}</li>`).join('');
+  const scan = IM.phase === 'network' && IM.cams.length ? netList() : IM.phase === 'password' ? '<label class="fld pass"><span>Hasło</span><input id="camPass" type="text" maxlength="63" autocomplete="off" spellcheck="false"></label>' : '';
+  const acts = IM.phase === 'off' ? camButton('connect', IM.error ? 'Spróbuj jeszcze raz' : way?.act ?? 'Połącz', true, way?.id === 'bluetooth' ? 'blue' : 'air')
+    : IM.phase === 'network' ? camButton('nets', 'Szukaj jeszcze raz') + camButton('leave', 'Przerwij')
+    : IM.phase === 'password' ? camButton('pass', 'Połącz', true, 'air') + camButton('leave', 'Przerwij')
+    : IM.phase === 'pair' ? camButton('same', 'Kod jest taki sam', true, 'keep') + camButton('leave', 'Przerwij')
     : IM.phase === 'choose' ? IM.cams.map((n, i) => camButton('choose:' + i, esc(n), true)).join('') + camButton('leave', 'Przerwij')
       : IM.phase === 'on' ? camButton('pick', 'Wybierz zdjęcia', true, '', 'next') + camButton('leave', 'Rozłącz')
         : IM.phase === 'closing' ? '' : '<button class="main" disabled>Łączenie…</button>' + camButton('leave', 'Przerwij');
-  return { eye, title: IM.phase !== 'off' && IM.name || (IM.phase === 'off' && !IM.error ? 'Wybierz aparat' : 'Z aparatu'), lead, steps, acts };
+  return { eye, scan, title: IM.phase === 'pair' && IM.code ? IM.code : IM.phase === 'network' ? 'Wybierz sieć aparatu' : IM.phase !== 'off' && IM.name || (IM.phase === 'off' && !IM.error ? 'Wybierz aparat' : 'Z aparatu'), lead, steps, acts };
 }
 /** Zdanie z powodem, zawsze z kropką na końcu. */
 const because = e => e ? e.replace(/([^.!?])$/, '$1.') + ' ' : '';
@@ -208,7 +233,8 @@ function camTape() {
 
 /* Ekran wyboru: kafelki mają stały rozmiar, a w oknie są tylko te, które widać. */
 function camCompute() {
-  IM.shown = IM.photos.filter(SEE[IM.see][1]);
+  // przy dwóch kartach numery plików nie mówią, co jest nowsze
+  IM.shown = IM.photos.filter(SEE[IM.see][1]).sort((a, b) => (b.time ?? 0) - (a.time ?? 0));
   const set = picks();
   if (IM.auto[autoKey()]) IM.shown.forEach(p => set.add(p.handle));
   IM.chosen = IM.shown.filter(p => set.has(p.handle));
@@ -294,7 +320,7 @@ function camRender() {
   const pick = IM.screen === 'pick', s = pick ? null : byPhone() ? telScreen() : IM.screen === 'load' ? loadScreen() : connectScreen(), focus = document.activeElement?.dataset?.cam;
   const cls = IM.screen + (byPhone() ? s.scan ? ' tel' : ' tel plain' : '');
   if (cam.className !== cls) cam.className = cls;
-  put(camAt('brand'), `<button class="bar round" data-cam="back" aria-label="Wróć" title="${pick ? 'Wróć' : (byPhone() ? receiving() : going()) ? 'Wróć do biblioteki, pobieranie trwa dalej' : 'Wróć do biblioteki'}">${icon('back')}</button>${pick ? `<div><b>${esc(IM.name)}</b><span><i></i>${IM.seen < IM.total ? `Wczytano ${IM.seen} z ${IM.total}` : `Połączono, ${photosWord(IM.total)}`}</span></div>` : '<b>Import zdjęć</b>'}`);
+  put(camAt('brand'), `<button class="bar round" data-cam="back" aria-label="Wróć" title="${pick ? 'Wróć' : (byPhone() ? receiving() : going()) ? 'Wróć do biblioteki, pobieranie trwa dalej' : 'Wróć do biblioteki'}">${icon('back')}</button>${pick ? `<div><b>${esc(IM.name)}</b><span><i></i>${IM.seen < IM.total ? `Wczytano ${IM.seen} z ${IM.total}` : `Połączono, ${photosWord(IM.photos.length)}`}</span></div>` : '<b>Import zdjęć</b>'}`);
   camAt('grid').hidden = !pick; camAt('dock').hidden = !pick; camAt('also').hidden = !s?.also; camAt('right').hidden = !pick; camAt('shade').hidden = !(pick && IM.menu);
   camAt('bg').hidden = pick; cam.querySelector('.cstage').hidden = pick;
   if (pick) pickScreen(); else {
@@ -302,6 +328,9 @@ function camRender() {
     camAt('see').setAttribute('aria-label', 'Skąd');
     put(camAt('see'), [['cam', 'Z aparatu', 'cam'], ['tel', 'Z telefonu', 'phone']].map(([k, t, i]) => `<button class="h" data-cam="from:${k}" aria-pressed="${IM.from === k}">${icon(i)}${t}</button>`).join(''));
     for (const k of ['eye', 'title', 'lead', 'scan', 'steps', 'acts', 'also']) put(camAt(k), k === 'title' || k === 'lead' ? esc(s[k]) : s[k] ?? '');
+    const pre = $('camPre'), pass = $('camPass');
+    if (pre && !pre.dataset.set) { pre.dataset.set = '1'; pre.value = IM.prefix; }
+    if (pass && !pass.dataset.set) { pass.dataset.set = '1'; IM.short = false; pass.focus({ preventScroll: true }); }
     camRows(s.rows ?? []);
     camCurtain();
   }
@@ -345,14 +374,19 @@ function camFlip(list) {
 }
 const CAM = {
   back: () => { if (IM.screen === 'pick') { IM.screen = 'connect'; IM.menu = false; } else camClose(); },
-  connect: () => { IM.error = null; return camDo('camera_connect', { make: camMake()?.id ?? '' }); },
-  make: id => { IM.make = id; try { localStorage.setItem('importMake', id); } catch { /* bez zapisu działa do zamknięcia */ } },
+  connect: () => { IM.error = null; return camDo('camera_connect', { route: { make: camMake()?.id ?? '', way: camWay()?.id ?? '', prefix: IM.prefix } }); },
+  make: id => { IM.make = id; IM.error = null; camKeep('importMake', id); },
+  way: id => { IM.way = id; IM.error = null; camKeep('importWay', id); },
+  nets: () => camDo('camera_choose', { which: null }),
+  pass: () => { const text = $('camPass').value.trim(); IM.short = text.length < 8; if (!IM.short) return camDo('camera_answer', { text }); },
+  forget: () => camDo('camera_forget'),
+  same: () => camDo('camera_answer', { text: '' }),
   choose: n => camDo('camera_choose', { which: +n }),
   leave: () => { IM.menu = false; return camDo('camera_leave'); },
   pick: () => { IM.screen = 'pick'; camGrid.focus({ preventScroll: true }); },
   again: () => { IM.screen = 'connect'; },
   see: k => { IM.see = k; IM.menu = false; IM.last = null; camGrid.scrollTop = 0; },
-  fmt: k => { IM.fmt = k; try { localStorage.setItem('importFormat', k); } catch { /* bez zapisu działa do zamknięcia */ } },
+  fmt: k => { IM.fmt = k; camKeep('importFormat', k); },
   day: t => { camFlip(IM.days.find(d => d.title === t).list); },
   // przy wczytywaniu listy „wszystkie” obejmuje też te, które dopiero przyjdą
   flip: () => { IM.auto[autoKey()] = camFlip(IM.shown) && IM.seen < IM.total; },
@@ -393,6 +427,7 @@ cam.addEventListener('click', e => {
   camAct(i < 0 ? b.dataset.cam : b.dataset.cam.slice(0, i), i < 0 ? '' : b.dataset.cam.slice(i + 1), e);
 });
 $('camName').addEventListener('input', () => { IM.named = true; camCheck(); camRender(); });
+cam.addEventListener('input', e => { if (e.target.id === 'camPre') camKeep('importPrefix', IM.prefix = e.target.value.trim().toUpperCase()); });
 cam.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.classList.add('bad'); }, true);
 let camDrawing = 0;
 camGrid.addEventListener('scroll', () => { camDrawing ||= requestAnimationFrame(() => { camDrawing = 0; camFill(); }); });
@@ -406,6 +441,7 @@ function camKey(e) {
     if (IM.menu) { IM.menu = false; return camRender(); }
     return camAct('back', '', e);
   }
+  if (k === 'enter' && (e.target.id === 'camPass' || e.target.id === 'camPre')) { e.preventDefault(); return camAct(e.target.id === 'camPass' ? 'pass' : 'connect', '', e); }
   if (e.target.tagName === 'INPUT' || !pick || IM.menu || e.altKey || e.metaKey) return;
   if (e.ctrlKey) { if (k === 'a' && IM.shown.length) { e.preventDefault(); IM.auto[autoKey()] = IM.seen < IM.total; IM.shown.forEach(p => picks().add(p.handle)); camRender(); } return; }
   const step = { arrowleft: -1, arrowright: 1, arrowup: -IM.grid?.n, arrowdown: IM.grid?.n }[k];

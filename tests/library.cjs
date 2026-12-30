@@ -92,10 +92,21 @@ function fake({ kind }) {
       }
       case 'transfer_undo': window.back(); rev++; job = { ...job, undo: true, ended: true, can_undo: false }; return;
       case 'transfer_close': job = null; return;
-      case 'camera': { K.want = args.want; const from = args.link === K.link ? args.from : 0; return JSON.parse(JSON.stringify({ phase: K.phase, name: K.name, cams: K.cams, error: K.error, link: K.link, total: K.link ? card.length : 0, seen: K.seen, photos: card.slice(from, K.seen), ready: args.want, queue: K.queue && queueView(), trip: K.trip, gone: args.link === K.link ? [] : K.gone })); }
-      case 'camera_makes': return [{ id: 'fujifilm', name: 'Fujifilm', about: 'Sprawdzony X-S20, inne modele do wypróbowania', ready: true, before: 'Włącz aparat i zamknij aplikację Fujifilm na telefonie.', consent: 'Jeśli aparat zapyta o połączenie, potwierdź przyciskiem MENU/OK.' }, { id: 'nikon', name: 'Nikon', about: 'Jeszcze nieobsługiwany', ready: false, before: '', consent: '' }];
-      case 'camera_connect': if (args.make !== 'fujifilm') throw 'Ten aparat nie jest jeszcze obsługiwany'; if (K.phase !== 'off') throw 'Połączenie z aparatem już trwa'; K.phase = 'search'; K.error = null; return;
-      case 'camera_choose': K.name = K.cams[args.which]; K.phase = 'bluetooth'; return;
+      case 'camera': { K.want = args.want; const from = args.link === K.link ? args.from : 0; return JSON.parse(JSON.stringify({ phase: K.phase, name: K.name, cams: K.cams, code: K.code ?? null, saved: !!K.saved, error: K.error, link: K.link, total: K.link ? card.length : 0, seen: K.seen, photos: card.slice(from, K.seen), ready: args.want, queue: K.queue && queueView(), trip: K.trip, gone: args.link === K.link ? [] : K.gone })); }
+      case 'camera_makes': {
+        const step = (name, ...during) => ({ name, during });
+        return [
+          { id: 'fujifilm', name: 'Fujifilm', about: 'Sprawdzony X-S20, inne modele do wypróbowania', ready: true, consent: 'Jeśli aparat zapyta o połączenie, potwierdź przyciskiem MENU/OK.', ways: [
+            { id: 'bluetooth', name: 'Bluetooth i Wi-Fi', before: 'Włącz aparat i zamknij aplikację Fujifilm na telefonie. Na czas pobierania komputer przejdzie na Wi-Fi aparatu, więc internet może nie działać. Potem wróci do Twojej sieci.', act: 'Połącz przez Bluetooth', names: false, locked: false, moves: true, steps: [step('Bluetooth', 'search', 'choose', 'bluetooth'), step('Wi-Fi aparatu', 'wifi'), step('Zgoda aparatu', 'consent'), step('Lista zdjęć', 'list')] }] },
+          { id: 'nikon', name: 'Nikon', about: 'Sprawdzony Z5II, inne modele do wypróbowania', ready: true, consent: 'Jeśli aparat o coś zapyta, potwierdź przyciskiem OK.', ways: [
+            { id: 'home', name: 'Domowa sieć', before: 'W aparacie: Menu sieciowe, Połącz z komputerem. Wybierz tę samą sieć, w której jest komputer, najlepiej 5 GHz. Internet działa cały czas.', act: 'Znajdź aparat', names: true, locked: false, moves: false, steps: [step('Szukanie', 'search', 'choose'), step('Połączenie', 'join', 'pair'), step('Lista zdjęć', 'list')] },
+            { id: 'direct', name: 'Wi-Fi aparatu', before: 'W aparacie: Menu sieciowe, Połącz z urz. intelig., Połączenie Wi-Fi. Na czas pobierania internet może nie działać, a potem komputer wróci do Twojej sieci.', act: 'Pokaż sieci', names: false, locked: true, moves: true, steps: [step('Sieć aparatu', 'search', 'network', 'password'), step('Połączenie', 'wifi'), step('Lista zdjęć', 'list')] }] },
+          { id: 'canon', name: 'Canon', about: 'Jeszcze nieobsługiwany', ready: false, consent: '', ways: [] }];
+      }
+      case 'camera_connect': if (!['fujifilm bluetooth', 'nikon home', 'nikon direct'].includes(args.route.make + ' ' + args.route.way)) throw 'Ten aparat nie jest jeszcze obsługiwany'; if (K.phase !== 'off') throw 'Połączenie z aparatem już trwa'; K.phase = 'search'; K.error = null; return;
+      case 'camera_choose': if (args.which == null) { K.phase = 'search'; return; } K.name = K.cams[args.which]; K.phase = K.phase === 'network' ? 'password' : 'bluetooth'; return;
+      case 'camera_forget': K.saved = false; return;
+      case 'camera_answer': K.phase = K.phase === 'pair' ? 'join' : 'wifi'; return;
       case 'camera_leave': K.phase = 'off'; if (K.queue?.run === 'going') K.queue.run = 'halted'; return;
       case 'camera_halt': K.queue.run = 'halted'; return;
       case 'camera_resume': K.queue.run = 'going'; K.queue.error = null; if (K.phase === 'off') K.phase = 'search'; return;
@@ -797,8 +808,9 @@ async function camera(browser) {
   assert.ok(await page.locator('#library').isHidden());
   assert.ok((await page.inputValue('#camName')).length > 8);
   // marki podaje program: obsługiwana jest wybrana, a następna tylko widoczna
-  await page.waitForSelector(c('make:nikon'));
-  assert.deepEqual(await page.locator('#camera .mk').evaluateAll(l => l.map(b => [b.getAttribute('aria-pressed'), b.disabled])), [['true', false], ['false', true]]);
+  await page.waitForSelector(c('make:canon'));
+  assert.deepEqual(await page.locator('#camera .mk').evaluateAll(l => l.map(b => [b.getAttribute('aria-pressed'), b.disabled])), [['true', false], ['false', false], ['false', true]]);
+  assert.equal(await page.locator('#camera .wayrow').count(), 0);
   assert.equal(await text('#camera h1'), 'Wybierz aparat');
   await shot('aparat-1');
   // nazwa, której nie da się użyć, jest wyjaśniona od razu
@@ -920,6 +932,81 @@ async function camera(browser) {
   await fits('wybór'); await shot('aparat-male-2');
   await page.click('#camera .to'); await fits('dokąd'); await shot('aparat-male-3'); await page.keyboard.press('Escape');
   await page.click(c('fetch')); await page.waitForSelector('#camera.load .rw'); await fits('pobieranie'); await shot('aparat-male-4');
+  await t.end();
+}
+/** Nikon: dwie drogi, wybór sieci z listy, hasło, parowanie i RAW znaleziony później. */
+async function nikon(browser) {
+  const t = await start(browser, 'normal'), { page, key, text, at, calls, shot } = t, c = name => `#camera [data-cam="${name}"]`, tick = () => page.waitForTimeout(330);
+  const phase = (p, more = {}) => at(([p, more]) => Object.assign(K, { phase: p }, more), [p, more]).then(tick);
+  const route = async () => (await calls('camera_connect')).at(-1).route;
+  await page.waitForSelector('#library .stage h1');
+  await page.evaluate(() => document.fonts.ready);
+  await page.click(go('camera'));
+  await page.click(c('make:nikon'));
+  // domowa sieć jest pierwsza, a nazwy trzeba tu podać samemu
+  assert.deepEqual(await page.locator('#camera .wayrow button').evaluateAll(l => l.map(b => [b.textContent, b.getAttribute('aria-pressed')])), [['Domowa sieć', 'true'], ['Wi-Fi aparatu', 'false']]);
+  assert.ok((await text('#camera .lead')).includes('Połącz z komputerem') && await text(c('connect')) === 'Znajdź aparat');
+  assert.equal(await page.inputValue('#camPre'), 'DSC');
+  await page.fill('#camPre', 'nik'); await shot('nikon-1');
+  await page.press('#camPre', 'Enter'); await tick();
+  assert.deepEqual(await route(), { make: 'nikon', way: 'home', prefix: 'NIK' });
+  assert.equal(await text('#camera .eye'), 'Szukam aparatu');
+  await phase('pair', { name: 'Nikon, adres 192.168.0.12', code: '1652' });
+  assert.ok(await text('#camera h1') === '1652' && (await text('#camera .lead')).includes('ten sam kod') && await page.locator('#camera .steps .now').textContent() === '2Połączenie');
+  await shot('nikon-2');
+  await page.click(c('same')); await tick(); assert.equal((await calls('camera_answer')).length, 1); assert.equal(await text('#camera .eye'), 'Łączę się z aparatem');
+  await phase('off', { error: 'Nie widać aparatu w tej sieci.' });
+
+  // Wi-Fi aparatu: lista sieci, za krótkie hasło, potem dobre
+  await page.click(c('way:direct')); assert.ok((await text('#camera .lead')).includes('Połącz z urz. intelig.') && await page.locator('#camPre').count() === 0);
+  await page.click(c('connect')); await tick(); assert.equal(await text('#camera .eye'), 'Szukam sieci');
+  await phase('network', { cams: ['Z5_2_7001234', 'Dom', 'Sąsiad <b>', ...Array.from({ length: 9 }, (_, i) => 'Sieć ' + i)] });
+  assert.ok(await page.locator('#camera .nets button').count() === 12 && await page.locator('#camera .nets b').count() === 0);
+  await shot('nikon-3');
+  await page.click(c('nets')); await tick(); assert.equal((await calls('camera_choose')).at(-1).which, null);
+  await phase('network'); await page.click(c('choose:0')); await tick();
+  assert.ok(await at(() => document.activeElement.id === 'camPass'));
+  await page.keyboard.type('krotk'); await key('Enter'); await tick();
+  assert.ok((await text('#camera .lead')).includes('co najmniej 8') && (await calls('camera_answer')).length === 1);
+  await page.keyboard.type('ie12'); await shot('nikon-4');
+  // odświeżanie stanu nie kasuje tego, co ktoś właśnie wpisuje
+  await tick(); assert.equal(await page.inputValue('#camPass'), 'krotkie12');
+  await key('Enter'); await tick();
+  assert.equal((await calls('camera_answer')).at(-1).text, 'krotkie12');
+  assert.equal(await page.locator('#camPass').count(), 0);
+  assert.ok(await at(() => !JSON.stringify(localStorage).includes('krotkie12')));
+
+  // RAW z drugiej karty dochodzi do zdjęcia, które już jest na liście, a kolejność ustala czas
+  await at(() => {
+    const p = (handle, name, taken, raw = null) => ({ handle, name, taken, raw });
+    K.card.splice(0, K.card.length, p(1, 'ZET_0001.JPG', '20261230T100000'), p(2, 'ZET_0002.JPG', '20261230T120000'), p(1, 'ZET_0001.JPG', '20261230T100000', 9));
+  });
+  await phase('on', { link: 1, seen: 2, name: 'Nikon Z5II' });
+  await page.click(c('pick')); await at(() => { K.seen = 3; }); await tick();
+  assert.deepEqual(await at(() => [IM.photos.length, IM.shown.map(p => p.handle), IM.by.get(1).raw, IM.known]), [2, [2, 1], 9, 3]);
+  // aparat podał nazwy, więc program zna już ich początek
+  assert.equal(await at(() => localStorage.getItem('importPrefix')), 'ZET');
+  await page.click(c('flip')); await page.click(c('fmt:raw')); await page.click(c('fetch')); await page.waitForSelector('#camera.load .rw');
+  assert.deepEqual((await calls('camera_fetch')).at(-1).order.items.map(i => [i.handle, i.raw]), [[1, true]]);
+
+  // dokańczanie po zerwaniu może znów zapytać o hasło, a potem wraca do pobierania
+  await at(() => { K.queue.run = 'halted'; K.phase = 'off'; K.error = 'Utracono połączenie'; }); await tick();
+  await page.click(c('resume')); await phase('password');
+  assert.ok(await page.locator('#camPass').isVisible() && await page.locator('#camera.connect').count() === 1);
+  await phase('wifi'); assert.equal(await page.locator('#camera.load').count(), 1);
+
+  // zapamiętane hasło można usunąć
+  await at(() => { K.queue = null; K.error = null; K.saved = true; }); await phase('off');
+  await page.setViewportSize({ width: 900, height: 600 });
+  const fits = async what => { await page.waitForTimeout(120); assert.deepEqual(await at(() => { const top = document.querySelector('#camera .chead').getBoundingClientRect().bottom; return [...document.querySelectorAll('#camera .cstage :is(button,h1,p,input,.lseg)')].filter(e => e.checkVisibility() && !e.closest('.nets')).filter(e => { const r = e.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth || r.top < top - 24 || r.bottom > innerHeight; }).map(e => e.dataset.cam ?? e.tagName + e.textContent); }), [], what); };
+  // bez marki, której i tak nie ma jeszcze w programie
+  await at(() => { IM.makes.pop(); IM.screen = 'connect'; camRender(); });
+  await fits('Wi-Fi aparatu'); await shot('nikon-male-1');
+  await page.click(c('forget')); await tick();
+  assert.ok((await calls('camera_forget')).length === 1 && await page.locator(c('forget')).count() === 0);
+  await page.click(c('way:home')); await fits('domowa sieć'); await shot('nikon-male-2');
+  await page.click(c('connect')); await phase('network'); await fits('sieci'); await shot('nikon-male-3');
+  await phase('password', { name: 'Z5_2_7001234' }); await fits('hasło'); await shot('nikon-male-4');
   await t.end();
 }
 /** Zdjęcia z telefonu: kod, wybór sesji, odbieranie z dwóch telefonów i selekcja w trakcie. */
@@ -1557,7 +1644,7 @@ async function ai(browser) {
 
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
-  const all = { browse, photos, drops, states, moved, small, camera, phone, versions, collage, ai, settings, many }, wanted = process.argv.slice(2);
+  const all = { browse, photos, drops, states, moved, small, camera, nikon, phone, versions, collage, ai, settings, many }, wanted = process.argv.slice(2);
   try {
     const bad = await runParts(Object.entries(all).filter(([n]) => !wanted.length || wanted.includes(n)).map(([n, f]) => [n, () => f(browser)]));
     for (const b of bad) console.error(b.stack.split('\n').filter(l => !/^\s+[[-]|waiting|retrying/.test(l)).slice(0, 14).join('\n') + '\n');

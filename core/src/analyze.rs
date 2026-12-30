@@ -646,6 +646,13 @@ pub fn thumb(path: &Path) -> Result<Vec<u8>, String> {
     encode(&turn(small.into(), l.o).into_rgb8(), l.icc.as_deref(), None, 82, jpeg_encoder::SamplingFactor::F_2_2)
 }
 
+/// Kafelek z podglądu, który przysłał aparat, ustawiony prosto. `None`, gdy podgląd jest uszkodzony.
+pub fn tile(jpg: &[u8], o: u16) -> Option<Vec<u8>> {
+    let (rgb, icc) = decode(jpg).ok()?;
+    let small = shrink_to(&rgb, 480).ok()?.unwrap_or(rgb);
+    encode(&turn(small.into(), o).into_rgb8(), icc.as_deref(), None, 82, jpeg_encoder::SamplingFactor::F_2_2).ok()
+}
+
 /// Tyle początku pliku wystarcza na dane i mały podgląd, które aparat zapisuje przed zdjęciem.
 const HEAD: u64 = 256 * 1024;
 

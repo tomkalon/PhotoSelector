@@ -804,6 +804,7 @@ async function bench(browser) {
         return [{ id, rel: 'A0_kadr.JPG', shot, error: null }];
       }
       if (method === 'version') return window.ver ?? '0.1.0';
+      if (method === 'from_store') return sessionStorage.getItem('shop') === '1';
       if (method === 'check_update') { if (args?.asked && window.offline) throw 'Brak połączenia'; return window.newest ? null : '0.2.0'; }
       if (method === 'install_update') throw new Error('test aktualizacji');
       if (method === 'fullscreen') return args.on;
@@ -1517,8 +1518,25 @@ async function extras(browser) {
   await open();
   await page.waitForFunction(() => document.querySelector('#message').textContent.includes('w wersji 0.1.0'));
   assert.deepEqual(await calls('check_update'), []);
+  await shop(page, { open });
   await news(page, { open, key, text });
   assert.deepEqual(errors, []);
+}
+
+/** Program ze Sklepu Microsoft aktualizuje Sklep, a odinstalowanie zabiera oznaczenia. */
+async function shop(page, { open }) {
+  const shown = () => page.evaluate(() => ['updatesRow', 'checkRow', 'shopNew', 'shopData'].map(id => !$(id).hidden));
+  assert.deepEqual(await shown(), [true, true, false, false]);
+  await page.evaluate(() => { S.updates = true; remember(); sessionStorage.setItem('shop', '1'); });
+  await open(); await page.waitForFunction(() => S.shop);
+  assert.deepEqual(await shown(), [false, false, true, true]);
+  assert.equal(await page.evaluate(() => window.calls.filter(c => c.method === 'check_update').length), 0);
+  assert.ok(await page.locator('#update').isHidden());
+  await page.click('#more');
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: 'target/sklep.png' });
+  await page.click('#more');
+  await page.evaluate(() => { S.updates = false; remember(); sessionStorage.removeItem('shop'); });
+  await open();
 }
 
 /** Okienko „Co nowego”: raz po aktualizacji, nigdy przy pierwszej instalacji. */

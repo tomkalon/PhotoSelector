@@ -1042,7 +1042,7 @@ $('askNo').onclick = () => reply(false);
 $('ask').addEventListener('close', () => { if (!$('ask').open) reply(false); });
 
 /* Kopia danych: plik zapisuje i czyta program, a ustawienia interfejsu dokładamy stąd. */
-const KEPT_KEYS = ['settings', 'library', 'versions', 'patterns', 'signs', 'signsSaid', 'importMake', 'importFormat'];
+const KEPT_KEYS = ['settings', 'library', 'versions', 'patterns', 'signs', 'signsSaid', 'importMake', 'importWay', 'importPrefix', 'importFormat'];
 const settingsNow = () => Object.fromEntries(KEPT_KEYS.map(k => [k, localStorage.getItem(k)]).filter(x => x[1] != null));
 const saved = async () => { while (pending.length) await new Promise(r => setTimeout(r, 50)); };
 async function saveCopy() {
@@ -1276,7 +1276,7 @@ if (S.full) fullscreen(true);
 render();
 /** Sprawdza w tle, czy na GitHubie jest nowsza wersja. Bez internetu nic się nie dzieje. */
 async function checkUpdate() {
-  if (!S.updates) return;
+  if (S.shop || !S.updates) return;
   offer(await invoke('check_update'));
 }
 /** Sprawdzenie na życzenie, więc odpowiedź jest zawsze, także bez internetu. */
@@ -1307,6 +1307,9 @@ async function start() {
   const v = await invoke('version').catch(() => null), old = localStorage.getItem('version');
   S.version = v;
   if (v) { $('version').textContent = `Gemma PhotoSelector ${v}`; localStorage.setItem('version', v); }
+  // program ze Sklepu aktualizuje Sklep, a odinstalowanie zabiera jego dane
+  S.shop = await invoke('from_store').catch(() => false) === true;
+  $('updatesRow').hidden = $('checkRow').hidden = S.shop; $('shopNew').hidden = $('shopData').hidden = !S.shop;
   checkUpdate().catch(e => report('sprawdzanie wersji: ' + e));
   const said = sessionStorage.getItem('note');
   sessionStorage.removeItem('note');

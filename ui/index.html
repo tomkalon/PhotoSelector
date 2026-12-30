@@ -21,11 +21,13 @@
   <label><span>Usuwaj RAW razem z JPG</span><input type="checkbox" id="pairs"></label>
   <label><span>Pokazuj zdjęcia</span><select id="show"><option value="jpg">tylko JPG</option><option value="raw">tylko z RAW</option><option value="all">wszystkie</option></select></label>
   <p class="dim" id="showHelp"></p>
-  <label><span>Sprawdzaj przy starcie, czy jest nowa wersja</span><input type="checkbox" id="updates"></label>
+  <label id="updatesRow"><span>Sprawdzaj przy starcie, czy jest nowa wersja</span><input type="checkbox" id="updates"></label>
   <div id="checkRow"><button id="check" class="soft">Sprawdź aktualizacje</button><span id="checkSaid" class="dim" role="status" hidden></span></div>
+  <p class="dim" id="shopNew" hidden>Nowe wersje instaluje sam Sklep Microsoft.</p>
   <div id="copy">
     <h3>Kopia danych</h3>
     <p class="dim">Ustawienia, oznaczenia, ulubione i lista folderów w jednym pliku. Bez zdjęć.</p>
+    <p class="dim" id="shopData" hidden>Odinstalowanie programu usuwa też te dane, więc najpierw zapisz kopię. Zdjęcia zostają.</p>
     <div class="twin"><button id="copySave" class="soft">Zapisz kopię</button><button id="copyLoad" class="soft">Wczytaj kopię</button></div>
   </div>
   <h3>Skróty klawiszowe</h3>

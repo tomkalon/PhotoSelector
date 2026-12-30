@@ -1,8 +1,9 @@
 //! Cały import na atrapie aparatu: łączenie, lista, miniatury, kolejka, przerwanie i dokończenie.
 mod fake;
 use fake::*;
-use photoselector_camera::import::{Air, Import, Phase, Run, Step, Task, View};
+use photoselector_camera::import::{Air, Desk, Import, Phase, Run, Step, Task, View, fuji};
 use photoselector_camera::session::Dial;
+use photoselector_camera::talk::Talk;
 use photoselector_camera::{Fault, Result};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
@@ -19,9 +20,9 @@ impl Air for Wire {
     fn find(&mut self, _: &AtomicBool) -> Result<Vec<String>> {
         Ok(self.names.iter().map(|n| n.to_string()).collect())
     }
-    fn wake(&mut self, which: usize, _: &Arc<AtomicBool>, _: &dyn Fn(&str)) -> Result<Dial> {
+    fn open(&mut self, which: usize, desk: &Desk) -> Result<Box<dyn Talk>> {
         assert_eq!(self.names[which], "X-S20");
-        if self.dial.is_empty() { Err(Fault::Needs("brak".into())) } else { Ok(self.dial.remove(0)) }
+        if self.dial.is_empty() { Err(Fault::Needs("brak".into())) } else { fuji(self.dial.remove(0), desk) }
     }
     fn back(&mut self, _: u64) -> bool {
         self.home.fetch_add(1, SeqCst);
@@ -84,8 +85,10 @@ fn a_queue_can_be_stopped_and_finished() {
     let (home, news) = connect(&i, &["X-T5", "X-S20"], dial);
     assert!(i.connect(|| -> Wire { unreachable!() }, |_| {}, || {}).is_err());
     assert_eq!(until(&i, "wybór", |v| v.phase == Phase::Choose).cams, ["X-T5", "X-S20"]);
-    i.choose(7);
-    i.choose(1);
+    i.choose(Some(7));
+    i.choose(None);
+    until(&i, "drugi wybór", |v| v.phase == Phase::Choose);
+    i.choose(Some(1));
     let v = until(&i, "lista", |v| v.phase == Phase::On && v.seen == 6);
     assert_eq!((v.total, &*v.name), (6, "X-S20"));
     assert_eq!(

@@ -1,11 +1,12 @@
 //! Cały import: szukanie aparatu, lista zdjęć, miniatury i kolejka pobierania.
 //! Z aparatem rozmawia jeden wątek. Okno tylko pyta o stan i zostawia prośby.
 use crate::fetch::save;
-use crate::session::{Dial, Kind, Log, STEP, Session, Stage};
+use crate::session::{Dial, Session, Stage};
+use crate::talk::{Photo, Talk};
 use crate::{Fault, Result};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::sleep;
@@ -20,12 +21,72 @@ const STREAK: usize = 5;
 /// Tyle plików wokół bieżącego pokazujemy na ekranie pobierania.
 const TAPE: usize = 8;
 
-/// Droga do aparatu. W programie to Bluetooth i Wi-Fi, w testach zwykłe połączenie na tym samym komputerze.
+/// Zapis do dziennika, wspólny dla całej rozmowy.
+pub type Say = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// To, czym droga do aparatu rozmawia z oknem.
+pub struct Desk<'a> {
+    own: &'a Import,
+    pub stop: Arc<AtomicBool>,
+    pub log: Say,
+}
+impl Desk<'_> {
+    pub fn phase(&self, p: Phase) {
+        self.own.phase(p);
+    }
+    pub fn check(&self) -> Result<()> {
+        self.own.check()
+    }
+    /// Pokazuje kod parowania i czeka, aż użytkownik porówna go z ekranem aparatu.
+    pub fn code(&self, code: &str) -> Result<()> {
+        self.own.lock().code = Some(code.into());
+        self.asked(Phase::Pair).map(|_| ())
+    }
+    /// Prosi o hasło z ekranu aparatu i czeka na nie. Hasło nie trafia do dziennika.
+    pub fn password(&self) -> Result<String> {
+        self.asked(Phase::Password)
+    }
+    fn asked(&self, p: Phase) -> Result<String> {
+        let mut i = self.own.lock();
+        (i.phase, i.answer) = (p, None);
+        drop(i);
+        loop {
+            self.check()?;
+            if let Some(p) = self.own.lock().answer.take() {
+                return Ok(p);
+            }
+            sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// Rozmowa z aparatem Fujifilm, gdy jest już do niego połączenie.
+pub fn fuji(dial: Dial, desk: &Desk) -> Result<Box<dyn Talk>> {
+    let log = desk.log.clone();
+    let s = Session::open(dial, desk.stop.clone(), Box::new(move |t| log(t)), &|x| {
+        desk.phase(match x {
+            Stage::Hello => Phase::Wifi,
+            Stage::Consent => Phase::Consent,
+            Stage::Listing => Phase::List,
+        })
+    })?;
+    Ok(Box::new(s))
+}
+
+/// Droga do aparatu: Bluetooth, domowa sieć albo sieć aparatu, a w testach zwykłe połączenie na tym samym komputerze.
 pub trait Air {
+    /// Czy `find` zwraca sieci zamiast aparatów. Wtedy zawsze pytamy, którą wybrać.
+    fn networks(&self) -> bool {
+        false
+    }
+    /// Ten ze znalezionych, z którym niedawno się udało. Bierzemy go bez pytania.
+    fn known(&self) -> Option<usize> {
+        None
+    }
     /// Nazwy znalezionych aparatów, najlepiej słyszalny pierwszy.
     fn find(&mut self, stop: &AtomicBool) -> Result<Vec<String>>;
-    /// Prosi wybrany aparat o włączenie Wi-Fi. Może być wołane drugi raz, gdy aparat zaraz je wyłączył.
-    fn wake(&mut self, which: usize, stop: &Arc<AtomicBool>, log: &dyn Fn(&str)) -> Result<Dial>;
+    /// Łączy z wybranym aparatem. Może być wołane drugi raz, gdy aparat zaraz wyłączył Wi-Fi.
+    fn open(&mut self, which: usize, desk: &Desk) -> Result<Box<dyn Talk>>;
     /// Wraca do poprzedniej sieci. `false`: nie udało się.
     fn back(&mut self, secs: u64) -> bool;
 }
@@ -38,22 +99,21 @@ pub enum Phase {
     Search,
     /// Kilka aparatów w pobliżu, czekamy na wybór.
     Choose,
+    /// Czekamy na wybór sieci aparatu.
+    Network,
+    /// Czekamy na hasło do sieci aparatu.
+    Password,
     Bluetooth,
     Wifi,
+    /// Wita się z aparatem w domowej sieci.
+    Join,
+    /// Aparat i okno pokazują kod, a użytkownik potwierdza, że jest taki sam.
+    Pair,
     Consent,
     List,
     On,
     /// Kończy rozmowę i wraca do poprzedniej sieci.
     Closing,
-}
-
-/// JPG z karty. RAW znamy tylko z numeru.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Photo {
-    pub handle: u32,
-    pub name: String,
-    pub taken: Option<String>,
-    pub raw: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -124,12 +184,14 @@ pub struct View {
     pub phase: Phase,
     pub name: String,
     pub cams: Vec<String>,
+    /// Kod parowania.
+    pub code: Option<String>,
     pub error: Option<String>,
     /// Inny przy każdym połączeniu.
     pub link: u32,
     pub total: usize,
     pub seen: usize,
-    /// Zdjęcia, których okno jeszcze nie zna.
+    /// Zdjęcia, których okno jeszcze nie zna. To samo zdjęcie drugi raz znaczy, że znalazł się jego RAW.
     pub photos: Vec<Photo>,
     /// Gotowe miniatury spośród tych, o które prosi okno.
     pub ready: Vec<u32>,
@@ -140,7 +202,11 @@ struct Inner {
     phase: Phase,
     name: String,
     cams: Vec<String>,
-    pick: Option<usize>,
+    /// Wybrany aparat albo sieć. `None` w środku: szukaj jeszcze raz.
+    pick: Option<Option<usize>>,
+    code: Option<String>,
+    /// Odpowiedź z okna, dopóki nie odbierze go wątek rozmowy.
+    answer: Option<String>,
     error: Option<String>,
     link: u32,
     total: usize,
@@ -170,6 +236,8 @@ impl Default for Import {
             name: String::new(),
             cams: vec![],
             pick: None,
+            code: None,
+            answer: None,
             error: None,
             link: 0,
             total: 0,
@@ -255,6 +323,7 @@ impl Import {
             phase: i.phase,
             name: i.name.clone(),
             cams: i.cams.clone(),
+            code: i.code.clone().filter(|_| i.phase == Phase::Pair),
             error: i.error.clone(),
             link: i.link,
             total: i.total,
@@ -295,12 +364,14 @@ impl Import {
             }
             (i.phase, i.error, i.pick, i.leave) = (Phase::Search, None, None, false);
             i.cams.clear();
+            i.name.clear();
+            (i.code, i.answer) = (None, None);
             i.looked = Instant::now();
             self.stop.store(false, SeqCst);
         }
         let own = self.clone();
         std::thread::spawn(move || {
-            let (mut air, log) = (air(), Arc::new(log));
+            let (mut air, log): (A, Say) = (air(), Arc::new(log));
             let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| own.talk(&mut air, &log, &changed)))
                 .unwrap_or_else(|_| Err(Fault::Odd("błąd programu".into())));
             own.phase(Phase::Closing);
@@ -330,10 +401,18 @@ impl Import {
         });
         Ok(())
     }
-    pub fn choose(&self, which: usize) {
+    /// Wybiera aparat albo sieć z listy. `None`: szukaj jeszcze raz.
+    pub fn choose(&self, which: Option<usize>) {
         let mut i = self.lock();
-        if i.phase == Phase::Choose && which < i.cams.len() {
+        if matches!(i.phase, Phase::Choose | Phase::Network) && which.is_none_or(|n| n < i.cams.len()) {
             i.pick = Some(which);
+        }
+    }
+    /// Hasło z ekranu aparatu albo zgoda na parowanie, gdy kody są takie same.
+    pub fn answer(&self, text: String) {
+        let mut i = self.lock();
+        if matches!(i.phase, Phase::Password | Phase::Pair) {
+            i.answer = Some(text);
         }
     }
     /// Kończy rozmowę. Pobrane pliki zostają, a resztę kolejki można dokończyć później.
@@ -409,60 +488,60 @@ impl Import {
         }
     }
 
-    fn talk<L: Fn(&str) + Send + Sync + 'static>(&self, air: &mut dyn Air, log: &Arc<L>, changed: &dyn Fn()) -> Result<()> {
-        let cams = air.find(&self.stop)?;
-        self.check()?;
-        if cams.is_empty() {
-            return Err(Fault::Needs("Nie znaleziono aparatu. Sprawdź, czy jest włączony, ma włączony Bluetooth i czy telefon się z nim nie połączył.".into()));
-        }
-        let which = self.which(cams)?;
-        let mut second = false;
-        let mut s = loop {
-            let dial = air.wake(which, &self.stop, &|t| log(t))?;
-            self.phase(Phase::Wifi);
-            let own = log.clone();
-            let write: Log = Box::new(move |t| own(t));
-            match Session::open(dial, self.stop.clone(), write, &|x| {
-                self.phase(match x {
-                    Stage::Hello => Phase::Wifi,
-                    Stage::Consent => Phase::Consent,
-                    Stage::Listing => Phase::List,
-                })
-            }) {
-                // aparat potrafi wyłączyć Wi-Fi zaraz po połączeniu, a za drugim razem działa
-                Err(Fault::Gone) if !second => {
-                    log("aparat wyłączył Wi-Fi, zaczynam od Bluetooth jeszcze raz");
-                    second = true;
-                    self.phase(Phase::Bluetooth);
-                }
-                r => break r?,
+    fn talk(&self, air: &mut dyn Air, log: &Say, changed: &dyn Fn()) -> Result<()> {
+        let which = loop {
+            self.phase(Phase::Search);
+            let cams = air.find(&self.stop)?;
+            self.check()?;
+            if let Some(n) = self.which(cams, air)? {
+                break n;
             }
         };
-        let done = self.serve(&mut s, log.as_ref(), changed);
-        log(&format!("wznowień połączenia: {}", s.reconnects));
+        let desk = Desk { own: self, stop: self.stop.clone(), log: log.clone() };
+        let mut s = match air.open(which, &desk) {
+            // aparat potrafi wyłączyć Wi-Fi zaraz po połączeniu, a za drugim razem działa
+            Err(Fault::Gone) => {
+                log("aparat wyłączył Wi-Fi, łączę się jeszcze raz");
+                air.open(which, &desk)?
+            }
+            r => r?,
+        };
+        if let Some(name) = s.name() {
+            self.lock().name = name;
+        }
+        let done = self.serve(s.as_mut(), log.as_ref(), changed);
+        log(&format!("wznowień połączenia: {}", s.again()));
         if self.lock().phase == Phase::On {
             self.phase(Phase::Closing);
         }
-        s.close();
+        s.end();
         done
     }
     fn check(&self) -> Result<()> {
         if self.lock().leave { Err(Fault::Stopped) } else { Ok(()) }
     }
-    fn which(&self, cams: Vec<String>) -> Result<usize> {
-        let several = cams.len() > 1;
+    /// Aparat, z którym się łączymy. `None`: szukamy jeszcze raz.
+    fn which(&self, cams: Vec<String>, air: &dyn Air) -> Result<Option<usize>> {
+        let (networks, mut pick) = (air.networks(), air.known().map(Some));
+        if cams.is_empty() && !networks {
+            return Err(Fault::Needs("Nie znaleziono aparatu. Sprawdź, czy jest włączony, ma włączony Bluetooth i czy telefon się z nim nie połączył.".into()));
+        }
+        if cams.len() == 1 && !networks {
+            pick = Some(Some(0));
+        }
         {
             let mut i = self.lock();
-            i.cams = cams;
-            if several {
-                i.phase = Phase::Choose;
+            (i.cams, i.pick) = (cams, pick);
+            if pick.is_none() {
+                i.phase = if networks { Phase::Network } else { Phase::Choose };
             }
         }
         loop {
             self.check()?;
             let mut i = self.lock();
-            if let Some(n) = if several { i.pick } else { Some(0) } {
-                (i.name, i.phase) = (i.cams[n].clone(), Phase::Bluetooth);
+            if let Some(n) = i.pick {
+                i.phase = Phase::Search;
+                i.name = n.and_then(|n| i.cams.get(n).cloned()).unwrap_or_default();
                 return Ok(n);
             }
             drop(i);
@@ -470,13 +549,9 @@ impl Import {
         }
     }
 
-    fn serve(&self, s: &mut Session, log: &dyn Fn(&str), changed: &dyn Fn()) -> Result<()> {
-        // mniejsze kawałki idą tak samo szybko, a postęp jest płynny i przerwać można od razu
-        s.step = s.step.min(STEP);
-        let raws: HashSet<u32> = s.raws()?.into_iter().collect();
-        let side = raw_side(s, &raws)?;
-        log(&format!("JPG na karcie: {}, RAW: {}, numer RAW względem JPG: {side:?}", s.handles.len(), raws.len()));
-        let handles = s.handles.clone();
+    fn serve(&self, s: &mut dyn Talk, log: &dyn Fn(&str), changed: &dyn Fn()) -> Result<()> {
+        self.phase(Phase::List);
+        let handles = s.list()?;
         {
             let mut i = self.lock();
             i.link += 1;
@@ -508,7 +583,7 @@ impl Import {
                     r => r.map(|_| ()),
                 }
             } else if let Some(h) = want {
-                s.transfer(false).and_then(|_| s.thumb(h)).map(|t| {
+                s.small(h).map(|t| {
                     let mut i = self.lock();
                     match t {
                         Some(t) => {
@@ -520,21 +595,14 @@ impl Import {
                     }
                 })
             } else if let Some(h) = handles.get(next).copied() {
-                s.info(h).map(|item| {
+                s.photo(h).map(|photo| {
                     next += 1;
                     let mut i = self.lock();
                     i.seen = next;
-                    if let Some(x) = item.filter(|x| x.kind == Kind::Jpg) {
-                        i.photos.push(Photo {
-                            handle: h,
-                            name: x.name,
-                            taken: x.taken,
-                            raw: side.map(|d| h.wrapping_add_signed(d)).filter(|r| raws.contains(r)),
-                        });
-                    }
+                    i.photos.extend(photo);
                 })
             } else if heard.elapsed() > ALIVE {
-                s.keep_alive()
+                s.beat()
             } else {
                 sleep(Duration::from_millis(40));
                 continue;
@@ -548,7 +616,7 @@ impl Import {
     }
 
     /// Pobiera kolejkę. `true`: do końca, `false`: przerwano. Błąd oznacza utratę połączenia.
-    fn load(&self, s: &mut Session, log: &dyn Fn(&str), changed: &dyn Fn()) -> Result<bool> {
+    fn load(&self, s: &mut dyn Talk, log: &dyn Fn(&str), changed: &dyn Fn()) -> Result<bool> {
         let mut streak = 0;
         loop {
             self.stop.store(false, SeqCst);
@@ -617,24 +685,6 @@ impl Import {
     }
 }
 
-/// Po której stronie numeru JPG leży numer jego RAW. W X-S20 to o jeden mniej.
-fn raw_side(s: &mut Session, raws: &HashSet<u32>) -> Result<Option<i32>> {
-    let stem = |n: &str| Path::new(n).file_stem().map(|s| s.to_ascii_lowercase());
-    for h in s.handles.iter().copied().take(40).collect::<Vec<_>>() {
-        for side in [-1, 1] {
-            let r = h.wrapping_add_signed(side);
-            if raws.contains(&r)
-                && let (Some(a), Some(b)) = (s.info(h)?, s.info(r)?)
-                && b.kind == Kind::Raw
-                && stem(&a.name) == stem(&b.name)
-            {
-                return Ok(Some(side));
-            }
-        }
-    }
-    Ok(None)
-}
-
 /// Prawdziwa droga: Bluetooth budzi Wi-Fi, a potem komputer przechodzi do sieci aparatu.
 #[cfg(windows)]
 #[derive(Default)]
@@ -651,14 +701,15 @@ impl Air for Radio {
         self.found.sort_by_key(|f| std::cmp::Reverse(f.signal));
         Ok(self.found.iter().map(|f| f.name.clone()).collect())
     }
-    fn wake(&mut self, which: usize, stop: &Arc<AtomicBool>, log: &dyn Fn(&str)) -> Result<Dial> {
+    fn open(&mut self, which: usize, desk: &Desk) -> Result<Box<dyn Talk>> {
+        desk.phase(Phase::Bluetooth);
         // druga próba zaczyna od zera, tak jak ręczne „Spróbuj jeszcze raz”
         self.awake = None;
         let old = self.wifi.take();
         if let Some(w) = &old {
             w.back(8);
         }
-        let (net, awake) = match crate::ble::wake(&self.found[which], stop, log) {
+        let (net, awake) = match crate::ble::wake(&self.found[which], &desk.stop, &|t| (desk.log)(t)) {
             Ok(x) => x,
             Err(e) => {
                 self.wifi = old;
@@ -666,9 +717,10 @@ impl Air for Radio {
             }
         };
         self.awake = Some(awake);
-        let wifi = Arc::new(crate::wifi::Wifi::new(net, stop.clone())?.or_before(old.as_deref()));
+        let wifi = Arc::new(crate::wifi::Wifi::new(net, desk.stop.clone())?.or_before(old.as_deref()));
         self.wifi = Some(wifi.clone());
-        Ok(wifi.dial())
+        desk.phase(Phase::Wifi);
+        fuji(wifi.dial(), desk)
     }
     fn back(&mut self, secs: u64) -> bool {
         self.wifi.take().is_none_or(|w| w.back(secs) || !w.can_return())
