@@ -4,10 +4,11 @@
  * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
-  version: '0.16.0',
+  version: '0.17.0',
   items: [
-    { title: 'Import z Nikona', text: 'Zdjęcia z Nikona wejdą prosto do programu, bez kabla i bez aplikacji Nikona. Sprawdzony jest model Z5II. JPG i RAW łączą się w pary także wtedy, gdy leżą na osobnych kartach.', pics: [['nikon-wybor', '']] },
-    { title: 'Dwie drogi połączenia', text: 'Domowa sieć jest szybsza i nie odcina internetu. Za pierwszym razem trzeba tylko porównać kod. Wi-Fi aparatu działa wszędzie, także poza domem. Jego hasło program zapamiętuje i trzyma zaszyfrowane.', pics: [['nikon-kod', 'Domowa sieć'], ['nikon-haslo', 'Wi-Fi aparatu']] },
+    { title: 'Twarze z całej serii', text: 'Buzia obok przycisku „Odrzuć” otwiera okno z twarzami. Wiersz to zdjęcie, kolumna to osoba, a czerwona ramka to zamknięte oczy. Zdjęcie zostawisz albo odrzucisz od razu w tym oknie.', pics: [['twarze', '']] },
+    { title: 'Liczy dopiero na życzenie', text: 'Program szuka twarzy, gdy otworzysz okno, więc ocenianie nie jest wolniejsze. Kropka przy buzi mówi, że ktoś może mieć zamknięte oczy. Zdjęcia nie wychodzą z komputera.', pics: [['buzia', '']] },
+    { title: 'Pięć nowych LUT-ów do RAW-ów', text: 'Rosa na krajobraz, Szlak na ludzi w lesie i w górach, Miód na ciepłe światło, Pamiątka w stylu dawnej odbitki i czarno-biały Grafit. Na obrazku jest rysunek przepuszczony przez te LUT-y.', pics: [['luty-raw', '']] },
   ],
 };
 /** Po aktualizacji z wersji `old`. Nowy użytkownik nie potrzebuje listy zmian. */

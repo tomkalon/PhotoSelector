@@ -224,6 +224,17 @@ Napis **Oczy 2/5** na miniaturze ostrzega, że dwie z pięciu osób mogą mieć 
 Spojrzenie w dół, na przykład w nuty, wygląda dla programu tak samo, więc ostrzeżenie nie
 zmienia punktów. Twarze są wykrywane na tym komputerze, bez wysyłania zdjęć.
 
+### Twarze z serii
+
+Buzia obok przycisku **Odrzuć** otwiera okno z twarzami. Każdy wiersz to jedno zdjęcie z serii, a każda kolumna to jedna osoba.
+
+- Czerwona ramka to zamknięte oczy, żółta to „może”. Z lewej widać, ile osób ma oczy otwarte.
+- Kliknięcie twarzy pokazuje to zdjęcie, a przyciski z prawej od razu je zostawiają albo odrzucają.
+- Kropka przy buzi mówi, że na wybranym zdjęciu ktoś może mieć zamknięte oczy. Gdy w serii nie ma twarzy, buzia jest wyszarzona.
+- Program szuka twarzy dopiero po otwarciu okna i nie zapisuje ich na dysku. Po uruchomieniu okno jest zawsze zamknięte.
+- Program nie rozpoznaje, kto jest kim. Łączy twarze po miejscu i wielkości, więc gdy ludzie się przesiądą, kolumny mogą się pomylić.
+- W oknie jest najwyżej dwanaście głównych osób z każdego zdjęcia. Małych twarzy w tle nie ma.
+
 Zdjęcia, które dzielą od najlepszego najwyżej 3 punkty, mają napis **Równorzędne**. Taka różnica
 nie wystarcza, żeby wskazać lepsze, więc wybór należy do Ciebie.
 
@@ -367,8 +378,9 @@ a RAW przydaje się wtedy, gdy w JPG brakuje szczegółów w światłach albo ci
 - **Czysty RAW** nie ma stylu z aparatu. Jest spokojniejszy i bardziej szary, więc to dobry początek dla LUT-ów.
 - **Obok siebie** pokazuje JPG po lewej i RAW po prawej. Granicę można przeciągać.
 
-Na RAW-ie działają LUT-y i suwaki, bez presetów, efektów, papieru i tła. LUT-y do RAW-ów mają osobną listę: **Asfalt** i **Tynk**,
-a wczytane pliki `.cube` są na obu. **Ekspozycja** ma większy zakres niż w JPG, a w zakładce **Światło** dochodzą **Odszumianie** i **Ostrość**.
+Na RAW-ie działają LUT-y i suwaki, bez presetów, efektów, papieru i tła. LUT-y do RAW-ów mają osobną listę:
+**Asfalt** i **Tynk** na ulicę, **Rosa** na krajobraz, **Szlak** na ludzi w lesie i w górach, **Miód** na ciepłe światło, **Pamiątka** w stylu
+dawnej odbitki i czarno-biały **Grafit**. Wczytane pliki `.cube` są na obu listach. **Ekspozycja** ma większy zakres niż w JPG, a w zakładce **Światło** dochodzą **Odszumianie** i **Ostrość**.
 JPG i RAW mają osobne ustawienia, więc przełączanie niczego nie gubi.
 
 **Zapisz** zapamiętuje suwaki, a **Zapisz jako JPG** tworzy nowy plik obok oryginału. Plik RAW nigdy się nie zmienia.

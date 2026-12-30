@@ -100,6 +100,51 @@ fn look(id: &str) -> Option<Look> {
             light: [0.002, 0.024],
             dense: 0.24,
         },
+        // czyste, świeże kolory i naturalna zieleń, bez zabarwionych cieni
+        "raw:dew" => Look {
+            hues: [[2.0, 1.32, 0.0], [-2.0, 1.16, 0.01], [4.0, 1.3, 0.01], [3.0, 1.36, 0.005], [-2.0, 1.4, 0.0], [-4.0, 1.5, -0.005], [0.0, 1.25, 0.0]],
+            contrast: [0.65, 0.44],
+            ends: [0.008, 0.99],
+            dark: [-0.002, -0.002],
+            light: [-0.001, 0.003],
+            dense: 0.2,
+        },
+        // ciepłe światło i miękkie cienie, a chłodne kolory się wycofują
+        "raw:honey" => Look {
+            hues: [[7.0, 1.3, 0.0], [0.0, 1.24, 0.014], [-10.0, 1.35, 0.005], [-12.0, 0.92, -0.01], [0.0, 0.8, -0.01], [4.0, 0.82, -0.01], [14.0, 0.75, 0.0]],
+            contrast: [0.55, 0.45],
+            ends: [0.025, 0.98],
+            dark: [0.006, 0.01],
+            light: [0.006, 0.03],
+            dense: 0.18,
+        },
+        // dawna odbitka: podniesione czernie, kremowe światła i przygaszone kolory
+        "raw:keepsake" => Look {
+            hues: [[6.0, 1.08, 0.0], [0.0, 1.1, 0.005], [-8.0, 1.0, 0.0], [8.0, 0.7, -0.015], [2.0, 0.8, -0.01], [-14.0, 0.85, -0.01], [14.0, 0.75, 0.0]],
+            contrast: [0.4, 0.46],
+            ends: [0.085, 0.955],
+            dark: [-0.008, -0.005],
+            light: [0.003, 0.018],
+            dense: 0.22,
+        },
+        // czarno-biały: jasna skóra, ciemne niebo i liście, głęboka czerń
+        "raw:graphite" => Look {
+            hues: [[0.0, 0.0, 0.01], [0.0, 0.0, 0.03], [0.0, 0.0, 0.015], [0.0, 0.0, -0.03], [0.0, 0.0, -0.045], [0.0, 0.0, -0.07], [0.0, 0.0, -0.02]],
+            contrast: [1.1, 0.45],
+            ends: [0.0, 0.985],
+            dark: [0.0, 0.0],
+            light: [0.0, 0.0],
+            dense: 0.0,
+        },
+        // ludzie w lesie i w górach: ciemniejsza, oliwkowa zieleń, ciepła jasna skóra i spokojna dal
+        "raw:trail" => Look {
+            hues: [[6.0, 1.28, 0.01], [-1.0, 1.18, 0.024], [-12.0, 1.05, 0.0], [-13.0, 0.85, -0.05], [-6.0, 0.85, -0.02], [-6.0, 1.1, 0.005], [8.0, 0.85, 0.0]],
+            contrast: [0.6, 0.43],
+            ends: [0.022, 0.98],
+            dark: [-0.003, 0.0],
+            light: [0.002, 0.006],
+            dense: 0.22,
+        },
         _ => return None,
     })
 }

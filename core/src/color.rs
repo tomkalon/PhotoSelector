@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 pub const STYLES: [&str; 16] =
     ["warm", "retro", "film", "negative", "portrait", "bold", "forest", "meadow", "golden", "rust", "noon", "cool", "faded", "mono", "plain", "silver"];
 /// Style do RAW-ów, na osobnej liście: RAW jest bardziej szary niż JPG, więc potrzebuje innych liczb.
-pub const RAWS: [&str; 2] = ["raw:asphalt", "raw:plaster"];
+pub const RAWS: [&str; 7] = ["raw:asphalt", "raw:plaster", "raw:dew", "raw:trail", "raw:honey", "raw:keepsake", "raw:graphite"];
 /// Czy to styl wbudowany.
 pub fn built_in(style: &str) -> bool {
     STYLES.contains(&style) || RAWS.contains(&style)

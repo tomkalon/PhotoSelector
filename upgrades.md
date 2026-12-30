@@ -2,6 +2,26 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.17.0
+
+### Twarze z całej serii
+
+Buzia obok przycisku „Odrzuć” otwiera okno z twarzami. Wiersz to zdjęcie, kolumna to osoba, a czerwona ramka to zamknięte oczy. Zdjęcie zostawisz albo odrzucisz od razu w tym oknie.
+
+![Twarze z całej serii](upgrades/0.17.0/twarze.webp)
+
+### Liczy dopiero na życzenie
+
+Program szuka twarzy, gdy otworzysz okno, więc ocenianie nie jest wolniejsze. Kropka przy buzi mówi, że ktoś może mieć zamknięte oczy. Zdjęcia nie wychodzą z komputera.
+
+![Liczy dopiero na życzenie](upgrades/0.17.0/buzia.webp)
+
+### Pięć nowych LUT-ów do RAW-ów
+
+Rosa na krajobraz, Szlak na ludzi w lesie i w górach, Miód na ciepłe światło, Pamiątka w stylu dawnej odbitki i czarno-biały Grafit. Na obrazku jest rysunek przepuszczony przez te LUT-y.
+
+![Pięć nowych LUT-ów do RAW-ów](upgrades/0.17.0/luty-raw.webp)
+
 ## 0.16.0
 
 ### Import z Nikona

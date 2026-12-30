@@ -752,6 +752,64 @@ fn measured(rgb: &RgbImage, full: u32) -> (Gray, f32) {
     (shrink_gray(rgb, size(w), size(h)), k.max(1.0) as f32)
 }
 
+/// Obraz do szukania twarzy, ustawiony prosto. `size` to rozmiar całego zdjęcia, a `rgb` może być już jego podglądem.
+fn to_search(rgb: &RgbImage, (w, h): (u32, u32), o: u16) -> DynamicImage {
+    // rozmiar dla ustawionego prosto, a zmniejszamy jeszcze przed obrotem
+    let (iw, ih) = if o >= 5 {
+        let (a, b) = faces::input_size(h, w);
+        (b, a)
+    } else {
+        faces::input_size(w, h)
+    };
+    turn(shrink_rgb(rgb, iw, ih).into(), o)
+}
+
+/// Twarz głównej osoby do okna z twarzami.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Portrait {
+    /// Środek i szerokość, w częściach dłuższego boku zdjęcia ustawionego prosto. Po nich program łączy tę samą osobę w serii.
+    pub spot: [f32; 3],
+    /// Na ile pewne jest, że oboje oczu jest zamkniętych. `None`, gdy twarz jest na to za mała.
+    pub closed: Option<f32>,
+    /// Wycinek JPG ustawiony prosto.
+    pub jpg: Vec<u8>,
+}
+/// Bok wycinka z twarzą. Na ekranie bywa większy od kafelka, bo Windows powiększa obraz.
+const PORTRAIT: u32 = 320;
+
+/// Główne twarze ze zdjęcia, te same, które liczy [`analyze`], od lewej. Liczone dopiero na życzenie.
+pub fn portraits(path: &Path) -> Result<Vec<Portrait>, String> {
+    let Loaded { rgb, o, icc } = load(path, &meta::jpg_bytes(path).map_err(|e| e.to_string())?)?;
+    let (w, h) = rgb.dimensions();
+    let small = to_search(screen(&rgb)?.as_ref().unwrap_or(&rgb), (w, h), o).into_rgb8();
+    let found = faces::detect(&small)?;
+    let main = faces::main_faces(&found);
+    if main.is_empty() {
+        return Ok(vec![]);
+    }
+    let (g, _) = measured(&rgb, 0);
+    let (uw, uh) = if o >= 5 { (h as f32, w as f32) } else { (w as f32, h as f32) };
+    let long = uw.max(uh);
+    let mut out = main
+        .iter()
+        .map(|f| {
+            let at = f.unturned(o);
+            // kwadrat z włosami i brodą; przy brzegu zdjęcia przesuwa się do środka
+            let side = ((at.w * w as f32).max(at.h * h as f32) * 1.5).clamp(1.0, w.min(h) as f32) as u32;
+            let from = |mid: f32, n: u32| (mid * n as f32 - side as f32 / 2.0).clamp(0.0, (n - side) as f32) as u32;
+            let cut = image::imageops::crop_imm(&rgb, from(at.x + at.w / 2.0, w), from(at.y + at.h / 2.0, h), side, side).to_image();
+            let cut = if side > PORTRAIT { shrink_rgb(&cut, PORTRAIT, PORTRAIT) } else { cut };
+            Ok(Portrait {
+                spot: [(f.x + f.w / 2.0) * uw / long, (f.y + f.h / 2.0) * uh / long, f.w * uw / long],
+                closed: faces::closed_eyes(&g, &at, o)?.map(|e| e[0].min(e[1])),
+                jpg: encode(&turn(cut.into(), o).into_rgb8(), icc.as_deref(), None, 85, jpeg_encoder::SamplingFactor::F_2_2)?,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    out.sort_by(|a, b| a.spot[0].total_cmp(&b.spot[0]));
+    Ok(out)
+}
+
 /// Ostrość, ostrość twarzy i szum ustawionego prosto zdjęcia, liczone tak samo jak w [`analyze`].
 /// `full` jak w [`measured`].
 pub fn rate(rgb: &RgbImage, full: u32) -> (f32, Option<f32>, Option<f32>) {
@@ -781,14 +839,7 @@ pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
     drop(bytes);
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     let view = screen(&rgb)?;
-    // rozmiar dla ustawionego prosto, a zmniejszamy jeszcze przed obrotem
-    let (iw, ih) = if o >= 5 {
-        let (a, b) = faces::input_size(h as u32, w as u32);
-        (b, a)
-    } else {
-        faces::input_size(w as u32, h as u32)
-    };
-    let mut small = turn(shrink_rgb(view.as_ref().unwrap_or(&rgb), iw, ih).into(), o);
+    let mut small = to_search(view.as_ref().unwrap_or(&rgb), (w as u32, h as u32), o);
     let view = view.filter(|_| with_view).map(|v| encode_view(v, icc.as_deref(), o)).transpose()?;
     let thumb = encode(&small.thumbnail(THUMB, THUMB).into_rgb8(), icc.as_deref(), None, 82, jpeg_encoder::SamplingFactor::F_2_2)?;
     let (mut g, mut k) = measured(&rgb, full);

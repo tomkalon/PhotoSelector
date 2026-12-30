@@ -733,6 +733,94 @@ async function late(browser) {
 
 // Kadrowanie, własne skróty, zapamiętywanie ustawień i pełny ekran.
 /** Trzy zdjęcia z RAW-ami i odpowiedzi programu na wszystko, o co pyta Korekta i kadrowanie. */
+/** Okno z twarzami: liczy dopiero po otwarciu, ta sama osoba jest w jednej kolumnie, a decyzje działają bez wychodzenia z okna. */
+async function people(browser) {
+  const { face, group } = require('./figures.cjs');
+  // 0 otwarte, 1 może zamknięte, 2 zamknięte, null: nie ma tej osoby
+  const EYES = [[0, 0, 0, 0], [0, 2, 0, 0], [0, 0, 1, null], [2, 0, 0, 2], []];
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } }), errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.setDefaultTimeout(WAIT);
+  await page.route('http://photo.localhost/**', route => {
+    const [, kind, , id, n] = new URL(route.request().url()).pathname.split('/'), eyes = EYES[+id];
+    const who = eyes.map((s, p) => [s, p]).filter(x => x[0] != null)[+n];
+    return route.fulfill({ contentType: 'image/svg+xml', body: kind === 'face' ? face(who[1], who[0], +id) : group(eyes, +id) });
+  });
+  await page.addInitScript(eyes => {
+    const names = ['A', 'B', 'C', 'D', 'E'].map((_, i) => 'DSCF' + (2001 + i));
+    const shots = names.map((name, id) => ({ id, name, camera: 'X-S20', time: 1718010500 + id, copies: [], jpg: { rel: name + '.JPG', size: 5e6 }, raw: null }));
+    const total = [83, 81, 76, 68, 70];
+    const info = shots.map(({ id }) => ({ sharp: total[id], expo: 90, total: total[id], noise: 1, clarity: 86, width: 6000, height: 4000, blown: 0, crushed: 0, faces: eyes[id].filter(e => e != null).length, face: null, closed: eyes[id].filter(e => e === 2).length }));
+    window.calls = []; window.most = 0; let now = 0;
+    window.__TAURI__ = { core: { invoke: async (method, args) => {
+      window.calls.push({ method, args });
+      if (method === 'initial') return 'C:\\Zdjęcia';
+      if (method === 'open') return { root: args.path, shots, turn: (window.turn = (window.turn ?? 0) + 1), errors: [], marks: {}, legacy: [], gone: [], grown: 0 };
+      if (method === 'snapshot') return { turn: window.turn, info, failed: {}, series: [[0, 1, 2, 3], [4]] };
+      if (method === 'charts') return { hist: [], map: [], cols: 0 };
+      if (method === 'people') {
+        window.most = Math.max(window.most, ++now); await new Promise(r => setTimeout(r, 60)); if (window.stop) await window.stop; now--;
+        if (args.id === window.broken) throw new Error('uszkodzony plik');
+        // każde następne zdjęcie jest trochę przesunięte, jak z ręki
+        return eyes[args.id].map((s, p) => s == null ? null : { spot: [.18 + p * .2 + args.id * .05, .4 + p % 2 * .06, .08], eyes: ['open', 'maybe', 'closed'][s] }).filter(Boolean);
+      }
+    } } };
+  }, EYES);
+  await page.goto(pathToFileURL(path.resolve(__dirname, '../ui/index.html')).href);
+  await page.waitForSelector('#strip .card');
+  const asked = () => page.evaluate(() => window.calls.filter(c => c.method === 'people').map(c => c.args.id)), rows = () => page.locator('.mugrow').evaluateAll(l => l.map(r => [...r.querySelectorAll('.mugs>*')].map(e => e.className || (e.tagName === 'I' ? '–' : '?')).join()));
+  const done = () => page.waitForFunction(() => document.querySelectorAll('.mugrow').length && !document.querySelector('.mugs .wait'));
+  // nic się nie liczy, dopóki okno jest zamknięte
+  await page.waitForTimeout(200);
+  assert.deepEqual([await asked(), await page.locator('#mug').isHidden(), await page.locator('#mugOpen').getAttribute('class')], [[], true, 'bar round']);
+  await page.click('#mugOpen');
+  assert.ok((await page.locator('#mugName').textContent()).includes('Szukam'));
+  await done();
+  assert.deepEqual([(await asked()).toSorted(), await page.evaluate(() => window.most)], [[0, 1, 2, 3], 2]);
+  assert.deepEqual(await rows(), ['open,open,open,open', 'open,closed,open,open', 'open,open,maybe,–', 'closed,open,open,closed']);
+  assert.deepEqual(await page.locator('.mugnum span').evaluateAll(l => l.map(e => e.className + ' ' + e.textContent)), ['open Otwarte 4 z 4', 'closed Otwarte 3 z 4', 'maybe Otwarte 2 z 3', 'closed Otwarte 2 z 4']);
+  assert.equal(await page.locator('#mugName').textContent(), 'Twarze 4 osoby, 4 zdjęcia');
+  // klik w twarz pokazuje to zdjęcie, a kropka mówi o zamkniętych oczach
+  await page.locator('.mugrow').nth(1).locator('.mugs button').nth(1).click();
+  assert.deepEqual([await page.evaluate(() => S.cur), await page.locator('.mugrow.sel .mugnum small').textContent(), await page.locator('#mugOpen').getAttribute('class')], [1, 'DSCF2002', 'bar round dot']);
+  await page.click('.mugrow [data-drop="3"]'); await page.click('.mugrow [data-keep="0"]');
+  assert.deepEqual(await page.evaluate(() => [markOf(0), markOf(3), S.cur]), ['keep', 'drop', 1]);
+  await page.evaluate(() => Promise.all([...document.images].map(i => i.decode().catch(() => 0))));
+  if (process.env.PHOTOSELECTOR_SCREENSHOTS) { await page.waitForTimeout(300); await page.screenshot({ path: 'target/twarze-1440.png' }); }
+  // drugie otwarcie i powrót do serii niczego nie liczą od nowa
+  await page.click('#mugShut'); assert.ok(await page.locator('#mug').isHidden());
+  await page.click('#mugOpen'); await done(); assert.equal((await asked()).length, 4);
+  // seria bez twarzy
+  await page.evaluate(() => { S.cur = 4; render(); }); await done();
+  assert.ok((await page.locator('#mugSheet').textContent()).includes('Nie widać twarzy'));
+  await page.click('#mugShut'); assert.ok(await page.locator('#mugOpen').isDisabled());
+  // błąd jednego zdjęcia nie psuje reszty; małe okno i rozmowa z siecią
+  await page.evaluate(() => { window.broken = 2; S.people = new Map(); S.cur = 0; render(); }); await page.click('#mugOpen'); await done();
+  assert.deepEqual(await page.locator('.mugrow .mugs p').allTextContents(), ['Nie udało się odczytać zdjęcia']);
+  // twarze z zamkniętego katalogu nie trafiają do nowego
+  await page.evaluate(() => { window.broken = null; S.people = new Map(); window.stop = new Promise(r => { window.letGo = r; }); render(); }); await page.waitForTimeout(100);
+  await page.evaluate(() => { S.people = new Map(); window.stop = null; window.letGo(); render(); }); await done();
+  assert.equal(await page.evaluate(() => [...S.people.values()].every(Array.isArray)), true);
+  for (const [w, h] of [[900, 600], [1100, 700], [1440, 900]]) {
+    await page.setViewportSize({ width: w, height: h }); await page.evaluate(() => render()); await page.waitForTimeout(120);
+    assert.deepEqual(await page.evaluate(() => { const box = $('mug').getBoundingClientRect(), dock = [...document.querySelectorAll('#dock button')].filter(b => b.checkVisibility()).map(b => b.getBoundingClientRect()); return [box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight, dock.every(r => r.right <= innerWidth && r.left >= 0), dock.some((a, i) => dock.slice(i + 1).some(b => a.left < b.right - 1 && b.left < a.right - 1)), $('mugSheet').scrollWidth <= $('mugSheet').clientWidth, [...document.querySelectorAll('.mugrow')].every(r => { const m = r.querySelector('.mugs').getBoundingClientRect(), q = r.querySelector('.quick').getBoundingClientRect(); return q.left >= m.right && q.top < m.bottom; })]; }), [true, true, false, true, true], 'okno ' + w);
+    if (process.env.PHOTOSELECTOR_SCREENSHOTS) await page.screenshot({ path: `target/twarze-${w}-b.png` });
+  }
+  // po ponownym uruchomieniu okno jest zamknięte, ale pamięta miejsce
+  await page.evaluate(() => { S.mug = { ...S.mug, x: 40, y: 90 }; remember(); }); await page.reload(); await page.waitForSelector('#strip .card');
+  assert.deepEqual(await page.evaluate(() => [S.mug.open, S.mug.x, S.mug.y]), [false, 40, 90]);
+  // dobieranie osób: przesunięty kadr, zamiana wielkości, ktoś dochodzi z lewej, a obcy z daleka dostaje własną kolumnę
+  assert.deepEqual(await page.evaluate(() => {
+    const at = (...l) => l.map(([x, y = .4, w = .1]) => ({ spot: [x, y, w], eyes: 'open' }));
+    return [samePeople([]), samePeople([at([.2], [.5], [.8]), at([.35], [.65], [.95])]), samePeople([at([.5], [.7]), at([.2], [.5], [.7])]), samePeople([at([.3]), at([.3, .4, .4])]), samePeople([at([.3], [.6]), [], at([.6], [.3])])];
+  }), [[], [[0, 1, 2], [0, 1, 2]], [[null, 0, 1], [0, 1, 2]], [[0, null], [null, 0]], [[0, 1], [null, null], [1, 0]]]);
+  // nowe LUT-y do RAW-ów dochodzą raz, a kafelek przeniesiony do własnego folderu tam zostaje
+  assert.deepEqual(await page.evaluate(() => [4, 5].map(met => { const o = JSON.parse(localStorage.getItem('settings')); o.met = met; o.folders.raw.list = [{ name: 'Moje', ids: ['raw:asphalt', 'raw:dew'] }]; localStorage.setItem('settings', JSON.stringify(o)); recall(); return S.folders.raw.list.map(f => f.name + ' ' + f.ids.join()); })),
+    [['Moje raw:asphalt,raw:dew', 'Natura raw:trail', 'Ludzie raw:honey,raw:keepsake,raw:graphite'], ['Moje raw:asphalt,raw:dew']]);
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 async function bench(browser) {
   const page = await browser.newPage({ viewport: { width: 2560, height: 1360 } });
   const errors = [];
@@ -761,7 +849,7 @@ async function bench(browser) {
       }
       if (method === 'frame') return { crop: { angle: -2, x: 0, y: 0, w: .9, h: .9 }, faces: 3, kept: args.ratio === 1 ? 2 : 3 };
       if (method === 'light_plan') { if (window.slow) await new Promise(r => setTimeout(r, 150)); const e = args.exposure ?? .5, v = t => t.own ?? { plain: 0, keep: -.4, auto: .3 }[t]; return { exposure: e, faces: 2, light: { exposure: e, highlights: v(args.tones.highlights), shadows: v(args.tones.shadows) } }; }
-      if (method === 'color_styles') return ['', 'warm', 'retro', 'film', 'negative', 'portrait', 'bold', 'forest', 'meadow', 'golden', 'rust', 'noon', 'cool', 'faded', 'mono', 'plain', 'silver', 'raw:asphalt', 'raw:plaster', ...(window.luts ?? [])];
+      if (method === 'color_styles') return ['', 'warm', 'retro', 'film', 'negative', 'portrait', 'bold', 'forest', 'meadow', 'golden', 'rust', 'noon', 'cool', 'faded', 'mono', 'plain', 'silver', 'raw:asphalt', 'raw:plaster', 'raw:dew', 'raw:trail', 'raw:honey', 'raw:keepsake', 'raw:graphite', ...(window.luts ?? [])];
       if (method === 'preset_list') return { effects: window.ownFx ?? [], presets: window.ownPresets ?? [] };
       if (method === 'card_list') return window.cards ?? [];
       if (method === 'card_add') { window.cards = [{ id: 77, name: args.name }]; window.cardSize = args.data.length; return 77; }
@@ -836,7 +924,7 @@ async function raws(browser) {
   await page.evaluate(() => { window.hold = null; window.letGo(); }); await still();
   // RAW zaczyna od czystej karty, z własnymi LUT-ami i bez efektów
   const seen = await last('light_view');
-  assert.deepEqual([seen.raw, seen.color.style, seen.effects, await modes(), await row()], [RAW, '', null, ['RAW', 'Recipe z aparatu'], ['', 'raw:asphalt', 'raw:plaster']]);
+  assert.deepEqual([seen.raw, seen.color.style, seen.effects, await modes(), await row()], [RAW, '', null, ['RAW', 'Recipe z aparatu'], ['', 'raw:asphalt', 'raw:plaster', 'raw:dew', 'raw:trail', 'raw:honey', 'raw:keepsake', 'raw:graphite']]);
   assert.deepEqual(await page.locator('#lookKinds button').evaluateAll(b => b.map(x => x.disabled)), [false, true, true, true, true, true]);
   assert.equal(await text('#colorAbout'), 'Recipe z aparatu: Classic Neg, R+4 B−5, Kolor +3. LUT nakłada się na wierzch.');
   assert.deepEqual([await text('#lightCopy'), await text('#lightHold'), await page.locator('#lightOver').isVisible(), await page.locator('#lightPattern').isVisible(), await page.locator('#lightNote').isHidden()], ['Zapisz jako JPG', 'Przytrzymaj, aby zobaczyć JPG', false, false, true]);
@@ -2250,7 +2338,7 @@ async function recipes(browser) {
 (async () => {
   const browser = await chromium.launch({channel: 'chrome', headless: true});
   try {
-    const bad = await runParts(Object.entries({ check, late, extras, raws, versions, recipes }).filter(([n]) => !process.env.PART || process.env.PART.split(',').includes(n)).map(([n, f]) => [n, () => f(browser)]));
+    const bad = await runParts(Object.entries({ check, late, people, extras, raws, versions, recipes }).filter(([n]) => !process.env.PART || process.env.PART.split(',').includes(n)).map(([n, f]) => [n, () => f(browser)]));
     for (const b of bad) console.error(b.stack.split('\n').filter(l => !/^\s+[[-]|waiting|retrying/.test(l)).slice(0, 14).join('\n') + '\n');
     if (bad.length) process.exitCode = 1; else console.log('OK: selekcja, oceny, porównanie, filtry, zapis, Kosz, dograne RAW-y, edycja i dziennik (atrapa)');
   }

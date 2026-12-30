@@ -12,6 +12,7 @@ mod edits;
 mod library;
 mod log;
 mod originals;
+mod people;
 mod phone;
 mod preset;
 mod raw;
@@ -99,6 +100,8 @@ struct App {
     recipes: recipe::Recipes,
     films: Mutex<photoselector_core::film::Films>,
     desk: collage::Desk,
+    /// Twarze pokazane w oknie obok decyzji.
+    people: Mutex<people::People>,
     /// Zapis danych AI, jeden naraz.
     ai: Mutex<()>,
     /// Wybrana i sprawdzona kopia danych, która czeka na zgodę.
@@ -133,6 +136,7 @@ impl App {
             recipes: Default::default(),
             films: Mutex::new(photoselector_core::film::Films::new(store.films())),
             desk: Default::default(),
+            people: Mutex::default(),
             ai: Mutex::default(),
             camera: camera::Camera::new(&store),
             phone: Default::default(),
@@ -892,6 +896,9 @@ fn image(app: &App, path: &str) -> Option<Vec<u8>> {
     if let Some(at) = path.strip_prefix("/cthumb/") {
         return app.camera.import.thumb(at.parse().ok()?).map(|b| b.to_vec());
     }
+    if let Some(at) = path.strip_prefix("/face/") {
+        return people::cut(app, at);
+    }
     let (work, path) = path.strip_prefix("/r").map_or((false, path), |p| (true, p));
     let (kind, root, file) = locate(app, path)?;
     let mut at = path.trim_start_matches('/').split('/').skip(1);
@@ -1060,6 +1067,7 @@ fn main() {
             edit,
             frame,
             crop_ideas,
+            people::people,
             light_plan,
             light_view,
             light_part,

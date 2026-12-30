@@ -13,7 +13,7 @@ const FILE_SIDES = [3840, 2560, 1920, 1280];
 /** Foldery na start, w kolejności kafelków. Użytkownik może je zmienić albo usunąć. */
 const FOLDERS = {
   lut: { list: [{ name: 'Ciepłe', ids: ['warm', 'retro'] }, { name: 'Na co dzień', ids: ['film', 'negative', 'portrait', 'bold'] }, { name: 'Natura', ids: ['forest', 'meadow', 'golden'] }, { name: 'Street', ids: ['rust', 'noon'] }, { name: 'Stonowane', ids: ['cool', 'faded', 'mono', 'plain', 'silver'] }], rest: false },
-  raw: { list: [{ name: 'Street', ids: ['raw:asphalt', 'raw:plaster'] }], rest: false },
+  raw: { list: [{ name: 'Street', ids: ['raw:asphalt', 'raw:plaster'] }, { name: 'Natura', ids: ['raw:dew', 'raw:trail'] }, { name: 'Ludzie', ids: ['raw:honey', 'raw:keepsake', 'raw:graphite'] }], rest: false },
   fx: { list: [{ name: 'Klisza', ids: ['fx:grain', 'fx:leak', 'fx:glow', 'fx:dust'] }, { name: 'Papier i brzegi', ids: ['fx:paper', 'fx:stain', 'fx:chips', 'fx:frame'] }], rest: false },
   page: { list: [], rest: false },
   back: { list: [], rest: false },
@@ -22,9 +22,9 @@ const FOLDERS = {
 };
 /** Kolejność zdjęć w oknie listy. Jest tutaj, bo ustawienia wczytują się przed resztą okna. */
 const RACK = { kin: 'wersje razem', best: 'najlepsza ocena', orig: 'najpierw oryginały', made: 'najpierw korekty', time: 'czas wykonania', name: 'nazwa' };
-const DEFAULTS = { folders: FOLDERS, side: 0, share: 2048, holes: 'jpg', fileKind: 'jpg', fileSide: 0, met: 4, grouped: true, low: false, tucked: false, strips: {}, shelf: 'lut', author: '', order: { lut: [], raw: [], fx: [], page: [], note: [], back: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', file: 'd', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, rack: { open: false, x: null, y: null, w: 460, h: 600, cols: null, sort: 'kin' }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+const DEFAULTS = { folders: FOLDERS, side: 0, share: 2048, holes: 'jpg', fileKind: 'jpg', fileSide: 0, met: 5, grouped: true, low: false, tucked: false, strips: {}, shelf: 'lut', author: '', order: { lut: [], raw: [], fx: [], page: [], note: [], back: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', file: 'd', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, rack: { open: false, x: null, y: null, w: 460, h: 600, cols: null, sort: 'kin' }, mug: { open: false, x: null, y: null, w: 720, h: 616 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
 /** @type {SelectionState} */
-const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', kind: '', menu: false, ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map(), films: new Map() };
+const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', kind: '', menu: false, ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map(), films: new Map(), people: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
 const key = id => (S.shots[id].jpg || S.shots[id].raw).rel;
 const markOf = id => S.marks[key(id)];
@@ -554,7 +554,7 @@ function renderDock(s) {
 
 function renderWork(s) {
   if (!S.shots.length) {
-    $('side').hidden = $('rack').hidden = true;
+    $('side').hidden = $('rack').hidden = $('mug').hidden = true;
     put($('main'), `<div class="empty"><h2>Brak obsługiwanych zdjęć</h2>
       <p>W tym folderze nie ma zdjęć JPG, RAF, NEF ani ARW.</p>
       <button id="toLibrary" class="main">Wróć do biblioteki</button></div>`);
@@ -562,7 +562,7 @@ function renderWork(s) {
   }
   renderList(s);
   if (!s) {
-    $('side').hidden = $('rack').hidden = true;
+    $('side').hidden = $('rack').hidden = $('mug').hidden = true;
     put($('main'), `<div class="empty"><h2>${S.show === 'raw' && !S.series.length ? 'Nie ma tu zdjęć z RAW' : 'Brak serii'}</h2><p>${progress() < S.shots.length ? 'Analiza zdjęć jeszcze trwa.' : S.series.length ? 'Spróbuj zmienić poziom podobieństwa.' : 'W ustawieniach wybrano, które zdjęcia pokazywać.'}</p>${S.series.length ? '<button id="showAll" class="soft">Pokaż też pojedyncze zdjęcia</button>' : S.show === 'raw' ? '<button id="showJpg" class="soft">Pokaż JPG</button>' : ''}</div>`);
     return;
   }
@@ -572,7 +572,7 @@ function renderWork(s) {
   const other = S.other ?? (isCrop(S.cur, s) ? kinOf(S.cur)[0] : null) ?? rest.find(i => markOf(i) !== 'drop') ?? rest[0];
   const two = S.view === 'two' && other != null, stage = two ? [S.cur, other] : [S.cur], n = list.length;
   if (!$('stage')) put($('main'), `<div id="board"><div id="stage"></div><div id="strip"></div><button id="rackOpen" class="round" data-rack="1" aria-label="Otwórz listę w oknie" title="Otwórz listę zdjęć w oknie, które można przesuwać i powiększać" hidden>${icon('out')}</button><section id="score" class="glass" aria-label="Ocena i informacje"><div id="sheet" class="sheet"></div></section></div>
-    <div id="dock">${undoButton()}<div id="acts" class="bar" role="group" aria-label="Decyzja o zdjęciu"></div><div id="view2" class="bar" role="group" aria-label="Podgląd obu zdjęć"></div><div class="ends"><button id="weaker" class="bar round" aria-label="Odrzuć tylko słabsze">${icon('weaker')}</button><button id="all" aria-label="Odrzuć wszystkie zdjęcia z serii">${icon('dropAll')}<span>Odrzuć wszystkie</span></button><button id="best" class="main"></button></div></div>`);
+    <div id="dock">${undoButton()}<div id="acts" class="bar" role="group" aria-label="Decyzja o zdjęciu"></div><div id="view2" class="bar" role="group" aria-label="Podgląd obu zdjęć"></div><button id="mugOpen" class="bar round" data-mug="" aria-label="Twarze z tej serii">${icon('face')}</button><div class="ends"><button id="weaker" class="bar round" aria-label="Odrzuć tylko słabsze">${icon('weaker')}</button><button id="all" aria-label="Odrzuć wszystkie zdjęcia z serii">${icon('dropAll')}<span>Odrzuć wszystkie</span></button><button id="best" class="main"></button></div></div>`);
   const tall = aspect(S.cur) < 1;
   // panel wyjęty do okna oddaje swoje miejsce zdjęciom
   const free = S.win.open, racked = two && n > 2;
@@ -592,6 +592,7 @@ function renderWork(s) {
   if (n > 5 && !two) $('strip').querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
   renderPanel(stage, s);
   renderDock(s);
+  renderPeople(list);
   // sąsiedzi dopiero po zdjęciu na ekranie, żeby go nie wyprzedzili w kolejce
   const cur = S.cur, zoom = S.zoom;
   Promise.allSettled([...$('stage').querySelectorAll('.full')].map(i => i.decode())).then(() => {
@@ -880,7 +881,11 @@ function meetNature() {
     Object.assign(colour, { name: 'Retro', ids: [...colour.ids, ...more, ...gray.ids], shut: colour.shut && gray.shut });
     preset.list.splice(preset.list.indexOf(gray), 1);
   }
-  for (const k of /** @type {['lut', 'preset']} */ (['lut', 'preset'])) for (const { name, ids } of FOLDERS[k].list.filter(f => ['Natura', 'Street'].includes(f.name))) {
+  for (const k of /** @type {['lut', 'preset']} */ (['lut', 'preset'])) addHomes(k, ['Natura', 'Street']);
+}
+/** Dokłada raz kafelki nowych folderów. Te, które ktoś już gdzieś przeniósł, zostają na miejscu. */
+function addHomes(k, names) {
+  for (const { name, ids } of FOLDERS[k].list.filter(f => names.includes(f.name))) {
     const { list } = S.folders[k], fresh = ids.filter(id => !list.some(f => f.ids.includes(id))), same = list.find(f => f.name === name);
     if (same) same.ids.push(...fresh); else if (fresh.length) list.push({ name, ids: fresh });
   }
@@ -890,7 +895,7 @@ function recall() {
   try { old = JSON.parse(localStorage.getItem('settings')); } catch { /* zostają domyślne */ }
   if (!old) return;
   const allowed = { show: ['jpg', 'raw', 'all'], pattern: Object.keys(PATTERNS), sort: Object.keys(labels), level: [0, 1, 2], over: ['', 'map', 'grid'], shelf: Object.keys(FOLDERS).filter(k => k !== 'raw'), side: [0, 2560, 1600], share: [2048, 0], fileKind: ['jpg', 'png', 'webp'], fileSide: [0, ...FILE_SIDES], holes: ['jpg', 'webp', 'png'] };
-  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && k !== 'win' && k !== 'rack' && k !== 'order' && k !== 'folders' && k !== 'met' && k !== 'strips' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
+  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && k !== 'win' && k !== 'rack' && k !== 'mug' && k !== 'order' && k !== 'folders' && k !== 'met' && k !== 'strips' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
   for (const k in USES) if (typeof old.use?.[k] === 'boolean') S.use[k] = old.use[k];
   for (const k in DEFAULTS.order) if (Array.isArray(old.order?.[k])) S.order = { ...S.order, [k]: old.order[k].filter(id => typeof id === 'string') };
   S.strips = Object.fromEntries(Object.entries(old.strips ?? {}).filter(([k, x]) => k in FOLDERS && x >= 0));
@@ -905,11 +910,14 @@ function recall() {
     if (!(old.met >= n) && home && !list.some(f => f.ids.includes(id))) home.ids.splice(home.ids.indexOf(near) + 1, 0, id);
   }
   if (!(old.met >= 4)) meetNature();
+  // od 0.17 są LUT-y do RAW-ów na przyrodę i na ludzi
+  if (!(old.met >= 5)) addHomes('raw', ['Natura', 'Ludzie']);
   // okna: zepsute liczby wracają do domyślnych
   const size = (v, min) => Number.isFinite(v) && v >= min && v < 1e4;
-  for (const k of ['win', 'rack']) {
+  for (const k of ['win', 'rack', 'mug']) {
     const w = old[k];
-    if (w) S[k] = { open: w.open === true, x: Number.isFinite(w.x) ? w.x : null, y: Number.isFinite(w.y) ? w.y : null, w: size(w.w, 300) ? w.w : DEFAULTS[k].w, h: size(w.h, 260) ? w.h : DEFAULTS[k].h, ...(k === 'rack' && { cols: Number.isInteger(w.cols) && w.cols > 0 && w.cols < 50 ? w.cols : null, sort: Object.hasOwn(RACK, w.sort) ? w.sort : 'kin' }) };
+    // okno z twarzami po starcie jest zamknięte, żeby nic nie liczyło się bez pytania
+    if (w) S[k] = { open: w.open === true && k !== 'mug', x: Number.isFinite(w.x) ? w.x : null, y: Number.isFinite(w.y) ? w.y : null, w: size(w.w, 300) ? w.w : DEFAULTS[k].w, h: size(w.h, 260) ? w.h : DEFAULTS[k].h, ...(k === 'rack' && { cols: Number.isInteger(w.cols) && w.cols > 0 && w.cols < 50 ? w.cols : null, sort: Object.hasOwn(RACK, w.sort) ? w.sort : 'kin' }) };
   }
   for (const k in S.tones) if (['plain', 'keep', 'auto', 'own'].includes(old.tones?.[k])) S.tones[k] = old.tones[k];
   if (!Object.values(S.use).some(Boolean)) S.use = { ...DEFAULTS.use };
@@ -1095,7 +1103,7 @@ async function load(path, note = '', { session = S.session, focus = null } = {})
       if (S.root !== r.root) { S.view = 'one'; S.kind = ''; }
       S.menu = false;
       Object.assign(S, { session, front: r.cover ?? null, root: r.root, turn: r.turn, shots: r.shots, info: [], failed: {}, series: [], marks: r.marks, edits: r.edits ?? {}, from: {}, recipes: new Map(), work: null, skip: new Set(),
-        legacy: new Set(r.legacy), gone: new Set(r.gone), restorable: r.restorable, hist: [], cur: null, other: null, zoom: null, dirty: true, ratio: {}, charts: new Map(), films: new Map() });
+        legacy: new Set(r.legacy), gone: new Set(r.gone), restorable: r.restorable, hist: [], cur: null, other: null, zoom: null, dirty: true, ratio: {}, charts: new Map(), films: new Map(), people: new Map() });
       S.note = [r.crashed && 'Poprzednio program nie zamknął się normalnie. Szczegóły są w dzienniku, w ustawieniach po prawej u góry.',
         note, S.pairs && r.gone?.length && `Są RAW-y do usuniętych wcześniej JPG: ${r.gone.length}. Znajdziesz je u góry okna, w „RAW bez JPG”.`,
         r.grown && `Do ${pl(r.grown, 'odrzuconego JPG', 'odrzuconych JPG', 'odrzuconych JPG')} doszedł RAW. Teraz oznaczenie obejmuje oba pliki.`,
@@ -1172,6 +1180,7 @@ document.addEventListener('click', e => {
   else if (d.tool) toggle(d.tool, d.id ? +d.id : undefined);
   else if ('win' in d) openWin('win', !!d.win);
   else if ('rack' in d) openWin('rack', !!d.rack);
+  else if ('mug' in d) openWin('mug', !S.mug.open);
   else if (b.id === 'weaker') weaker();
   else if (b.id === 'all') dropAll();
   else if (b.id === 'best') best();

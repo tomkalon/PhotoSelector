@@ -177,6 +177,10 @@ impl Face {
     }
 }
 
+/// Od tylu oczy uznajemy za zamknięte, a od [`MAYBE`] tylko za podejrzane.
+pub const CLOSED: f32 = 0.8;
+pub const MAYBE: f32 = 0.5;
+
 /// Podsumowanie głównych twarzy na zdjęciu.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Look {
@@ -191,7 +195,6 @@ pub struct Look {
 
 /// `small` jest ustawione prosto, `g` to większy obraz przed obrotem według `o`.
 pub fn look(small: &RgbImage, g: &Gray, o: u16, floor: Floor) -> Result<Look, String> {
-    const CLOSED: f32 = 0.8;
     let found = detect(small)?;
     let mut l = Look::default();
     let mut sharp = Vec::new();

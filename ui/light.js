@@ -29,6 +29,11 @@ const LOOKS = {
   silver: ['Srebrny', 'Głęboka czerń, twardy środek i miękkie światła, jak z drobnoziarnistej kliszy.'],
   'raw:asphalt': ['Asfalt', 'Do RAW-ów: chłodne cienie, mocny kontrast, a z kolorów zostaje pomarańcz.'],
   'raw:plaster': ['Tynk', 'Do RAW-ów: twarde słońce, ciepłe światła i pełne kolory ulicy.'],
+  'raw:dew': ['Rosa', 'Do RAW-ów: czyste, świeże kolory i naturalna zieleń. Dobry na krajobraz i wyjazdy.'],
+  'raw:trail': ['Szlak', 'Do RAW-ów: spokojna, oliwkowa zieleń i ciepła skóra. Dobry na ludzi w lesie i w górach.'],
+  'raw:honey': ['Miód', 'Do RAW-ów: ciepłe światło i miękkie cienie. Dobry na ludzi i zachód słońca.'],
+  'raw:keepsake': ['Pamiątka', 'Do RAW-ów: jaśniejsza czerń, kremowe światła i przygaszone kolory, jak na dawnej odbitce.'],
+  'raw:graphite': ['Grafit', 'Do RAW-ów: czarno-biały, z jasną skórą i głęboką czernią.'],
 };
 /** Suwaki koloru: [nazwa, podpowiedź, czy pod „Więcej”]. */
 const HUES = {

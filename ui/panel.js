@@ -121,13 +121,13 @@ function renderPanel(ids, list) {
 
 /* Okno: całe zostaje na ekranie, także po zmniejszeniu programu, a zapamiętane miejsce się przy tym nie psuje. */
 
-/** Okna: `win` to oceny i informacje, a `rack` lista zdjęć do porównania. Ich stan leży w `S` pod tą samą nazwą. */
-const WINDOWS = { win: 'side', rack: 'rack' };
+/** Okna: `win` to oceny i informacje, `rack` lista zdjęć do porównania, a `mug` twarze z `people.js`. Ich stan leży w `S` pod tą samą nazwą. */
+const WINDOWS = { win: 'side', rack: 'rack', mug: 'mug' };
 function placeWin(k) {
   const el = $(WINDOWS[k]), s = S[k], w = Math.min(s.w, innerWidth - 24), h = Math.min(s.h, innerHeight - 24), hold = (v, m) => Math.max(12, Math.min(v, m - 12));
   // dopóki nikt go nie przesunął, panel staje na dużym zdjęciu z prawej, pod narzędziami, a lista z lewej
   const at = $('stage')?.getBoundingClientRect();
-  const x = hold(s.x ?? (k === 'win' ? (at?.right ?? innerWidth) - w - 14 : (at?.left ?? 0) + 14), innerWidth - w), y = hold(s.y ?? (at?.top ?? 84) + 72, innerHeight - h);
+  const x = hold(s.x ?? (k !== 'rack' ? (at?.right ?? innerWidth) - w - 14 : (at?.left ?? 0) + 14), innerWidth - w), y = hold(s.y ?? (at?.top ?? 84) + 72, innerHeight - h);
   Object.assign(el.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
   return [x, y];
 }

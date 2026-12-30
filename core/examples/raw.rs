@@ -69,14 +69,14 @@ fn analyze_luts(n: &Negative, r: &Raw, dir: &str, name: &str) {
     };
     let h = img(true).height();
     let styles = [""].into_iter().chain(color::RAWS);
-    let mut sheet = RgbImage::new(646 * 3, (h + 6) * 2);
-    for (y, recipe) in [false, true].into_iter().enumerate() {
+    for recipe in [false, true] {
+        let mut sheet = RgbImage::new(646 * 4, (h + 6) * 2);
         for (x, style) in styles.clone().enumerate() {
             let mut i = img(recipe);
             let c = color::Color { style: style.into(), ..Default::default() };
             photoselector_core::light::develop(&mut i, &Light::default(), &c.grade(None));
-            imageops::replace(&mut sheet, &i, x as i64 * 646, y as i64 * i64::from(h + 6));
+            imageops::replace(&mut sheet, &i, (x % 4) as i64 * 646, (x / 4) as i64 * i64::from(h + 6));
         }
+        sheet.save(format!("{dir}/{name}-luty-{}.jpg", if recipe { "recipe" } else { "czysty" })).unwrap();
     }
-    sheet.save(format!("{dir}/{name}-luty.jpg")).unwrap();
 }
