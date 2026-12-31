@@ -1049,7 +1049,7 @@ function renderLook() {
   if (L.shown !== p.id) {
     L.shown = p.id; L.zoom = null; L.info = '';
     const box = look.querySelector('.view');
-    box.classList.remove('zoom', 'broken');
+    box.classList.remove('zoom', 'far', 'broken');
     box.innerHTML = `<img class="low" alt="" src="${pic(p)}"><img class="fine" alt="${esc(p.name)}" src="${pic(p, 'lview')}"><span class="unseen">${p.s.offline ? p.s.gone ? 'Nie ma folderu z tym zdjęciem' : 'Dysk ze zdjęciem jest odłączony' : 'Nie udało się wczytać zdjęcia'}</span>`;
     box.querySelector('.fine').onerror = () => box.classList.add('broken');
     invoke('library_shot', { id: p.id }).then(d => { if (d && B.look?.id === p.id) { L.info = [settings(d.shot.settings), files2(d.shot)].filter(Boolean).join(', '); renderLook(); } }).catch(e => report('podgląd: ' + e));
@@ -1084,6 +1084,7 @@ function panLook() {
   const L = B.look, box = look.querySelector('.view'), img = box.querySelector('.exact');
   if (!L?.zoom || !img?.naturalWidth) return;
   L.zoom.k ||= firstZoom(img.naturalWidth, L.zoom.seen);
+  box.classList.toggle('far', farthest(L.zoom.k));
   const w = img.naturalWidth * L.zoom.k / devicePixelRatio, h = img.naturalHeight * L.zoom.k / devicePixelRatio, place = (room, size, f) => (size <= room ? (room - size) / 2 : -(size - room) * f) + 'px';
   Object.assign(img.style, { width: w + 'px', height: h + 'px', left: place(box.clientWidth, w, L.zoom.x), top: place(box.clientHeight, h, L.zoom.y) });
 }

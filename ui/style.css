@@ -204,6 +204,9 @@ body:not(.nocaps,.solo) #stage>figure .photo:not(.zoom){--k:28px}
 /* poza pełnym ekranem o decyzji mówi ramka i przycisk pod zdjęciem */
 body:not(.nocaps,.solo) #stage>figure .badges .tag:is(.keep,.edit,.drop){display:none}
 .photo.zoom{width:100%;height:100%;cursor:zoom-out}
+/* z Ctrl klik powiększa dalej, a na ostatnim stopniu już nic nie robi */
+.closer :is(.photo.zoom,#look .view.zoom,#lightArea.zoomed:not(.grab)){cursor:zoom-in}
+.closer :is(.photo.zoom,#look .view.zoom,#lightArea.zoomed:not(.grab)).far{cursor:default}
 .photo.zoom>img{inset:auto;width:auto;height:auto;max-width:none;object-fit:fill}
 .photo.zoom:not(.broken)>img.low,.photo.zoom .over,.photo:not(.zoom) :is(.exact,.state),.photo.broken .full,.unavailable,.state:empty{display:none}
 .photo.broken:not(.zoom) .unavailable{display:block}

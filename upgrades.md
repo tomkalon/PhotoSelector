@@ -2,6 +2,24 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.18.0
+
+### Wszystkie serie w jednym oknie
+
+Okrągły przycisk nad listą serii otwiera okno, z którego jednym kliknięciem przejdziesz do dowolnej serii. Ustawisz w nim kolejność i wielkość kafelków, a z boku wysuniesz daty z postępem przeglądania. Program zapamięta te ustawienia.
+
+| Przycisk nad listą serii | Okno z wysuniętymi datami |
+| --- | --- |
+| ![Przycisk nad listą serii](upgrades/0.18.0/serie-przycisk.webp) | ![Okno z wysuniętymi datami](upgrades/0.18.0/serie-okno.webp) |
+
+### Ctrl zmienia lupkę na plus
+
+Na powiększonym zdjęciu od razu widać, co zrobi klik: minus wraca do całości, a plus z wciśniętym Ctrl powiększa dalej.
+
+| Zwykły klik | Z wciśniętym Ctrl |
+| --- | --- |
+| ![Zwykły klik](upgrades/0.18.0/lupka-bez.webp) | ![Z wciśniętym Ctrl](upgrades/0.18.0/lupka-ctrl.webp) |
+
 ## 0.17.3
 
 ### Zoom, który naprawdę powiększa

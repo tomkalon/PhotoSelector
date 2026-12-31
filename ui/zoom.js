@@ -9,6 +9,13 @@ const ZOOMS = [1, 2, 4];
 const firstZoom = (points, seen) => ZOOMS.find(k => points * k / devicePixelRatio > seen * 1.1) ?? ZOOMS[ZOOMS.length - 1];
 /** Z Ctrl o stopień bliżej, a z najbliższego już nigdzie. */
 const closerZoom = k => ZOOMS.find(z => z > k) ?? k;
+const farthest = k => k === ZOOMS[ZOOMS.length - 1];
+/** Trzymany Ctrl zmienia kursor na lupkę z plusem. Po powrocie z innego okna stan klawisza poprawia pierwszy ruch myszy. */
+const showCloser = on => { document.documentElement.classList.toggle('closer', on); };
+addEventListener('keydown', e => { if (e.key === 'Control') showCloser(true); }, true);
+addEventListener('keyup', e => { if (e.key === 'Control') showCloser(false); }, true);
+addEventListener('pointermove', e => showCloser(e.ctrlKey), true);
+addEventListener('blur', () => showCloser(false));
 
 /** Rozmiar gotowego zdjęcia z ramką. Dokładny podaje silnik razem z wycinkiem, a do tego czasu wystarczy policzony. */
 function bigSize() {
@@ -21,7 +28,7 @@ function bigSize() {
 /** Ustawia zdjęcie i dokładny wycinek na ekranie. */
 function drawZoom() {
   const z = L.zoom, area = $('lightArea'), img = $('lightPhoto'), exact = $('lightExact');
-  area.classList.toggle('zoomed', !!z);
+  area.classList.toggle('zoomed', !!z); area.classList.toggle('far', farthest(z?.k));
   for (const b of $('lightZoom').children) b.setAttribute('aria-pressed', +b.dataset.scale === (z?.k ?? 0));
   const part = z && (L.hold && L.parts.bare || L.parts.edit);
   exact.hidden = !part;

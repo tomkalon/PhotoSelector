@@ -156,7 +156,9 @@ async function history(page, key, slide) {
   await page.waitForFunction(() => L.parts.edit);
   assert.deepEqual([await page.locator('#lightZoom [aria-pressed=true]').innerText(), (await part()).color.style, (await part()).bare], ['100%', 'mono', false]);
   const mid = [b.x + b.width / 2, b.y + b.height / 2];
-  await page.keyboard.down('Control'); await page.mouse.click(...mid); await page.keyboard.up('Control'); assert.equal(await page.evaluate(() => L.zoom.k), 2);
+  const hand = () => page.evaluate(() => getComputedStyle(document.querySelector('#lightArea')).cursor);
+  assert.equal(await hand(), 'grab'); await page.keyboard.down('Control'); assert.equal(await hand(), 'zoom-in');
+  await page.mouse.click(...mid); await page.keyboard.up('Control'); assert.deepEqual([await page.evaluate(() => L.zoom.k), await hand()], [2, 'grab']);
   await page.mouse.click(...mid); assert.equal(await page.evaluate(() => L.zoom), null); await page.mouse.click(...mid); await page.waitForFunction(() => L.parts.edit && L.zoom.k === 1);
   const from = await page.evaluate(() => L.zoom.x);
   await page.mouse.move(b.x + 200, b.y + 200); await page.mouse.down(); await page.mouse.move(b.x + 100, b.y + 200, { steps: 3 }); await page.mouse.up();
@@ -783,9 +785,13 @@ async function late(browser) {
   await page.evaluate(() => { for (const a of S.info) if (a) { a.width = 900; a.height = 600; } render(); });
   const whole = (await wide())[1], start = [1, 2, 4].find(k => 900 * k > whole * 1.1);
   await press(); assert.deepEqual(await wide(), [start, 900 * start]); assert.ok(900 * start > whole);
+  // trzymany Ctrl pokazuje lupkę z plusem, a puszczony z minusem
+  const cursor = () => page.evaluate(() => getComputedStyle(document.querySelector('#stage .photo')).cursor);
+  assert.equal(await cursor(), 'zoom-out'); await page.keyboard.down('Control'); assert.equal(await cursor(), 'zoom-in'); await page.keyboard.up('Control'); assert.equal(await cursor(), 'zoom-out');
   await press('Control'); assert.deepEqual(await wide(), [start * 2, 1800 * start]);
   await page.mouse.move(700, 400); assert.equal((await wide())[0], start * 2);
   await press('Control'); await press('Control'); assert.deepEqual(await wide(), [4, 3600]);
+  await page.keyboard.down('Control'); assert.equal(await cursor(), 'default'); await page.keyboard.up('Control');
   await press(); assert.deepEqual(await wide(), [0, whole]);
   await press('Control'); assert.equal((await wide())[0], start); await press();
   assert.ok((await page.locator('#stage .photo').getAttribute('title')).includes('Ctrl + klik'));
@@ -802,6 +808,88 @@ async function late(browser) {
 
 // Kadrowanie, własne skróty, zapamiętywanie ustawień i pełny ekran.
 /** Trzy zdjęcia z RAW-ami i odpowiedzi programu na wszystko, o co pyta Korekta i kadrowanie. */
+/** Okno ze wszystkimi seriami: kolejność, daty z boku, wielkość kafelków, przejście do serii i pamięć ustawień. */
+async function hop(browser) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } }), errors = [];
+  page.on('pageerror', e => errors.push(e.message)); page.setDefaultTimeout(WAIT);
+  await page.route('http://photo.localhost/**', route => { const n = +/(\d+)(\?.*)?$/.exec(route.request().url())[1], h = n * 47 % 360, x = 150 + n * 97 % 600; route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="900" height="600" fill="hsl(${h} 35% 68%)"/><circle cx="${x}" cy="150" r="60" fill="#fff4d6"/><path d="M0 380 200 260 380 400 600 230 900 390V600H0z" fill="hsl(${h} 25% 45%)"/><path d="M0 470q400-80 900 10v120H0z" fill="hsl(${h} 30% 26%)"/></svg>` }); });
+  // 40 serii po trzy zdjęcia: 20 pierwszego dnia, 12 drugiego i 8 trzeciego
+  await page.addInitScript(() => {
+    const at = s => new Date(2026, 9, s < 20 ? 10 : s < 32 ? 11 : 12, 9, 0).getTime() / 1000 + (s < 20 ? s : s < 32 ? s - 20 : s - 32) * 900;
+    const shots = Array.from({ length: 120 }, (_, id) => { const s = Math.floor(id / 3), name = 'DSCF' + (990 + (s === 0 ? 900 + id : id)); return { id, name, camera: 'X-S20', time: at(s) + id % 3, copies: [], jpg: { rel: name + '.JPG', size: 5e6 }, raw: null }; });
+    const info = shots.map(({ id }) => { const v = 60 + Math.floor(id / 3) * 7 % 37 - id % 3; return { sharp: v, expo: v, total: v, width: 6240, height: 4160, noise: 1, clarity: 80, blown: 0, crushed: 0 }; });
+    const marks = Object.fromEntries(shots.slice(0, 45).map(x => [x.jpg.rel, x.id % 3 ? 'drop' : 'keep'])), series = Array.from({ length: 40 }, (_, s) => [s * 3, s * 3 + 1, s * 3 + 2]);
+    window.calls = [];
+    window.__TAURI__ = { core: { invoke: async (method, args) => {
+      window.calls.push({ method, args });
+      if (method === 'initial') return 'C:\\Zdjęcia\\Wyjazd';
+      if (method === 'open') return { root: args.path, shots, turn: 1, errors: [], marks, legacy: [] };
+      if (method === 'snapshot') return { turn: 1, info: info.map((x, i) => window.unrated === Math.floor(i / 3) ? null : x), failed: {}, series };
+      if (method === 'charts') return { hist: Array(64).fill(50), map: Array(96).fill(80), cols: 12 };
+    } } };
+  });
+  await visit(page, pathToFileURL(path.resolve(__dirname, '../ui/index.html')).href); await page.waitForSelector('#series button');
+  const at = f => page.evaluate(f), names = () => page.locator('#hopSheet button .under b').allTextContents(), saved = () => at(() => JSON.parse(localStorage.getItem('settings')).hop);
+  const shot = async name => { if (process.env.PHOTOSELECTOR_SCREENSHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `target/${name}.png` }); } };
+  await page.evaluate(() => { S.cur = 75; render(); }); await shot('serie-przycisk');
+  await page.click('#hopOpen');
+  // domyślnie według czasu, z nagłówkami dni i bez paska z datami; bieżąca seria jest na ekranie
+  assert.deepEqual([(await names()).length, await page.locator('#hopSheet h3').allTextContents(), await page.locator('#hopSide').isHidden()], [40, ['10 października 2026 20 serii', '11 października 2026 12 serii', '12 października 2026 8 serii'], true]);
+  assert.ok(await at(() => { const b = document.querySelector('#hopSheet .sel').getBoundingClientRect(), s = $('hopSheet').getBoundingClientRect(); return b.top >= s.top && b.bottom <= s.bottom && document.querySelector('#hopSheet .sel').dataset.series === '75'; }));
+  await shot('serie-okno');
+  // daty z boku: ile serii i ile przejrzanych, a klik zostawia jeden dzień
+  await page.click('#hopDays'); assert.deepEqual(await page.locator('#hopSide button').evaluateAll(l => l.map(b => [[...b.children].map(c => c.textContent).join(' ').replace(/\s+/g, ' ').trim(), b.title])), [['Wszystkie dni 40', 'Przejrzane serie: 15 z 40'], ['10 października 20', 'Przejrzane serie: 15 z 20'], ['11 października 12', 'Przejrzane serie: 0 z 12'], ['12 października 8', 'Przejrzane serie: 0 z 8']]);
+  await shot('serie-daty');
+  await page.click('#hopSide button:nth-child(3)'); assert.deepEqual([(await names()).length, await page.locator('#hopName').innerText()], [12, 'Serie 12 z 40']);
+  await page.click('#hopSide button:nth-child(1)');
+  // kolejność: nazwa liczbami, a nie literami; ocena i jej odwrócenie; najpierw nieprzejrzane
+  await page.click('[data-hopsort=name]'); assert.deepEqual([(await names()).slice(0, 2), (await names()).at(-1), await page.locator('#hopSheet h3').count()], [['DSCF993', 'DSCF996'], 'DSCF1890', 0]);
+  await page.click('[data-hopsort=best]');
+  const points = () => page.locator('#hopSheet .under > span:first-child > span').allTextContents().then(l => l.map(Number)), high = await points();
+  assert.ok(high.every(Number.isFinite)); assert.deepEqual(high, [...high].sort((a, b) => b - a)); await shot('serie-ocena');
+  await page.click('#hopBack'); assert.deepEqual(await points(), [...high].reverse()); assert.equal(await page.locator('#hopBack').getAttribute('aria-pressed'), 'true');
+  // seria bez oceny jest na końcu w obie strony
+  await at(() => { window.kept = S.info.slice(9, 12); S.info.fill(null, 9, 12); S.dirty = true; render(); });
+  assert.equal(await page.locator('#hopSheet button').last().getAttribute('data-series'), '9');
+  await page.click('#hopBack'); assert.equal(await page.locator('#hopSheet button').last().getAttribute('data-series'), '9');
+  await at(() => { S.info.splice(9, 3, ...window.kept); S.dirty = true; render(); });
+  await page.click('[data-hopsort=todo]'); assert.equal(await page.locator('#hopSheet button').first().getAttribute('data-series'), '45');
+  // wielkość: od trzech do dziesięciu w rzędzie, a na najmniejszych sama godzina
+  const row = () => at(() => { const l = [...document.querySelectorAll('#hopSheet button')]; return l.filter(b => b.offsetTop === l[0].offsetTop).length; }), size = v => page.locator('#hopSize').evaluate((e, v) => { e.value = v === 'max' ? e.max : v; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }, v);
+  await page.click('#hopDays'); await size('max'); assert.equal(await row(), 3); await shot('serie-duze');
+  await size('0'); assert.equal(await row(), 10); assert.ok(await page.locator('#hopSheet .under b').first().isHidden()); await shot('serie-male');
+  assert.deepEqual(await saved(), { sort: 'todo', back: false, cols: 10, side: false });
+  // strzałki chodzą po kafelkach, Enter otwiera serię i zamyka okno, a klawisz decyzji działa potem na zdjęcie
+  await page.locator('#hopSheet button').first().focus(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowDown');
+  assert.equal(await at(() => [...document.querySelectorAll('#hopSheet button')].indexOf(document.activeElement)), 11);
+  await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter');
+  await page.locator('#hop').waitFor({ state: 'hidden' });
+  assert.deepEqual(await at(() => [S.cur, document.activeElement === document.body]), [48, true]);
+  // Esc i klik obok zamykają bez zmiany serii i nie wychodzą z sesji
+  await page.click('#hopOpen'); await page.keyboard.press('Escape'); await page.locator('#hop').waitFor({ state: 'hidden' });
+  await page.click('#hopOpen'); await page.mouse.click(10, 10); await page.locator('#hop').waitFor({ state: 'hidden' });
+  assert.deepEqual(await at(() => [S.cur, S.lib]), [48, false]);
+  await page.click('#hopOpen'); await page.click('#hopSheet [data-series="90"]'); await page.locator('#hop').waitFor({ state: 'hidden' }); assert.equal(await at(() => S.cur), 90);
+  // okno mieści się i nic się nie nakłada także w małym programie
+  await page.click('#hopOpen'); await page.click('#hopDays');
+  for (const [w, h] of [[900, 600], [1100, 700], [1920, 1080]]) {
+    await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(80);
+    assert.deepEqual(await at(() => { const top = $('hopTop'), l = [...top.children].map(e => e.getBoundingClientRect()), b = document.querySelector('#hopSheet button').getBoundingClientRect(); return [top.scrollWidth <= top.clientWidth, l.every((r, i) => !i || r.left >= l[i - 1].right), [...$('hopSort').children].every(e => e.scrollWidth <= e.clientWidth), b.width >= 85, $('listTop').scrollWidth <= $('listTop').clientWidth]; }), [true, true, true, true, true], 'okno serii ' + w);
+    await shot('serie-' + w);
+  }
+  // po ponownym uruchomieniu zostaje kolejność, wielkość i pasek z datami, a zepsuty zapis wraca do domyślnych
+  await page.setViewportSize({ width: 1440, height: 900 }); await page.reload(); await page.waitForSelector('#series button'); await page.click('#hopOpen');
+  assert.deepEqual([await row() >= 8, await page.locator('#hopSide').isVisible(), await page.locator('[data-hopsort=todo]').getAttribute('aria-pressed')], [true, true, 'true']);
+  assert.deepEqual(await at(() => { const o = JSON.parse(localStorage.getItem('settings')); localStorage.setItem('settings', JSON.stringify({ ...o, hop: { sort: 'x', cols: 99, back: 1, side: 'tak' } })); recall(); return S.hop; }), { sort: 'time', back: false, side: false, cols: 6 });
+  // duża sesja: 2000 serii ma się otworzyć i przestawić bez zacięcia
+  const slow = await at(() => { const n = 6000; for (let i = 120; i < n; i++) { const name = 'X' + i; S.shots[i] = { ...S.shots[i % 120], id: i, name, jpg: { rel: name + '.JPG', size: 5e6 } }; S.info[i] = S.info[i % 120]; } S.series = Array.from({ length: n / 3 }, (_, s) => [s * 3, s * 3 + 1, s * 3 + 2]); $('hop').close(); S.dirty = true; render(); const t = performance.now(); openHop(); const a = performance.now(); setHop({ sort: 'best' }); $('hopSheet').getBoundingClientRect(); const r = [a - t, performance.now() - a].map(Math.round); setHop({ sort: 'time' }); return r; });
+  if (process.env.PART) console.log('2000 serii: otwarcie i zmiana kolejności, ms:', slow.join(', ')); assert.ok(slow.every(t => t < 1500), 'okno serii: ' + slow);
+  // jeden dzień: pasek z datami nie ma sensu
+  await at(() => { $('hop').close(); S.series = S.series.slice(0, 5); S.hop = { ...S.hop, side: true }; S.dirty = true; render(); }); await page.click('#hopOpen');
+  assert.ok(await page.locator('#hopDays').isDisabled() && await page.locator('#hopSide').isHidden() && await page.locator('#hopSheet h3').count() === 0);
+  assert.deepEqual(errors, []);
+  await page.close();
+}
 /** Okno z twarzami: liczy dopiero po otwarciu, ta sama osoba jest w jednej kolumnie, a decyzje działają bez wychodzenia z okna. */
 async function people(browser) {
   const { face, group } = require('./figures.cjs');
@@ -842,8 +930,11 @@ async function people(browser) {
   // nic się nie liczy, dopóki okno jest zamknięte
   await page.waitForTimeout(200);
   assert.deepEqual([await asked(), await page.locator('#mug').isHidden(), await page.locator('#mugOpen').getAttribute('class')], [[], true, 'bar round']);
+  // odpowiedź czeka, aż test zobaczy napis, bo na wolnym komputerze byłaby szybsza
+  await page.evaluate(() => { window.stop = new Promise(go => { window.go = go; }); });
   await page.click('#mugOpen');
   assert.ok((await page.locator('#mugName').textContent()).includes('Szukam'));
+  await page.evaluate(() => { window.stop = null; window.go(); });
   await done();
   assert.deepEqual([(await asked()).toSorted(), await page.evaluate(() => window.most)], [[0, 1, 2, 3], 2]);
   assert.deepEqual(await rows(), ['open,open,open,open', 'open,closed,open,open', 'open,open,maybe,–', 'closed,open,open,closed']);
@@ -2408,7 +2499,7 @@ async function recipes(browser) {
 (async () => {
   const browser = await chromium.launch({channel: 'chrome', headless: true});
   try {
-    const bad = await runParts(Object.entries({ check, late, people, extras, raws, versions, recipes }).filter(([n]) => !process.env.PART || process.env.PART.split(',').includes(n)).map(([n, f]) => [n, () => f(browser)]));
+    const bad = await runParts(Object.entries({ check, late, people, hop, extras, raws, versions, recipes }).filter(([n]) => !process.env.PART || process.env.PART.split(',').includes(n)).map(([n, f]) => [n, () => f(browser)]));
     for (const b of bad) console.error(b.stack.split('\n').filter(l => !/^\s+[[-]|waiting|retrying/.test(l)).slice(0, 14).join('\n') + '\n');
     if (bad.length) process.exitCode = 1; else console.log('OK: selekcja, oceny, porównanie, filtry, zapis, Kosz, dograne RAW-y, edycja i dziennik (atrapa)');
   }

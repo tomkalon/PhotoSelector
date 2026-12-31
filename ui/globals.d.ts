@@ -25,7 +25,7 @@ interface Event { shiftKey: any; deltaY: any; deltaX: any }
 /** Stan selekcji, `S`. Literówka w nazwie pola albo pole spoza listy to błąd. */
 type SelectionState = Partial<Record<
   'act' | 'asked' | 'author' | 'back' | 'caps' | 'from' | 'holes' | 'recipes' | 'share' | 'work' | 'charts' | 'cur' | 'dirty' | 'edits' | 'failed' | 'fileKind' | 'fileSide' | 'films' | 'folders' | 'front' | 'full' | 'gone' | 'grouped' | 'groups' | 'help' | 'hist' | 'kind' | 'menu' |
-  'info' | 'keyNote' | 'keys' | 'legacy' | 'level' | 'lib' | 'low' | 'marks' | 'more' | 'note' | 'only' | 'order' | 'other' | 'over' | 'mug' | 'pairs' | 'pattern' | 'people' | 'pre' |
+  'info' | 'keyNote' | 'keys' | 'legacy' | 'level' | 'lib' | 'low' | 'marks' | 'more' | 'note' | 'only' | 'order' | 'other' | 'over' | 'mug' | 'hop' | 'pairs' | 'pattern' | 'people' | 'pre' |
   'rack' | 'ratio' | 'restorable' | 'root' | 'series' | 'session' | 'shelf' | 'shop' | 'side' | 'shots' | 'show' | 'skip' | 'solo' | 'sort' | 'strips' | 'tones' | 'tucked' | 'turn' | 'updates' | 'use' |
   'version' | 'view' | 'win' | 'zoom', any>>;
 

@@ -149,6 +149,11 @@ Gdy panel jest mały, widać w nim sam skrót. Okrągły przycisk w jego rogu ot
 można przesuwać za górny pasek i powiększać za prawy dolny róg. Zdjęcia zajmują wtedy miejsce panelu.
 **Przypnij** odkłada go z powrotem. Program pamięta położenie i wielkość okna.
 
+Okrągły przycisk nad listą serii otwiera **okno ze wszystkimi seriami**. Kafelek to cała seria, a kliknięcie do niej przechodzi.
+Kolejność: czas, nazwa, najlepsza ocena albo najpierw nieprzejrzane, każda także odwrotnie. Suwak zmienia wielkość kafelków,
+od 3 do 10 w rzędzie. Przycisk z lewej wysuwa daty: przy każdej jest liczba serii i postęp, a kliknięcie zostawia tylko ten dzień.
+Program pamięta kolejność, wielkość i to, czy daty są wysunięte. Strzałki chodzą po kafelkach, **Enter** otwiera serię, a **Esc** zamyka okno.
+
 W widoku **Porównaj** A to wybrane ujęcie, a B pierwsze z pozostałych według sortowania, najlepiej
 jeszcze nieodrzucone. Kliknięcie małego zdjęcia wstawia je na miejsce B.
 Na zdjęciach nic nie leży: nazwa jest nad każdym z nich, a pod nim decyzja (zostaw, do edycji, odrzuć) i jego
@@ -157,7 +162,7 @@ kolory co paski na małych zdjęciach i zostaje także po wyłączeniu napisów.
 Pokazuje się tylko w seriach, w których jest jakaś korekta. Na miejsce odrzuconego B wchodzi następne. Klawisze działają na A. Panel podaje raz to, co wspólne,
 a różnice w dwóch kolumnach. Zdjęcia pionowe mają panel z boku, a poziome pod spodem. Kliknij duże zdjęcie
 lub naciśnij **P**, aby porównać ten sam fragment w powiększeniu 100%. **Ctrl + klik** powiększa dalej, do 200% i 400%,
-a zwykły klik wraca do całego zdjęcia. Małe zdjęcie, które w 100% byłoby mniejsze niż w oknie, od razu powiększa się bardziej.
+a zwykły klik wraca do całego zdjęcia. Z wciśniętym Ctrl kursor zmienia się na lupkę z plusem. Małe zdjęcie, które w 100% byłoby mniejsze niż w oknie, od razu powiększa się bardziej.
 
 Okrągły przycisk w rogu listy małych zdjęć otwiera ją **w oknie**, tak samo jak panel oceny. Są w nim wszystkie
 zdjęcia serii, także A i B, a każde ma swoje stałe miejsce. Suwak na górnym pasku ustawia ich wielkość, a większe okno też je powiększa.

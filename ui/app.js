@@ -22,7 +22,9 @@ const FOLDERS = {
 };
 /** Kolejność zdjęć w oknie listy. Jest tutaj, bo ustawienia wczytują się przed resztą okna. */
 const RACK = { kin: 'wersje razem', best: 'najlepsza ocena', orig: 'najpierw oryginały', made: 'najpierw korekty', time: 'czas wykonania', name: 'nazwa' };
-const DEFAULTS = { folders: FOLDERS, side: 0, share: 2048, holes: 'jpg', fileKind: 'jpg', fileSide: 0, met: 5, grouped: true, low: false, tucked: false, strips: {}, shelf: 'lut', author: '', order: { lut: [], raw: [], fx: [], page: [], note: [], back: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', file: 'd', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, rack: { open: false, x: null, y: null, w: 460, h: 600, cols: null, sort: 'kin' }, mug: { open: false, x: null, y: null, w: 720, h: 616 }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
+/** Kolejność w oknie ze wszystkimi seriami. */
+const HOPS = { time: 'Czas', name: 'Nazwa', best: 'Najlepsza ocena', todo: 'Najpierw nieprzejrzane' };
+const DEFAULTS = { folders: FOLDERS, side: 0, share: 2048, holes: 'jpg', fileKind: 'jpg', fileSide: 0, met: 5, grouped: true, low: false, tucked: false, strips: {}, shelf: 'lut', author: '', order: { lut: [], raw: [], fx: [], page: [], note: [], back: [], preset: [] }, sort: 'total', level: 1, only: false, pairs: true, show: 'jpg', use: { sharp: true, face: true, expo: true, clarity: false, frame: false, comp: false }, pattern: 'auto', keys: { drop: 'delete', edit: 'e', keep: 'k', best: 'enter', weaker: 's', all: 'x', undo: 'z', next: ' ', zoom: 'p', info: 'i', map: 'm', grid: 'g', crop: 'c', light: 'l', color: 'b', sign: 'w', file: 'd', title: 'o', solo: 'f', right: 'arrowright', left: 'arrowleft', down: 'arrowdown', up: 'arrowup' }, over: '', caps: true, win: { open: false, x: null, y: null, w: 372, h: 560 }, rack: { open: false, x: null, y: null, w: 460, h: 600, cols: null, sort: 'kin' }, mug: { open: false, x: null, y: null, w: 720, h: 616 }, hop: { sort: 'time', back: false, cols: 6, side: false }, full: false, updates: true, more: false, tones: { highlights: 'plain', shadows: 'plain' } };
 /** @type {SelectionState} */
 const S = { lib: true, session: false, root: '', turn: 0, shots: [], info: [], series: [], marks: {}, edits: {}, failed: {}, view: 'one', kind: '', menu: false, ...structuredClone(DEFAULTS), cur: null, hist: [], zoom: null, front: null, note: '', restorable: false, legacy: new Set(), gone: new Set(), dirty: true, other: null, ratio: {}, charts: new Map(), films: new Map(), people: new Map() };
 const url = (kind, id) => `http://photo.localhost/${kind}/${S.turn}/${id}${S.shots[id]?.edited ? '?' + S.shots[id].edited : ''}`;
@@ -129,6 +131,9 @@ ICONS.fix = 'M4 20 15 9M17 7l1.500-1.500M13.500 3v3M20.500 10h-3M18.500 14.500l-
 ICONS.link = 'M10 14a4 4 0 0 0 5.700 0l3-3A4 4 0 0 0 13 5.300l-1.200 1.200M14 10a4 4 0 0 0-5.700 0l-3 3A4 4 0 0 0 11 18.700l1.200-1.200';
 ICONS.title = 'M5.500 5h13A1.500 1.500 0 0 1 20 6.500v11a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 17.500v-11A1.500 1.500 0 0 1 5.500 5zM4 16l4.500-4.500 4 4 2.500-2.500 5 5M15.500 9v.010';
 ICONS.pile = 'M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4';
+ICONS.tiles = 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z';
+ICONS.sideways = 'M4 5h16v14H4zM9.500 5v14';
+ICONS.flip = 'M8 5v14M4.500 15.500 8 19l3.500-3.500M16 19V5M12.500 8.500 16 5l3.500 3.500';
 const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${ICONS[name]}"/></svg>`;
 
 function sorted(series) {
@@ -505,6 +510,7 @@ function renderList(s) {
     }).join(''));
     el.scrollTop = top;
     S.dirty = false;
+    drawHop();
   }
   const prev = el.querySelector('.sel');
   const next = s && el.querySelector(`[data-series="${s[0]}"]`);
@@ -728,6 +734,7 @@ function pan() {
   });
   // w porównaniu oba zdjęcia mają ten sam stopień
   if (!S.zoom.k && all.length && all.every(x => x.real)) S.zoom.k = firstZoom(Math.max(...all.map(x => x.real)), S.zoom.seen);
+  for (const { b } of all) b.classList.toggle('far', farthest(S.zoom.k));
   const k = devicePixelRatio / (S.zoom.k || 1);
   const todo = all.map(({ b, view, exact, w: pw, h: ph }) => {
     const w = pw / k, h = ph / k;
@@ -908,7 +915,7 @@ function recall() {
   try { old = JSON.parse(localStorage.getItem('settings')); } catch { /* zostają domyślne */ }
   if (!old) return;
   const allowed = { show: ['jpg', 'raw', 'all'], pattern: Object.keys(PATTERNS), sort: Object.keys(labels), level: [0, 1, 2], over: ['', 'map', 'grid'], shelf: Object.keys(FOLDERS).filter(k => k !== 'raw'), side: [0, 2560, 1600], share: [2048, 0], fileKind: ['jpg', 'png', 'webp'], fileSide: [0, ...FILE_SIDES], holes: ['jpg', 'webp', 'png'] };
-  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && k !== 'win' && k !== 'rack' && k !== 'mug' && k !== 'order' && k !== 'folders' && k !== 'met' && k !== 'strips' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
+  for (const k in DEFAULTS) if (typeof old[k] === typeof DEFAULTS[k] && k !== 'use' && k !== 'keys' && k !== 'tones' && k !== 'win' && k !== 'rack' && k !== 'mug' && k !== 'hop' && k !== 'order' && k !== 'folders' && k !== 'met' && k !== 'strips' && (!allowed[k] || allowed[k].includes(old[k]))) S[k] = old[k];
   for (const k in USES) if (typeof old.use?.[k] === 'boolean') S.use[k] = old.use[k];
   for (const k in DEFAULTS.order) if (Array.isArray(old.order?.[k])) S.order = { ...S.order, [k]: old.order[k].filter(id => typeof id === 'string') };
   S.strips = Object.fromEntries(Object.entries(old.strips ?? {}).filter(([k, x]) => k in FOLDERS && x >= 0));
@@ -932,6 +939,7 @@ function recall() {
     // okno z twarzami po starcie jest zamknięte, żeby nic nie liczyło się bez pytania
     if (w) S[k] = { open: w.open === true && k !== 'mug', x: Number.isFinite(w.x) ? w.x : null, y: Number.isFinite(w.y) ? w.y : null, w: size(w.w, 300) ? w.w : DEFAULTS[k].w, h: size(w.h, 260) ? w.h : DEFAULTS[k].h, ...(k === 'rack' && { cols: Number.isInteger(w.cols) && w.cols > 0 && w.cols < 50 ? w.cols : null, sort: Object.hasOwn(RACK, w.sort) ? w.sort : 'kin' }) };
   }
+  if (old.hop) S.hop = { sort: Object.hasOwn(HOPS, old.hop.sort) ? old.hop.sort : 'time', back: old.hop.back === true, side: old.hop.side === true, cols: Number.isInteger(old.hop.cols) && old.hop.cols > 2 && old.hop.cols < 11 ? old.hop.cols : DEFAULTS.hop.cols };
   for (const k in S.tones) if (['plain', 'keep', 'auto', 'own'].includes(old.tones?.[k])) S.tones[k] = old.tones[k];
   if (!Object.values(S.use).some(Boolean)) S.use = { ...DEFAULTS.use };
   const keys = { ...DEFAULTS.keys }, own = Object.keys(keys).filter(a => old.keys?.[a] && !(a === 'zoom' && old.keys[a] === ' ' && !old.keys.next));
@@ -1267,7 +1275,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'F11') { e.preventDefault(); if (!e.repeat) fullscreen(!S.full); return; }
   if (S.lib) { if ($('busy').hidden) (KO ? collageKey : AI.page ? aiKey : IM.open ? camKey : libKey)(e); return; }
-  if (!$('crop').hidden || !$('light').hidden || !$('many').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open || $('ask').open || $('tell').open || $('fileBox').open) return;
+  if (!$('crop').hidden || !$('light').hidden || !$('many').hidden || e.ctrlKey || e.altKey || e.metaKey || e.target.tagName === 'SELECT' || !$('busy').hidden || $('confirm').open || $('ask').open || $('tell').open || $('fileBox').open || $('hop').open) return;
   const k = e.key.toLowerCase();
   if (e.target.type === 'range' && /^(arrow|home|end|page)/.test(k)) return;
   wake();

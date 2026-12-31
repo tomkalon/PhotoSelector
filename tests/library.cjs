@@ -389,7 +389,8 @@ async function photos(browser) {
   // małe zdjęcie rośnie od razu, z Ctrl jeszcze bardziej, a zwykły klik wraca do całości
   const big = () => page.waitForFunction(() => { const i = document.querySelector('#look .exact'), z = B.look.zoom; return z?.k && i.naturalWidth && i.style.width === i.naturalWidth * z.k + 'px' && i.naturalWidth * z.k > z.seen; });
   await big(); const first1 = await at(() => B.look.zoom.k);
-  await page.keyboard.down('Control'); await page.mouse.click(700, 450); await page.keyboard.up('Control'); await big();
+  const cursor = () => page.evaluate(() => getComputedStyle(document.querySelector('#look .view')).cursor);
+  assert.equal(await cursor(), 'zoom-out'); await page.keyboard.down('Control'); assert.equal(await cursor(), first1 === 4 ? 'default' : 'zoom-in'); await page.mouse.click(700, 450); await page.keyboard.up('Control'); await big();
   assert.equal(await at(() => B.look.zoom.k), Math.min(4, first1 * 2));
   await page.mouse.click(700, 450); assert.equal(await at(() => B.look.zoom), null);
   // szybkie zamknięcie i otwarcie nie może zostawić pustego podglądu

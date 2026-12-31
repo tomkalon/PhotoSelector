@@ -4,9 +4,10 @@
  * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
-  version: '0.17.3',
+  version: '0.18.0',
   items: [
-    { title: 'Zoom, który naprawdę powiększa', text: 'Na małych zdjęciach 100% bywało mniejsze niż to, co już widać w oknie. Teraz program sam dobiera 100%, 200% albo 400%. Ctrl + klik powiększa dalej, a zwykły klik wraca do całego zdjęcia. Tak samo w ocenianiu, bibliotece i Korekcie.', pics: [['zoom-przed', 'Klik w małe zdjęcie: dotąd'], ['zoom-po', 'Klik w małe zdjęcie: teraz']] },
+    { title: 'Wszystkie serie w jednym oknie', text: 'Okrągły przycisk nad listą serii otwiera okno, z którego jednym kliknięciem przejdziesz do dowolnej serii. Ustawisz w nim kolejność i wielkość kafelków, a z boku wysuniesz daty z postępem przeglądania. Program zapamięta te ustawienia.', pics: [['serie-przycisk', 'Przycisk nad listą serii'], ['serie-okno', 'Okno z wysuniętymi datami']] },
+    { title: 'Ctrl zmienia lupkę na plus', text: 'Na powiększonym zdjęciu od razu widać, co zrobi klik: minus wraca do całości, a plus z wciśniętym Ctrl powiększa dalej.', pics: [['lupka-bez', 'Zwykły klik'], ['lupka-ctrl', 'Z wciśniętym Ctrl']] },
   ],
 };
 /** Po aktualizacji z wersji `old`. Nowy użytkownik nie potrzebuje listy zmian. */

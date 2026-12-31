@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="pl">
-<head><meta charset="utf-8"><title>Gemma PhotoSelector</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="versions.css"><link rel="stylesheet" href="library.css"><link rel="stylesheet" href="import.css"><link rel="stylesheet" href="many.css"><link rel="stylesheet" href="collage.css"><link rel="stylesheet" href="ai.css"></head>
+<head><meta charset="utf-8"><title>Gemma PhotoSelector</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="versions.css"><link rel="stylesheet" href="library.css"><link rel="stylesheet" href="import.css"><link rel="stylesheet" href="many.css"><link rel="stylesheet" href="collage.css"><link rel="stylesheet" href="ai.css"><link rel="stylesheet" href="hop.css"></head>
 <body class="lib">
 <canvas id="backdrop" width="96" height="64" aria-hidden="true"></canvas>
 <header>
@@ -92,7 +92,7 @@
   </section>
 </div>
 <div id="work">
-  <aside id="list" class="glass" aria-label="Serie"><div id="progress" aria-live="polite"></div>
+  <aside id="list" class="glass" aria-label="Serie"><div id="listTop"><div id="progress" aria-live="polite"></div><button id="hopOpen" class="round" aria-label="Pokaż wszystkie serie w oknie" title="Pokaż wszystkie serie w oknie"></button></div>
     <div id="use" role="group" aria-label="Co liczyć w ocenie"><b>Oceniaj według</b><div class="chips"></div><b>Łącz w serie</b><div id="level" class="seg" role="group" aria-label="Łączenie podobnych zdjęć w serie"></div><label id="patternRow"><span>Wzorzec</span><select id="pattern"></select></label><label><span>Kolejność</span><select id="sort"><option value="total">ocena łączna</option><option value="sharp">ostrość</option><option value="face">ostrość twarzy</option><option value="expo">ekspozycja</option><option value="frame">kadr</option><option value="comp">kompozycja</option><option value="noise">najmniejszy szum</option><option value="time">czas wykonania</option></select></label></div>
     <div id="series"></div></aside>
   <main id="main"></main>
@@ -296,11 +296,12 @@
   <div class="actions"><p id="aiFoot" class="dim"></p><button id="aiNo" class="soft"></button><button id="aiGo"></button></div>
 </dialog>
 <dialog id="aiBig" aria-label="Zdjęcie"><img id="aiBigPic" alt=""></dialog>
+<dialog id="hop" aria-labelledby="hopName"><div id="hopTop"><button id="hopDays" class="round" aria-label="Daty" aria-controls="hopSide"></button><h2 id="hopName"></h2><div id="hopSort" class="seg" role="group" aria-label="Kolejność serii"></div><button id="hopBack" class="round" aria-label="Odwróć kolejność" title="Odwróć kolejność"></button><label id="hopSizer" title="Wielkość kafelków"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"/></svg><input id="hopSize" type="range" min="0" step="1" aria-label="Wielkość kafelków"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3.500 5h17v14h-17z"/></svg></label><button id="hopShut" class="round" aria-label="Zamknij" title="Zamknij (Esc)"></button></div><nav id="hopSide" aria-label="Daty" hidden></nav><div id="hopSheet"></div></dialog>
 <div id="about" popover="manual" role="tooltip"></div>
 <div id="busy" hidden><div class="panel"><p id="busytext"></p><button id="busyStop" class="soft" hidden>Przerwij</button></div></div>
 <script src="versions.js"></script>
 <script src="app.js"></script>
-<script src="panel.js"></script><script src="people.js"></script>
+<script src="panel.js"></script><script src="people.js"></script><script src="hop.js"></script>
 <script src="crop.js"></script>
 <script src="light.js"></script><script src="luts.js"></script><script src="layers.js"></script><script src="back.js"></script><script src="words.js"></script><script src="leaf.js"></script><script src="caption.js"></script>
 <script src="effects.js"></script>
