@@ -2,6 +2,19 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.17.1
+
+### Celniejsze zamknięte oczy
+
+Oczy oceniają teraz dwa nowe modele, a nie jeden. W próbie na prawdziwych zdjęciach błędnych czerwonych ramek było ponad trzy razy mniej. Żółta ramka „Może” to podejrzenie, które warto sprawdzić samemu.
+
+![Celniejsze zamknięte oczy](upgrades/0.17.1/twarze.webp)
+
+### Starsze oceny poprawią się same
+
+Napis „Oczy 2/5” program przeliczy przy pierwszym otwarciu zdjęć. Reszta oceny się nie zmieni, a zdjęcia nadal nie wychodzą z komputera.
+
+
 ## 0.17.0
 
 ### Twarze z całej serii

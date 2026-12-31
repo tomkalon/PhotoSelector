@@ -95,7 +95,7 @@ fn main() {
         lap();
         let (_, floor) = std::hint::black_box(sharpness_and_floor(&g));
         lap();
-        let look = std::hint::black_box(faces::look(&small, &g, 1, floor)).unwrap_or_default();
+        let look = std::hint::black_box(faces::look(&small, &g, Some(&rgb), 1, floor)).unwrap_or_default();
         lap();
         let _ = std::hint::black_box(crop::framing(&small, &look.found));
         lap();

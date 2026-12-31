@@ -58,6 +58,9 @@ pub struct Analysis {
     /// Czy małe zdjęcie zmierzono już tak samo jak duże. Oceny małych plików sprzed 0.15.0 liczymy raz jeszcze.
     #[serde(default)]
     pub even: bool,
+    /// Czy oczy oceniły już modele z 0.17.1. W starszych ocenach liczymy raz jeszcze same oczy.
+    #[serde(default)]
+    pub lids: bool,
     #[serde(default)]
     pub sig: Vec<f32>,
     /// Mały kolorowy obrazek do łączenia w serie, patrz `alike`.
@@ -770,7 +773,7 @@ pub struct Portrait {
     /// Środek i szerokość, w częściach dłuższego boku zdjęcia ustawionego prosto. Po nich program łączy tę samą osobę w serii.
     pub spot: [f32; 3],
     /// Na ile pewne jest, że oboje oczu jest zamkniętych. `None`, gdy twarz jest na to za mała.
-    pub closed: Option<f32>,
+    pub eyes: Option<faces::Eyes>,
     /// Wycinek JPG ustawiony prosto.
     pub jpg: Vec<u8>,
 }
@@ -787,11 +790,10 @@ pub fn portraits(path: &Path) -> Result<Vec<Portrait>, String> {
     if main.is_empty() {
         return Ok(vec![]);
     }
-    let (g, _) = measured(&rgb, 0);
     let (uw, uh) = if o >= 5 { (h as f32, w as f32) } else { (w as f32, h as f32) };
     let long = uw.max(uh);
     let mut out = main
-        .iter()
+        .par_iter()
         .map(|f| {
             let at = f.unturned(o);
             // kwadrat z włosami i brodą; przy brzegu zdjęcia przesuwa się do środka
@@ -801,13 +803,23 @@ pub fn portraits(path: &Path) -> Result<Vec<Portrait>, String> {
             let cut = if side > PORTRAIT { shrink_rgb(&cut, PORTRAIT, PORTRAIT) } else { cut };
             Ok(Portrait {
                 spot: [(f.x + f.w / 2.0) * uw / long, (f.y + f.h / 2.0) * uh / long, f.w * uw / long],
-                closed: faces::closed_eyes(&g, &at, o)?.map(|e| e[0].min(e[1])),
+                eyes: faces::Gaze::new(&rgb, f, o).map(|g| g.eyes()).transpose()?,
                 jpg: encode(&turn(cut.into(), o).into_rgb8(), icc.as_deref(), None, 85, jpeg_encoder::SamplingFactor::F_2_2)?,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
     out.sort_by(|a, b| a.spot[0].total_cmp(&b.spot[0]));
     Ok(out)
+}
+
+/// Ile osób ma zamknięte oczy, bez liczenia reszty oceny. `photo` jak w [`Analysis`].
+pub fn closed(path: &Path, photo: Option<[u32; 4]>) -> Result<u32, String> {
+    let Loaded { mut rgb, o, .. } = load(path, &meta::jpg_bytes(path).map_err(|e| e.to_string())?)?;
+    if let Some([x, y, w, h]) = photo {
+        rgb = image::imageops::crop_imm(&rgb, x, y, w, h).to_image();
+    }
+    let small = to_search(screen(&rgb)?.as_ref().unwrap_or(&rgb), rgb.dimensions(), o).into_rgb8();
+    faces::closed(&small, &rgb, o)
 }
 
 /// Ostrość, ostrość twarzy i szum ustawionego prosto zdjęcia, liczone tak samo jak w [`analyze`].
@@ -820,7 +832,7 @@ pub fn rate(rgb: &RgbImage, full: u32) -> (f32, Option<f32>, Option<f32>) {
         Ok(Some(v)) => shrink_rgb(&v, w, h),
         _ => shrink_rgb(rgb, w, h),
     };
-    (sharp, faces::look(&small, &g, 1, floor).unwrap_or_default().sharp, noise_rgb(rgb))
+    (sharp, faces::look(&small, &g, None, 1, floor).unwrap_or_default().sharp, noise_rgb(rgb))
 }
 
 pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
@@ -856,11 +868,11 @@ pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
         small = shrink_rgb(&rgb, sw, sh).into();
     }
     let mut noise = noise_rgb(&rgb);
-    drop(rgb);
     let map = image::GrayImage::from_raw(cols as u32, rows as u32, map).map(|m| turn(m.into(), o).into_luma8()).unwrap_or_default();
     // bez modelu ocena nadal ma sens, a jego awarię zgłasza `faces::check` przy starcie
     let small = small.into_rgb8();
-    let mut look = faces::look(&small, &g, o, floor).unwrap_or_default();
+    let mut look = faces::look(&small, &g, Some(&rgb), o, floor).unwrap_or_default();
+    drop(rgb);
     if let Some(u) = under {
         sharp = sharp.min(u.sharp.unwrap_or(100.0));
         look.sharp = look.sharp.map(|v| v.min(u.face.unwrap_or(100.0)));
@@ -886,6 +898,7 @@ pub fn analyze(path: &Path, with_view: bool) -> Result<Analyzed, String> {
         photo: framed,
         apart: true,
         even: true,
+        lids: true,
         noise,
         blown,
         crushed,

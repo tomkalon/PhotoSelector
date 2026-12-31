@@ -67,7 +67,7 @@ fn main() {
                     .iter()
                     .map(|f| {
                         let sharp: Vec<Option<f32>> = std::iter::once(&g).chain(&versions).map(|g| faces::face_sharpness(g, f, floor)).collect();
-                        let eyes = faces::closed_eyes(&g, f, 1).unwrap();
+                        let eyes = faces::Gaze::new(&img, f, 1).map(|g| (g.lids().unwrap(), g.blink().unwrap()));
                         let (w, h) = (img.width() as f32, img.height() as f32);
                         let side = (f.w * w).max(f.h * h) * 1.1;
                         let (x, y) = (((f.x + f.w / 2.0) * w - side / 2.0).max(0.0) as u32, ((f.y + f.h / 2.0) * h - side / 2.0).max(0.0) as u32);
@@ -90,10 +90,10 @@ fn main() {
                 f.score,
                 s[0],
                 s[1..].join("/"),
-                eyes.map_or("–".into(), |e| format!("{:.2} {:.2}", e[0], e[1]))
+                eyes.map_or("–".into(), |e| format!("{:.2}, mimika {:.2}", e.0, e.1))
             );
             if let Some(e) = eyes {
-                crops.push((e[0].min(e[1]), format!("{name}#{i}"), crop));
+                crops.push((e.1, format!("{name}#{i}"), crop));
             }
         }
     }

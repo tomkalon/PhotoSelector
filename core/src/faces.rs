@@ -1,9 +1,11 @@
 //! Twarze i oczy. Wszystko liczone na tym komputerze, modele są wbudowane w program.
 //!
 //! - `face.onnx`: YuNet 2023mar z OpenCV Zoo (MIT, © 2020 Shiqi Yu)
-//! - `eye.onnx`: open-closed-eye-0001 z Open Model Zoo (Apache-2.0, © Intel)
-use crate::analyze::{Floor, Gray, sharpness_in, shrink_rgb};
+//! - `eye.onnx`: OCEC, wariant S (MIT, © 2025 Katsuya Hyodo)
+//! - `mesh.onnx` i `mimic.onnx`: MediaPipe Face Landmarker, punkty twarzy i mimika (Apache-2.0, © Google)
+use crate::analyze::{EDGE, Floor, Gray, sharpness_in, shrink_rgb};
 use image::RgbImage;
+use rayon::prelude::*;
 use std::sync::{Arc, OnceLock};
 use tract_onnx::prelude::*;
 
@@ -25,7 +27,7 @@ pub struct Face {
     pub score: f32,
 }
 
-fn load(mut bytes: &[u8], shape: [usize; 4]) -> Result<Plan, String> {
+fn load(mut bytes: &[u8], shape: &[usize]) -> Result<Plan, String> {
     // model zapisano z opisem kształtów dla 640 × 640, a sieć przyjmuje dowolny rozmiar podzielny przez 32
     tract_onnx::onnx()
         .with_ignore_output_shapes(true)
@@ -41,12 +43,22 @@ fn load(mut bytes: &[u8], shape: [usize; 4]) -> Result<Plan, String> {
 fn face_plan(portrait: bool) -> Result<&'static Plan, String> {
     static PLANS: [OnceLock<Result<Plan, String>>; 2] = [const { OnceLock::new() }; 2];
     let (h, w) = if portrait { (LONG, SHORT) } else { (SHORT, LONG) };
-    PLANS[usize::from(portrait)].get_or_init(|| load(include_bytes!("../models/face.onnx"), [1, 3, h, w])).as_ref().map_err(Clone::clone)
+    PLANS[usize::from(portrait)].get_or_init(|| load(include_bytes!("../models/face.onnx"), &[1, 3, h, w])).as_ref().map_err(Clone::clone)
 }
 
-fn eye_plan() -> Result<&'static Plan, String> {
-    static PLAN: OnceLock<Result<Plan, String>> = OnceLock::new();
-    PLAN.get_or_init(|| load(include_bytes!("../models/eye.onnx"), [1, 3, 32, 32])).as_ref().map_err(Clone::clone)
+/// Model oczu lub twarzy, wczytywany przy pierwszym użyciu.
+struct Model {
+    bytes: &'static [u8],
+    shape: &'static [usize],
+    plan: OnceLock<Result<Plan, String>>,
+}
+
+static EYE: Model = Model { bytes: include_bytes!("../models/eye.onnx"), shape: &[1, 3, 24, 40], plan: OnceLock::new() };
+static MESH: Model = Model { bytes: include_bytes!("../models/mesh.onnx"), shape: &[1, 256, 256, 3], plan: OnceLock::new() };
+static MIMIC: Model = Model { bytes: include_bytes!("../models/mimic.onnx"), shape: &[1, 146, 2], plan: OnceLock::new() };
+
+fn plan(m: &'static Model) -> Result<&'static Plan, String> {
+    m.plan.get_or_init(|| load(m.bytes, m.shape)).as_ref().map_err(Clone::clone)
 }
 
 /// Rozmiar, do którego trzeba zmniejszyć zdjęcie przed [`detect`].
@@ -115,7 +127,8 @@ pub fn detect(img: &RgbImage) -> Result<Vec<Face>, String> {
 /// Czy modele działają na tym komputerze.
 pub fn check() -> Result<(), String> {
     detect(&RgbImage::new(LONG as u32, SHORT as u32))?;
-    eye_plan().map(|_| ())
+    // naraz, bo wczytanie największego trwa pół sekundy
+    [&EYE, &MESH, &MIMIC].into_par_iter().try_for_each(|m| plan(m).map(|_| ()))
 }
 
 /// Zostawia najpewniejsze z nakładających się wykryć.
@@ -177,9 +190,16 @@ impl Face {
     }
 }
 
-/// Od tylu oczy uznajemy za zamknięte, a od [`MAYBE`] tylko za podejrzane.
-pub const CLOSED: f32 = 0.8;
-pub const MAYBE: f32 = 0.5;
+/// Od tylu podejrzane są wycinki oczu i mimika. Dobrane na zbiorze CEW i na prawdziwych zdjęciach grupowych.
+const LIDS: f32 = 0.7;
+const BLINK: f32 = 0.35;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Eyes {
+    Open,
+    Maybe,
+    Closed,
+}
 
 /// Podsumowanie głównych twarzy na zdjęciu.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -193,65 +213,158 @@ pub struct Look {
     pub found: Vec<Face>,
 }
 
-/// `small` jest ustawione prosto, `g` to większy obraz przed obrotem według `o`.
-pub fn look(small: &RgbImage, g: &Gray, o: u16, floor: Floor) -> Result<Look, String> {
+/// `small` jest ustawione prosto, `g` to większy obraz przed obrotem według `o`, a `rgb` to cały plik.
+/// Bez `rgb` nie ocenia oczu.
+pub fn look(small: &RgbImage, g: &Gray, rgb: Option<&RgbImage>, o: u16, floor: Floor) -> Result<Look, String> {
     let found = detect(small)?;
     let mut l = Look::default();
     let mut sharp = Vec::new();
     for f in main_faces(&found) {
-        let f = f.unturned(o);
         l.main += 1;
-        sharp.extend(face_sharpness(g, &f, floor));
-        l.closed += u32::from(closed_eyes(g, &f, o)?.is_some_and(|e| e[0].min(e[1]) > CLOSED));
+        sharp.extend(face_sharpness(g, &f.unturned(o), floor));
+        l.closed += u32::from(shut(rgb, f, o)?);
     }
     l.found = found;
     l.sharp = (!sharp.is_empty()).then(|| sharp.iter().sum::<f32>() / sharp.len() as f32);
     Ok(l)
 }
 
-/// Prawdopodobieństwo, że oko jest zamknięte, dla obu oczu. `None`, gdy twarz jest za mała.
-/// `f` i `g` są w układzie pliku o orientacji `o`.
-pub fn closed_eyes(g: &Gray, f: &Face, o: u16) -> Result<Option<[f32; 2]>, String> {
-    let at = |e: (f32, f32)| (e.0 * g.w as f32, e.1 * g.h as f32);
-    let (a, b) = (at(f.eyes[0]), at(f.eyes[1]));
-    let d = (a.0 - b.0).hypot(a.1 - b.1);
-    if d < 28.0 {
-        return Ok(None);
-    }
-    let mut r = [0.0; 2];
-    for (r, e) in r.iter_mut().zip([a, b]) {
-        let side = d * 0.8;
-        let (x0, y0) = (e.0 - side / 2.0, e.1 - side / 2.0);
-        if x0 < 0.0 || y0 < 0.0 || x0 + side >= g.w as f32 || y0 + side >= g.h as f32 {
-            return Ok(None);
-        }
-        let mut patch = [0f32; 32 * 32];
-        for y in 0..32 {
-            for x in 0..32 {
-                // średnia z pola, żeby duże oko nie traciło szczegółów przypadkowo
-                let k = side / 32.0;
-                let (ax, bx) = ((x0 + x as f32 * k) as usize, (x0 + (x + 1) as f32 * k) as usize);
-                let (ay, by) = ((y0 + y as f32 * k) as usize, (y0 + (y + 1) as f32 * k) as usize);
-                let (bx, by) = (bx.max(ax + 1).min(g.w), by.max(ay + 1).min(g.h));
-                let s: f32 = (ay..by).map(|y| g.px[y * g.w + ax..y * g.w + bx].iter().sum::<f32>()).sum();
-                patch[y * 32 + x] = (s / ((bx - ax) * (by - ay)) as f32 * 255.0 - 127.0) / 255.0;
+fn shut(rgb: Option<&RgbImage>, f: &Face, o: u16) -> Result<bool, String> {
+    rgb.and_then(|v| Gaze::new(v, f, o)).map_or(Ok(false), |g| g.closed())
+}
+
+/// Ile głównych osób ma zamknięte oczy. Tak samo liczy [`look`].
+pub fn closed(small: &RgbImage, rgb: &RgbImage, o: u16) -> Result<u32, String> {
+    main_faces(&detect(small)?).iter().try_fold(0, |n, f| Ok(n + u32::from(shut(Some(rgb), f, o)?)))
+}
+
+/// Punkty twarzy, z których `mimic.onnx` czyta mimikę, po kolei jak w `face_blendshapes_graph.cc` z MediaPipe.
+const POINTS: [usize; 146] = [
+    0, 1, 4, 5, 6, 7, 8, 10, 13, 14, 17, 21, 33, 37, 39, 40, 46, 52, 53, 54, 55, 58, 61, 63, 65, 66, 67, 70, 78, 80, 81, 82, 84, 87, 88, 91, 93, 95, 103, 105,
+    107, 109, 127, 132, 133, 136, 144, 145, 146, 148, 149, 150, 152, 153, 154, 155, 157, 158, 159, 160, 161, 162, 163, 168, 172, 173, 176, 178, 181, 185, 191,
+    195, 197, 234, 246, 249, 251, 263, 267, 269, 270, 276, 282, 283, 284, 285, 288, 291, 293, 295, 296, 297, 300, 308, 310, 311, 312, 314, 317, 318, 321, 323,
+    324, 332, 334, 336, 338, 356, 361, 362, 365, 373, 374, 375, 377, 378, 379, 380, 381, 382, 384, 385, 386, 387, 388, 389, 390, 397, 398, 400, 402, 405, 409,
+    415, 454, 466, 468, 469, 470, 471, 472, 473, 474, 475, 476, 477,
+];
+
+/// Kwadrat lub prostokąt wycięty z pliku o orientacji `o`: ustawiony prosto, obrócony razem z głową
+/// i zmniejszony do `w` × `h`. Środek i szerokość są w punktach zdjęcia ustawionego prosto, a kolory 0–1.
+fn patch(rgb: &RgbImage, o: u16, mid: (f32, f32), dir: (f32, f32), wide: f32, (w, h): (usize, usize)) -> Vec<[f32; 3]> {
+    let (fw, fh) = (rgb.width() as f32, rgb.height() as f32);
+    let (uw, uh) = if o >= 5 { (fh, fw) } else { (fw, fh) };
+    let file = |x: f32, y: f32| {
+        let (u, v) = unturn(o, (x / uw, y / uh));
+        (u * fw - 0.5, v * fh - 0.5)
+    };
+    let step = wide / w as f32;
+    // przejście z punktów wycinka do pliku jest liniowe, więc wystarczą początek i dwa kroki
+    let start = file(mid.0, mid.1);
+    let (right, down) = (file(mid.0 + dir.0 * step, mid.1 + dir.1 * step), file(mid.0 - dir.1 * step, mid.1 + dir.0 * step));
+    let (right, down) = ((right.0 - start.0, right.1 - start.1), (down.0 - start.0, down.1 - start.1));
+    let (cols, raw) = (rgb.width() as usize, rgb.as_raw().as_chunks::<3>().0);
+    let n = (step.ceil() as usize).clamp(2, 6);
+    let part = 1.0 / (n * n) as f32 / 255.0;
+    let mut out = Vec::with_capacity(w * h);
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = [0.0; 3];
+            for k in 0..n * n {
+                let u = x as f32 + ((k % n) as f32 + 0.5) / n as f32 - w as f32 / 2.0;
+                let v = y as f32 + ((k / n) as f32 + 0.5) / n as f32 - h as f32 / 2.0;
+                // poza zdjęciem powtarza się jego brzeg
+                let px = (start.0 + u * right.0 + v * down.0).clamp(0.0, fw - 1.0);
+                let py = (start.1 + u * right.1 + v * down.1).clamp(0.0, fh - 1.0);
+                let (x0, y0, fx, fy) = (px as usize, py as usize, px.fract(), py.fract());
+                let (x1, y1) = ((x0 + 1).min(cols - 1), (y0 + 1).min(rgb.height() as usize - 1));
+                let (a, b, c, d) = (raw[y0 * cols + x0], raw[y0 * cols + x1], raw[y1 * cols + x0], raw[y1 * cols + x1]);
+                for i in 0..3 {
+                    let top = f32::from(a[i]) * (1.0 - fx) + f32::from(b[i]) * fx;
+                    let low = f32::from(c[i]) * (1.0 - fx) + f32::from(d[i]) * fx;
+                    sum[i] += (top * (1.0 - fy) + low * fy) * part;
+                }
             }
+            out.push(sum);
         }
-        // model zna tylko oczy ustawione prosto
-        let mut px = vec![0f32; 3 * 32 * 32];
-        for i in 0..1024 {
-            let (x, y) = unturn(o, (((i % 32) as f32 + 0.5) / 32.0, ((i / 32) as f32 + 0.5) / 32.0));
-            let v = patch[(y * 32.0) as usize * 32 + (x * 32.0) as usize];
-            (0..3).for_each(|c| px[c * 1024 + i] = v);
-        }
-        let t = Tensor::from_shape(&[1, 3, 32, 32], &px).map_err(|e| e.to_string())?;
-        let out = eye_plan()?.run(tvec!(t.into())).map_err(|e| e.to_string())?;
-        let v: Vec<f32> = out[0].to_plain_array_view::<f32>().map_err(|e| e.to_string())?.iter().copied().collect();
-        // Opis w Open Model Zoo podaje kolejność [open, closed], ale jest odwrotnie:
-        // sprawdzone na 140 twarzach arkuszem z `examples/faces.rs`.
-        *r = v.first().copied().unwrap_or(0.0);
     }
-    Ok(Some(r))
+    out
+}
+
+fn run(plan: &Plan, shape: &[usize], px: &[f32], len: usize) -> Result<Vec<f32>, String> {
+    let t = Tensor::from_shape(shape, px).map_err(|e| e.to_string())?;
+    let out = plan.run(tvec!(t.into())).map_err(|e| e.to_string())?;
+    let out = out.iter().find(|t| t.len() == len).ok_or("model: brak wyjścia")?;
+    out.to_plain_array_view::<f32>().map(|v| v.iter().copied().collect()).map_err(|e| e.to_string())
+}
+
+/// Twarz do oceny oczu, w punktach zdjęcia ustawionego prosto.
+pub struct Gaze<'a> {
+    rgb: &'a RgbImage,
+    o: u16,
+    eyes: [(f32, f32); 2],
+    gap: f32,
+    dir: (f32, f32),
+    mid: (f32, f32),
+    side: f32,
+}
+
+impl<'a> Gaze<'a> {
+    /// `rgb` to cały plik przed obrotem według `o`, a `f` leży na zdjęciu ustawionym prosto.
+    /// `None`, gdy oczy są za małe albo poza kadrem: tam każdy model tylko zgaduje.
+    pub fn new(rgb: &'a RgbImage, f: &Face, o: u16) -> Option<Self> {
+        let (w, h) = (rgb.width() as f32, rgb.height() as f32);
+        let (w, h) = if o >= 5 { (h, w) } else { (w, h) };
+        let eyes = f.eyes.map(|e| (e.0 * w, e.1 * h));
+        let [a, b] = eyes;
+        let gap = (b.0 - a.0).hypot(b.1 - a.1);
+        let inside = |p: (f32, f32)| p.0 > gap * 0.2 && p.1 > gap * 0.2 && p.0 < w - gap * 0.2 && p.1 < h - gap * 0.2;
+        let measured = gap * (EDGE as f32 / w.max(h)).min(1.0);
+        (measured >= 28.0 && inside(a) && inside(b)).then(|| Self {
+            rgb,
+            o,
+            eyes,
+            gap,
+            dir: ((b.0 - a.0) / gap, (b.1 - a.1) / gap),
+            mid: ((f.x + f.w / 2.0) * w, (f.y + f.h / 2.0) * h),
+            side: (f.w * w).max(f.h * h),
+        })
+    }
+
+    /// Na ile zamknięte jest oko bardziej otwarte, z samych wycinków oczu. Szybkie, ale mylą je zmrużone oczy.
+    pub fn lids(&self) -> Result<f32, String> {
+        let mut least = 1f32;
+        for e in self.eyes {
+            let p = patch(self.rgb, self.o, e, self.dir, self.gap * 0.55, (40, 24));
+            let px: Vec<f32> = (0..3).flat_map(|i| p.iter().map(move |c| c[i])).collect();
+            let open = run(plan(&EYE)?, &[1, 3, 24, 40], &px, 1)?;
+            least = least.min(1.0 - open.first().copied().unwrap_or(1.0));
+        }
+        Ok(least)
+    }
+
+    /// To samo z mimiki całej twarzy. Pewniejsze, ale ok. 80 ms na twarz.
+    pub fn blink(&self) -> Result<f32, String> {
+        let px = patch(self.rgb, self.o, self.mid, self.dir, self.side * 1.5, (256, 256));
+        let p = run(plan(&MESH)?, &[1, 256, 256, 3], px.as_flattened(), 478 * 3)?;
+        let list: Vec<f32> = POINTS.iter().flat_map(|i| [p[i * 3], p[i * 3 + 1]]).collect();
+        // 9 i 10 to mrugnięcie lewym i prawym okiem
+        run(plan(&MIMIC)?, &[1, 146, 2], &list, 52).map(|v| v[9].min(v[10]))
+    }
+
+    /// Zamknięte, gdy zgadzają się oba sposoby. Gdy podejrzewa je sama mimika, to tylko „może”.
+    pub fn eyes(&self) -> Result<Eyes, String> {
+        Ok(if self.blink()? <= BLINK {
+            Eyes::Open
+        } else if self.lids()? > LIDS {
+            Eyes::Closed
+        } else {
+            Eyes::Maybe
+        })
+    }
+
+    /// To samo co [`Eyes::Closed`], ale wolniejszy model dostaje tylko podejrzane twarze.
+    pub fn closed(&self) -> Result<bool, String> {
+        Ok(self.lids()? > LIDS && self.blink()? > BLINK)
+    }
 }
 
 #[cfg(test)]
@@ -275,14 +388,43 @@ mod tests {
     }
 
     #[test]
+    fn a_patch_is_upright_in_every_orientation() {
+        // lewy górny róg czerwony, prawy górny zielony, dół ciemny
+        let up = RgbImage::from_fn(80, 60, |x, y| {
+            image::Rgb(if y >= 30 {
+                [20; 3]
+            } else if x < 40 {
+                [250, 0, 0]
+            } else {
+                [0, 250, 0]
+            })
+        });
+        let (mid, straight) = ((40.0, 30.0), (1.0, 0.0));
+        let want = patch(&up, 1, mid, straight, 40.0, (4, 4));
+        assert!(want[0][0] > 0.9 && want[3][1] > 0.9 && want[12][0] < 0.1);
+        for o in 1..=8 {
+            // plik, który po obrocie według `o` daje `up`
+            let back = [0, 1, 2, 3, 4, 5, 8, 7, 6][usize::from(o)];
+            let file = turn(DynamicImage::from(up.clone()), back).into_rgb8();
+            let got = patch(&file, o, mid, straight, 40.0, (4, 4));
+            assert!(want.iter().flatten().zip(got.iter().flatten()).all(|(a, b)| (a - b).abs() < 0.02), "orientacja {o}");
+        }
+        // przechylona głowa: „w prawo” idzie wtedy w dół zdjęcia
+        let tilted = patch(&up, 1, mid, (0.0, 1.0), 40.0, (4, 4));
+        assert!(tilted[0][1] > 0.9 && tilted[12][0] > 0.9 && tilted[3][0] < 0.1);
+    }
+
+    #[test]
     fn models_load_and_empty_image_has_no_faces() {
         for (w, h) in [(960, 640), (300, 900), (40, 30)] {
             assert_eq!(detect(&RgbImage::from_pixel(w, h, image::Rgb([90, 90, 90]))).unwrap(), vec![]);
         }
-        let g = Gray { w: 400, h: 400, px: vec![0.5; 160_000] };
         let f = Face { x: 0.25, y: 0.25, w: 0.5, h: 0.5, eyes: [(0.4, 0.45), (0.6, 0.45)], score: 1.0 };
-        let e = closed_eyes(&g, &f, 1).unwrap().unwrap();
-        assert!(e.iter().all(|v| (0.0..=1.0).contains(v)));
+        let grey = RgbImage::from_pixel(400, 400, image::Rgb([128; 3]));
+        let gaze = Gaze::new(&grey, &f, 1).unwrap();
+        assert!([gaze.lids().unwrap(), gaze.blink().unwrap()].iter().all(|v| (0.0..=1.0).contains(v)));
+        assert!(Gaze::new(&grey, &Face { eyes: [(0.4, 0.45), (0.45, 0.45)], ..f.clone() }, 1).is_none(), "za małe");
+        assert!(Gaze::new(&grey, &Face { eyes: [(0.01, 0.45), (0.3, 0.45)], ..f }, 1).is_none(), "poza kadrem");
         assert_eq!(main_faces(&[]).len(), 0);
     }
 }

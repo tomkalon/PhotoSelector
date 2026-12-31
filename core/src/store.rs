@@ -357,6 +357,18 @@ impl Store {
             }
             Some(a)
         };
+        let saved = || {
+            let mut a = saved()?;
+            if !a.lids {
+                // gdy zdjęcia nie da się teraz odczytać, zostaje to, co było
+                if a.faces > 0 {
+                    a.closed = analyze::closed(&root.join(&f.rel), a.photo).unwrap_or(a.closed);
+                }
+                a.lids = true;
+                let _ = replace(&js, &serde_json::to_vec(&a).unwrap_or_default(), false);
+            }
+            Some(a)
+        };
         self.cached(self.key(root, f), saved, || {
             let a = analyze::analyze(&root.join(&f.rel), !self.has_view(root, f))?;
             if let Some(v) = &a.view {

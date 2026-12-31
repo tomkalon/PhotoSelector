@@ -221,14 +221,14 @@ obniża czystość. Kopie zapisane przed 0.10.2 program porównuje w tym celu z 
 Po aktualizacji silnik jednorazowo przeliczy oceny przy otwieraniu zdjęć.
 
 Napis **Oczy 2/5** na miniaturze ostrzega, że dwie z pięciu osób mogą mieć zamknięte oczy.
-Spojrzenie w dół, na przykład w nuty, wygląda dla programu tak samo, więc ostrzeżenie nie
-zmienia punktów. Twarze są wykrywane na tym komputerze, bez wysyłania zdjęć.
+Spojrzenie w dół, na przykład w nuty, i mocno zmrużone oczy mogą go zmylić, więc ostrzeżenie nie
+zmienia punktów. Oczy w małych twarzach pomija, bo tam zwykle się myli. Twarze są wykrywane na tym komputerze, bez wysyłania zdjęć.
 
 ### Twarze z serii
 
 Buzia obok przycisku **Odrzuć** otwiera okno z twarzami. Każdy wiersz to jedno zdjęcie z serii, a każda kolumna to jedna osoba.
 
-- Czerwona ramka to zamknięte oczy, żółta to „może”. Z lewej widać, ile osób ma oczy otwarte.
+- Czerwona ramka to zamknięte oczy: zgadzają się co do tego dwa modele. Żółta to „może”, czyli podejrzewa to tylko jeden z nich. Z lewej widać, ile osób ma oczy otwarte.
 - Kliknięcie twarzy pokazuje to zdjęcie, a przyciski z prawej od razu je zostawiają albo odrzucają.
 - Kropka przy buzi mówi, że na wybranym zdjęciu ktoś może mieć zamknięte oczy. Gdy w serii nie ma twarzy, buzia jest wyszarzona.
 - Program szuka twarzy dopiero po otwarciu okna i nie zapisuje ich na dysku. Po uruchomieniu okno jest zawsze zamknięte.

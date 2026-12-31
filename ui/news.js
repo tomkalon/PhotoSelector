@@ -4,11 +4,10 @@
  * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
-  version: '0.17.0',
+  version: '0.17.1',
   items: [
-    { title: 'Twarze z całej serii', text: 'Buzia obok przycisku „Odrzuć” otwiera okno z twarzami. Wiersz to zdjęcie, kolumna to osoba, a czerwona ramka to zamknięte oczy. Zdjęcie zostawisz albo odrzucisz od razu w tym oknie.', pics: [['twarze', '']] },
-    { title: 'Liczy dopiero na życzenie', text: 'Program szuka twarzy, gdy otworzysz okno, więc ocenianie nie jest wolniejsze. Kropka przy buzi mówi, że ktoś może mieć zamknięte oczy. Zdjęcia nie wychodzą z komputera.', pics: [['buzia', '']] },
-    { title: 'Pięć nowych LUT-ów do RAW-ów', text: 'Rosa na krajobraz, Szlak na ludzi w lesie i w górach, Miód na ciepłe światło, Pamiątka w stylu dawnej odbitki i czarno-biały Grafit. Na obrazku jest rysunek przepuszczony przez te LUT-y.', pics: [['luty-raw', '']] },
+    { title: 'Celniejsze zamknięte oczy', text: 'Oczy oceniają teraz dwa nowe modele, a nie jeden. W próbie na prawdziwych zdjęciach błędnych czerwonych ramek było ponad trzy razy mniej. Żółta ramka „Może” to podejrzenie, które warto sprawdzić samemu.', pics: [['twarze', '']] },
+    { title: 'Starsze oceny poprawią się same', text: 'Napis „Oczy 2/5” program przeliczy przy pierwszym otwarciu zdjęć. Reszta oceny się nie zmieni, a zdjęcia nadal nie wychodzą z komputera.', pics: [] },
   ],
 };
 /** Po aktualizacji z wersji `old`. Nowy użytkownik nie potrzebuje listy zmian. */
