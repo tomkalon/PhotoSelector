@@ -366,7 +366,7 @@ async function loadLook() {
 async function readOwn(mine = L) {
   try {
     const [r, cards] = await Promise.all([invoke('preset_list'), invoke('card_list')]);
-    if (L === mine) L.own = { effects: r.effects.filter(e => fxOf(e).length), presets: r.presets, cards };
+    if (L === mine) { Object.assign(L, { ownRead: true, own: { effects: r.effects.filter(e => fxOf(e).length), presets: r.presets, cards } }); dropLost(); }
   } catch (e) { report('lista presetów: ' + e); }
 }
 /** `kind`: „effect” zapisuje sam wybrany efekt, a „preset” styl i wszystkie włączone. */

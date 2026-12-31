@@ -2,6 +2,16 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.17.2
+
+### Preset pamięta, co było przed nim
+
+Zapisz korektę, wróć do niej nawet po kilku dniach i kliknij podświetlony preset. Zniknie razem ze swoimi efektami, a wrócą LUT i efekty sprzed niego. Działa to na zdjęciach zapisanych od tej wersji.
+
+| Preset po ponownym otwarciu | Po kliknięciu |
+| --- | --- |
+| ![Preset po ponownym otwarciu](upgrades/0.17.2/preset-przed.webp) | ![Po kliknięciu](upgrades/0.17.2/preset-po.webp) |
+
 ## 0.17.1
 
 ### Celniejsze zamknięte oczy

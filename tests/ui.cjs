@@ -180,6 +180,38 @@ async function history(page, key, slide) {
   await page.evaluate(() => { S.edits = {}; window.past = []; });
 }
 
+/** Preset zapamiętany przy zdjęciu: po ponownym otwarciu nadal da się go zdjąć jednym klikiem. */
+async function wornPreset(page, key, slide) {
+  const now = () => page.evaluate(() => [L.preset, L.c.style, L.strength, active(), L.start === allNow()]), album = '[data-preset="preset:album"]';
+  const save = async () => { await key('Enter'); await page.waitForSelector('#light', { state: 'hidden' }); }, open = async () => { await key('b'); await page.waitForFunction(() => L?.ownRead && L.steps.length > 2); };
+  await page.evaluate(() => { window.past = []; S.edits = {}; Object.assign(S, structuredClone(DEFAULTS), { grouped: false }); });
+  await key('b'); await page.waitForFunction(() => L.looks);
+  for (const b of ['[data-look=cool]', '[data-kind=fx]', '[data-fx="fx:grain"]', '[data-kind=preset]', album]) { await page.click(b); await page.evaluate(() => settleStep()); }
+  await slide('preset-strength', .5); await page.evaluate(() => settleStep());
+  const light = await page.evaluate(() => canon(takeStep()));
+  await save();
+  // stan okna ma tylko ostatni krok
+  assert.deepEqual(await page.evaluate(() => window.past.map(s => 'state' in s)), await page.evaluate(() => window.past.map((_, i) => i === window.past.length - 1)));
+  await open();
+  assert.deepEqual([(await now()).slice(0, 3), (await now())[4], await page.evaluate(() => canon(takeStep()))], [['preset:album', 'retro', .5], true, light]);
+  assert.equal(await page.locator(album).getAttribute('aria-pressed'), 'true');
+  await page.click(album);
+  assert.deepEqual((await now()).slice(0, 4), [null, 'cool', 1, ['grain']]);
+  await key('Control+z'); assert.equal((await now())[0], 'preset:album');
+  await key('Escape');
+  // drugie otwarcie i zapis bez zmian niczego nie gubią
+  await open(); await save(); await open(); assert.equal((await now())[0], 'preset:album'); await key('Escape');
+  // zepsuty stan, stan od innego wyglądu i usunięty preset: zostaje sam wygląd
+  const states = await page.evaluate(() => { const s = window.past.at(-1).state, o = JSON.parse(s); return ['{', JSON.stringify({ ...o, c: null }), JSON.stringify({ ...o, strength: .9 }), JSON.stringify({ ...o, preset: 'own-preset:Nie ma' })]; });
+  for (const state of states) {
+    await page.evaluate(v => { window.past.at(-1).state = v; }, state);
+    await open(); await page.waitForTimeout(60);
+    assert.deepEqual([(await now())[0], (await now())[4], await page.evaluate(() => canon(takeStep()))], [null, true, light], state.slice(0, 40));
+    await key('Escape');
+  }
+  await page.evaluate(() => { S.edits = {}; window.past = []; });
+}
+
 /** Panel jako okno: przesuwanie, wielkość i przypięcie są zapamiętane, a treść jest zawsze w jednym miejscu. */
 async function panel(page, key) {
   const box = () => page.locator('#side').boundingBox(), saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('settings')).win);
@@ -1540,6 +1572,7 @@ async function extras(browser) {
   await notes(page, { calls, text, slide, key });
   await leaves(page, { calls, text, key });
   await history(page, key, slide);
+  await wornPreset(page, key, slide);
   await onTheWeb(page, { key, text, calls, slide });
   // pytajnik przy ocenie tłumaczy miarę i mówi o tym zdjęciu, a skróty klawiszowe pod oknem nie działają
   await page.evaluate(() => { S.use.comp = true; S.pattern = 'thirds'; render(); });

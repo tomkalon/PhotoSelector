@@ -27,6 +27,9 @@ pub struct Step {
     /// Krok na RAW-ie. Bez tego dotyczy JPG.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub raw: Option<Raw>,
+    /// Stan okna Korekty z włączonym presetem: który to i co było przed nim. Rozumie go tylko okno, a ma go tylko ostatni krok.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub state: String,
 }
 
 impl Step {
@@ -35,6 +38,7 @@ impl Step {
             && self.color.valid()
             && self.effects.valid()
             && self.raw.is_none_or(|r| r.valid())
+            && self.state.len() <= STATE
             && [&self.what, &self.how].iter().all(|t| t.chars().count() <= 200)
     }
 }
@@ -49,6 +53,8 @@ struct Past {
 type Pasts = BTreeMap<String, Past>;
 
 pub const FILE: &str = "steps.json";
+/// Tyle bajtów ma najwyżej stan okna. Tak samo liczy `ui/past.js`.
+const STATE: usize = 30_000;
 /// Tyle kroków ma najwyżej jedno zdjęcie.
 pub const MOST: usize = 60;
 /// Tyle zdjęć ma historię. Potem znikają te, których najdawniej nikt nie zmieniał.
@@ -120,10 +126,11 @@ mod tests {
         let (root, file) = (Path::new("C:\\Las"), |mtime| FileRef { rel: "A.JPG".into(), size: 5, mtime });
         let step = |at| Step { at, what: "Ekspozycja".into(), light: Light { exposure: 0.5, ..Light::default() }, ..Step::default() };
         assert!(store.steps(root, &file(1)).is_empty());
-        store.keep_steps(root, &file(1), vec![step(1), step(2)]).unwrap();
+        let worn = Step { state: r#"{"preset":"preset:album"}"#.into(), ..step(2) };
+        store.keep_steps(root, &file(1), vec![step(1), worn.clone()]).unwrap();
         // zostaje po ponownym uruchomieniu
         let store = Store::new(dir.clone()).unwrap();
-        assert_eq!(store.steps(root, &file(1)), vec![step(1), step(2)]);
+        assert_eq!(store.steps(root, &file(1)), vec![step(1), worn]);
         // nadpisany plik zaczyna od nowa, a przeniesiony zabiera historię ze sobą
         assert!(store.steps(root, &file(2)).is_empty());
         store.carry((&root.join("a.jpg"), 1), (Path::new("C:\\Inne\\A.JPG"), 7), 5, false);
@@ -146,6 +153,7 @@ mod tests {
         std::fs::write(dir.join(FILE), "{").unwrap();
         assert!(store.steps(root, &file(1)).is_empty() && store.keep_steps(root, &file(1), vec![step(1)]).is_ok());
         assert!(!Step { what: "x".repeat(201), ..Step::default() }.valid());
+        assert!(!Step { state: "x".repeat(STATE + 1), ..Step::default() }.valid());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

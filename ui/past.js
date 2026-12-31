@@ -6,6 +6,8 @@
 Object.assign(ICONS, { undo: 'M8 5 4 9l4 4M4 9h10a5.500 5.500 0 0 1 0 11h-3', redo: 'M16 5l4 4-4 4M20 9H10a5.500 5.500 0 0 0 0 11h3', past: 'M4.500 12a7.500 7.500 0 1 0 2.300-5.400M4.500 4.500V8H8M12 8v4.300l3 1.800' });
 /** Tyle kroków zapisuje się przy zdjęciu. Tak samo liczy silnik (`steps::MOST`). */
 const PAST = 60;
+/** Tyle bajtów stanu okna zapisuje się najwyżej. Tak samo liczy silnik (`steps::STATE`). */
+const STATE_MOST = 30000;
 const TONE_NAMES = { highlights: 'Światła', shadows: 'Cienie' };
 
 /** Wygląd w jednej postaci, niezależnie od tego, czy przyszedł z okna, czy z zapisu. */
@@ -77,11 +79,33 @@ function startPast(old) {
     if (L !== mine || !got?.length) return;
     // ustawienia mogły się zmienić poza tym oknem, na przykład dla wielu zdjęć naraz
     const last = mine.steps[first - 1], all = canon(got.at(-1)) === canon(last) ? got : [...got, { ...last, at: Date.now(), what: S.work ? 'Zapisana kopia' : old ? 'Zmienione poza korektą' : 'Bez korekty', how: old ? last.how : 'poprawkę usunięto albo zapisano w kopii' }];
+    const calm = mine.steps.length === first;
     mine.step = Math.max(0, mine.step + all.length - first);
     mine.steps = [...all, ...mine.steps.slice(first)];
     drawPast();
+    if (calm) wearPast(all.at(-1).state);
   }).catch(e => report('historia zmian: ' + e));
 }
+/** Preset z poprzedniego otwarcia: znów jest podświetlony i drugi klik zdejmuje go tak samo jak wtedy. Zdjęcie się nie zmienia. */
+function wearPast(state) {
+  if (!state) return;
+  const was = canon(takeStep()), { c, fx, rest, level, strength } = L, old = { c, fx, rest, level, strength, preset: null, clean: null, under: null };
+  let ok = false;
+  try {
+    const to = JSON.parse(state);
+    if (typeof to.preset === 'string') Object.assign(L, Object.fromEntries(Object.keys(old).map(k => [k, to[k]])));
+    // stan musi dawać dokładnie to, co jest na zdjęciu
+    ok = !!L.preset && canon(takeStep()) === was;
+  } catch (e) { report('preset z historii: ' + e); }
+  if (!ok) { Object.assign(L, old); return; }
+  L.start = allNow();
+  dropLost();
+  drawLight();
+  if (L.tab === 'color') drawSheet();
+}
+/** Własny preset mógł zniknąć z programu, odkąd zdjęcie go dostało. Wtedy zostaje sam wygląd. */
+function dropLost() { if (L.ownRead && L.preset && !presetOf(L.preset)) Object.assign(L, { preset: null, clean: null, under: null }); }
+
 /** Po każdej zmianie. Krok powstaje dopiero, gdy ustawienie się ustali, więc ruch suwaka to jeden krok. */
 function track() {
   const mine = L;
@@ -126,7 +150,7 @@ const undoStep = () => { settleStep(); const s = L.steps[L.step]; if (L.step) go
 const redoStep = () => { settleStep(); const s = L.steps[L.step + 1]; if (s) goStep(L.step + 1, `Ponowiono: ${s.what}.`); };
 /** Historia zostaje przy zdjęciu razem z ustawieniami. */
 async function keepPast(mine) {
-  const all = mine.steps.slice(0, mine.step + 1).map(({ at, what, how, light, color, effects, raw }) => ({ at, what: what.slice(0, 200), how: how.slice(0, 200), light, color, ...(effects && { effects }), ...(raw && { raw }) }));
+  const all = mine.steps.slice(0, mine.step + 1).map(({ at, what, how, light, color, effects, raw, state }, i) => ({ at, what: what.slice(0, 200), how: how.slice(0, 200), light, color, ...(effects && { effects }), ...(raw && { raw }), ...(i === mine.step && mine.preset && state && new Blob([state]).size <= STATE_MOST && { state }) }));
   try { await invoke('keep_steps', { turn: S.turn, id: mine.id, steps: all.length > PAST ? [all[0], ...all.slice(1 - PAST)] : all }); } catch (e) { report('zapis historii: ' + e); }
 }
 

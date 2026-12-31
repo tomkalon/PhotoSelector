@@ -403,7 +403,8 @@ Przytrzymany przycisk oryginału pokazuje zdjęcie bez znaku.
 ### Efekty i presety
 
 Kliknięty efekt od razu widać na zdjęciu, a jego suwaki są po prawej stronie. Drugie kliknięcie wyłącza efekt,
-a ustawienia zostają na później. Tak samo zdejmuje się LUT i preset, a po zdjęciu presetu wraca to, co było przed nim.
+a ustawienia zostają na później. Tak samo zdejmuje się LUT i preset, a po zdjęciu presetu wraca to, co było przed nim. Działa to także po zapisaniu
+i ponownym otwarciu Korekty, dopóki zdjęcie nie dostanie zmian poza nią.
 Efekty można łączyć. Kliknięcie włączonego efektu, który nie jest podświetlony, najpierw pokazuje jego suwaki,
 a ptaszek na kafelku od razu włącza go albo wyłącza.
 

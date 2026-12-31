@@ -4,10 +4,9 @@
  * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
-  version: '0.17.1',
+  version: '0.17.2',
   items: [
-    { title: 'Celniejsze zamknięte oczy', text: 'Oczy oceniają teraz dwa nowe modele, a nie jeden. W próbie na prawdziwych zdjęciach błędnych czerwonych ramek było ponad trzy razy mniej. Żółta ramka „Może” to podejrzenie, które warto sprawdzić samemu.', pics: [['twarze', '']] },
-    { title: 'Starsze oceny poprawią się same', text: 'Napis „Oczy 2/5” program przeliczy przy pierwszym otwarciu zdjęć. Reszta oceny się nie zmieni, a zdjęcia nadal nie wychodzą z komputera.', pics: [] },
+    { title: 'Preset pamięta, co było przed nim', text: 'Zapisz korektę, wróć do niej nawet po kilku dniach i kliknij podświetlony preset. Zniknie razem ze swoimi efektami, a wrócą LUT i efekty sprzed niego. Działa to na zdjęciach zapisanych od tej wersji.', pics: [['preset-przed', 'Preset po ponownym otwarciu'], ['preset-po', 'Po kliknięciu']] },
   ],
 };
 /** Po aktualizacji z wersji `old`. Nowy użytkownik nie potrzebuje listy zmian. */
