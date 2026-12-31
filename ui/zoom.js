@@ -5,6 +5,10 @@
  */
 /** Klik powiększa do pierwszego, kółko myszy przechodzi po kolei. */
 const ZOOMS = [1, 2, 4];
+/** Pierwszy stopień, przy którym zdjęcie naprawdę rośnie: małe w 100% bywa mniejsze niż dopasowane do okna. */
+const firstZoom = (points, seen) => ZOOMS.find(k => points * k / devicePixelRatio > seen * 1.1) ?? ZOOMS[ZOOMS.length - 1];
+/** Z Ctrl o stopień bliżej, a z najbliższego już nigdzie. */
+const closerZoom = k => ZOOMS.find(z => z > k) ?? k;
 
 /** Rozmiar gotowego zdjęcia z ramką. Dokładny podaje silnik razem z wycinkiem, a do tego czasu wystarczy policzony. */
 function bigSize() {
@@ -94,7 +98,13 @@ function zoomTo(k, cx, cy) {
   L.zoomed = true;
   drawZoom(); drawPair(); viewPart();
 }
-const zoomKey = () => zoomTo(L.zoom ? 0 : ZOOMS[0]);
+/** Klik i klawisz: powiększa, a powiększone wraca do całości. Z `closer` (Ctrl) idzie dalej. */
+function zoomStep(closer, cx, cy) {
+  if (L.zoom) return zoomTo(closer ? closerZoom(L.zoom.k) : 0, cx, cy);
+  const img = $('lightPhoto'), i = img.getBoundingClientRect(), q = img.naturalWidth / img.naturalHeight || 1;
+  zoomTo(firstZoom(bigSize()[0], Math.min(i.width, i.height * q)), cx, cy);
+}
+const zoomKey = () => zoomStep(false);
 
 $('lightZoom').addEventListener('click', e => { const b = e.target.closest('button'); if (b && L && !L.wait) zoomTo(+b.dataset.scale); });
 $('lightArea').addEventListener('pointerdown', e => {
@@ -119,7 +129,7 @@ $('lightArea').addEventListener('pointerdown', e => {
     for (const t of ['pointerup', 'pointercancel']) area.removeEventListener(t, stop);
     area.removeEventListener('pointermove', move); area.classList.remove('grab');
     if (L !== mine || mine.wait || e.type === 'pointercancel') return;
-    if (moved) viewPart(); else zoomTo(mine.zoom ? 0 : ZOOMS[0], e.clientX, e.clientY);
+    if (moved) viewPart(); else zoomStep(e.ctrlKey, e.clientX, e.clientY);
   };
   area.addEventListener('pointermove', move);
   for (const t of ['pointerup', 'pointercancel']) area.addEventListener(t, stop);

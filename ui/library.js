@@ -1057,7 +1057,7 @@ function renderLook() {
   }
   put(look.querySelector('.top'), `<span class="who"><b>${esc(p.name)}</b><span>${[p.s.name, `${day(p.time)}, ${hour(p.time)}`, p.cam, p.lens].filter(Boolean).map(esc).join(', ')}</span><span>${esc(L.info || ' ')}</span></span>
     <span class="tags">${kin ? versionSwitch(kin, p) : ''}${p.mark === 'none' ? '' : tag(p.mark)}${p.score == null ? '' : `<span class="tag">Ocena ${p.score}</span>`}<span class="tag">${i + 1} z ${L.list.length}</span></span>
-    <span class="bar tools2">${B.view === 'drops' ? '<button class="h" data-l="undrop" title="Zdjęcie zostanie na dysku">Cofnij odrzucenie</button>' : `${p.collage && !p.s.offline ? `<button class="h" data-l="collage">${icon('collage')}<span>Popraw kolaż</span></button>` : ''}<button class="h cv${p.s.chosen === p.id ? ' on' : ''}" data-l="cover" aria-pressed="${p.s.chosen === p.id}" title="${p.s.chosen === p.id ? 'To zdjęcie jest okładką sesji. Kliknij, żeby program znowu dobierał ją sam (O)' : 'Pokazuj to zdjęcie na kafelku sesji (O)'}">${icon('title')}<span>${p.s.chosen === p.id ? 'Okładka sesji' : 'Ustaw jako okładkę'}</span></button>`}<button class="h ic${p.fav ? ' on' : ''}" data-l="fav" aria-pressed="${p.fav}" aria-label="Ulubione" title="Ulubione (H)">${icon('fav')}</button><button class="h ic" data-l="zoom" aria-pressed="${!!L.zoom}" aria-label="Powiększ 100%" title="Powiększ 100% (spacja)">${icon('zoom')}</button><button class="h ic" data-l="reveal" aria-label="Pokaż w folderze" title="Pokaż w folderze">${icon('dir')}</button><button class="h ic" data-l="close" aria-label="Zamknij" title="Zamknij (Esc)">${icon('drop')}</button></span>`);
+    <span class="bar tools2">${B.view === 'drops' ? '<button class="h" data-l="undrop" title="Zdjęcie zostanie na dysku">Cofnij odrzucenie</button>' : `${p.collage && !p.s.offline ? `<button class="h" data-l="collage">${icon('collage')}<span>Popraw kolaż</span></button>` : ''}<button class="h cv${p.s.chosen === p.id ? ' on' : ''}" data-l="cover" aria-pressed="${p.s.chosen === p.id}" title="${p.s.chosen === p.id ? 'To zdjęcie jest okładką sesji. Kliknij, żeby program znowu dobierał ją sam (O)' : 'Pokazuj to zdjęcie na kafelku sesji (O)'}">${icon('title')}<span>${p.s.chosen === p.id ? 'Okładka sesji' : 'Ustaw jako okładkę'}</span></button>`}<button class="h ic${p.fav ? ' on' : ''}" data-l="fav" aria-pressed="${p.fav}" aria-label="Ulubione" title="Ulubione (H)">${icon('fav')}</button><button class="h ic" data-l="zoom" aria-pressed="${!!L.zoom}" aria-label="Powiększ" title="Powiększ (spacja). Ctrl + klik powiększa dalej">${icon('zoom')}</button><button class="h ic" data-l="reveal" aria-label="Pokaż w folderze" title="Pokaż w folderze">${icon('dir')}</button><button class="h ic" data-l="close" aria-label="Zamknij" title="Zamknij (Esc)">${icon('drop')}</button></span>`);
   look.querySelector('[data-l=prev]').disabled = i <= 0;
   look.querySelector('[data-l=next]').disabled = i >= L.list.length - 1;
   look.querySelector('[data-l=enter]').disabled = p.s.offline;
@@ -1067,9 +1067,11 @@ function turnLook(d) {
   const L = B.look, id = L.list[L.list.indexOf(L.id) + d];
   if (id != null) { L.id = id; renderLook(); }
 }
-function zoomLook(at) {
+function zoomLook(at, closer = false) {
   const L = B.look, box = look.querySelector('.view');
-  L.zoom = L.zoom ? null : at ?? { x: .5, y: .5 };
+  if (L.zoom && closer) Object.assign(L.zoom, at, { k: L.zoom.k && closerZoom(L.zoom.k) });
+  else if (L.zoom) L.zoom = null;
+  else { const i = box.querySelector('.fine'), low = box.querySelector('.low'), q = i.naturalWidth / i.naturalHeight || low.naturalWidth / low.naturalHeight || 1.5; L.zoom = { ...at ?? { x: .5, y: .5 }, k: 0, seen: Math.min(box.clientWidth, box.clientHeight * q) }; }
   box.classList.toggle('zoom', !!L.zoom);
   if (L.zoom && !box.querySelector('.exact')) {
     const img = new Image();
@@ -1081,7 +1083,8 @@ function zoomLook(at) {
 function panLook() {
   const L = B.look, box = look.querySelector('.view'), img = box.querySelector('.exact');
   if (!L?.zoom || !img?.naturalWidth) return;
-  const w = img.naturalWidth / devicePixelRatio, h = img.naturalHeight / devicePixelRatio, place = (room, size, f) => (size <= room ? (room - size) / 2 : -(size - room) * f) + 'px';
+  L.zoom.k ||= firstZoom(img.naturalWidth, L.zoom.seen);
+  const w = img.naturalWidth * L.zoom.k / devicePixelRatio, h = img.naturalHeight * L.zoom.k / devicePixelRatio, place = (room, size, f) => (size <= room ? (room - size) / 2 : -(size - room) * f) + 'px';
   Object.assign(img.style, { width: w + 'px', height: h + 'px', left: place(box.clientWidth, w, L.zoom.x), top: place(box.clientHeight, h, L.zoom.y) });
 }
 const pointer = e => { const r = look.querySelector('.view').getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; };
@@ -1104,9 +1107,9 @@ look.addEventListener('click', e => {
   const b = e.target.closest('[data-l]');
   // po kliknięciu myszą spacja i Enter mają działać na zdjęcie, a nie na ostatni przycisk
   if (e.detail) look.focus();
-  if (b) { if (!b.disabled) { const [name, id] = b.dataset.l.split(':'); LOOK[name](id); } } else if (e.target.closest('.view')) zoomLook(pointer(e));
+  if (b) { if (!b.disabled) { const [name, id] = b.dataset.l.split(':'); if (name === 'zoom') zoomLook(undefined, e.ctrlKey); else LOOK[name](id); } } else if (e.target.closest('.view')) zoomLook(pointer(e), e.ctrlKey);
 });
-look.addEventListener('mousemove', e => { if (B.look?.zoom) { B.look.zoom = pointer(e); panLook(); } });
+look.addEventListener('mousemove', e => { if (B.look?.zoom) { Object.assign(B.look.zoom, pointer(e)); panLook(); } });
 function lookKey(e, k) {
   const f = { arrowright: 'next', arrowleft: 'prev', h: 'fav', o: 'cover', ' ': 'zoom', enter: 'enter' }[k];
   if (!f || (k === ' ' || k === 'enter') && e.target.closest('button')) return;

@@ -4,9 +4,9 @@
  * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
-  version: '0.17.2',
+  version: '0.17.3',
   items: [
-    { title: 'Preset pamięta, co było przed nim', text: 'Zapisz korektę, wróć do niej nawet po kilku dniach i kliknij podświetlony preset. Zniknie razem ze swoimi efektami, a wrócą LUT i efekty sprzed niego. Działa to na zdjęciach zapisanych od tej wersji.', pics: [['preset-przed', 'Preset po ponownym otwarciu'], ['preset-po', 'Po kliknięciu']] },
+    { title: 'Zoom, który naprawdę powiększa', text: 'Na małych zdjęciach 100% bywało mniejsze niż to, co już widać w oknie. Teraz program sam dobiera 100%, 200% albo 400%. Ctrl + klik powiększa dalej, a zwykły klik wraca do całego zdjęcia. Tak samo w ocenianiu, bibliotece i Korekcie.', pics: [['zoom-przed', 'Klik w małe zdjęcie: dotąd'], ['zoom-po', 'Klik w małe zdjęcie: teraz']] },
   ],
 };
 /** Po aktualizacji z wersji `old`. Nowy użytkownik nie potrzebuje listy zmian. */

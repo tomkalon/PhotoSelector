@@ -156,7 +156,8 @@ poprawki. Mały znaczek przy A i B mówi, które zdjęcie to oryginał, a które
 kolory co paski na małych zdjęciach i zostaje także po wyłączeniu napisów. Pełną nazwę pokazuje po najechaniu.
 Pokazuje się tylko w seriach, w których jest jakaś korekta. Na miejsce odrzuconego B wchodzi następne. Klawisze działają na A. Panel podaje raz to, co wspólne,
 a różnice w dwóch kolumnach. Zdjęcia pionowe mają panel z boku, a poziome pod spodem. Kliknij duże zdjęcie
-lub naciśnij **P**, aby porównać ten sam fragment w powiększeniu 100%.
+lub naciśnij **P**, aby porównać ten sam fragment w powiększeniu 100%. **Ctrl + klik** powiększa dalej, do 200% i 400%,
+a zwykły klik wraca do całego zdjęcia. Małe zdjęcie, które w 100% byłoby mniejsze niż w oknie, od razu powiększa się bardziej.
 
 Okrągły przycisk w rogu listy małych zdjęć otwiera ją **w oknie**, tak samo jak panel oceny. Są w nim wszystkie
 zdjęcia serii, także A i B, a każde ma swoje stałe miejsce. Suwak na górnym pasku ustawia ich wielkość, a większe okno też je powiększa.
@@ -389,7 +390,7 @@ więc przy szerokich kątach brzegi mogą się trochę różnić. Sprawdzone na 
 
 ### Powiększenie i historia
 
-Kliknięcie w zdjęcie (albo **P**) powiększa je w tym miejscu do 100%, a kółko myszy lub przyciski w rogu do 200% i 400%.
+Kliknięcie w zdjęcie (albo **P**) powiększa je w tym miejscu do 100%, a Ctrl + klik, kółko myszy lub przyciski w rogu do 200% i 400%.
 Przeciąganie przesuwa, a drugie kliknięcie albo Esc wraca do całego zdjęcia. To prawdziwe punkty pliku razem z korektą
 i efektami, a nie rozciągnięty podgląd. Przytrzymanie spacji pokazuje oryginał w tym samym miejscu.
 

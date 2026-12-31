@@ -2,6 +2,16 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.17.3
+
+### Zoom, który naprawdę powiększa
+
+Na małych zdjęciach 100% bywało mniejsze niż to, co już widać w oknie. Teraz program sam dobiera 100%, 200% albo 400%. Ctrl + klik powiększa dalej, a zwykły klik wraca do całego zdjęcia. Tak samo w ocenianiu, bibliotece i Korekcie.
+
+| Klik w małe zdjęcie: dotąd | Klik w małe zdjęcie: teraz |
+| --- | --- |
+| ![Klik w małe zdjęcie: dotąd](upgrades/0.17.3/zoom-przed.webp) | ![Klik w małe zdjęcie: teraz](upgrades/0.17.3/zoom-po.webp) |
+
 ## 0.17.2
 
 ### Preset pamięta, co było przed nim

@@ -323,7 +323,7 @@ function why(id, list) {
 
 /** Tylko obraz i puste warstwy: oznaczenie zdjęcia nie może wczytywać go od nowa. */
 const figure = (id, i, all) => all.length > 1 ? `<div class="half"><div class="sig"></div>${photo(id)}<div class="acts"></div></div>` : photo(id);
-const photo = id => `<figure><div class="photo" data-zoom="${id}" title="Kliknij, aby przełączyć powiększenie 100%">
+const photo = id => `<figure><div class="photo" data-zoom="${id}" title="Kliknij, aby powiększyć albo wrócić do całego zdjęcia. Ctrl + klik powiększa dalej">
   ${S.info[id] ? `<img class="low" alt="" src="${url('thumb', id)}">` : ''}
   <img class="full" alt="${esc(S.shots[id].name)}" src="${url('view', id)}">
   <span class="unavailable">Brak pełnego podglądu</span><span class="state"></span>
@@ -343,7 +343,7 @@ function guides(id) {
 
 /** @type {(tool: any[], id?: any) => string} */
 const toolButton = ([k, label, on], id) => `<button class="h" data-tool="${k}"${id == null ? '' : ` data-id="${id}"`}${on == null ? '' : ` aria-pressed="${on}"`} aria-label="${label}" title="${label}">${icon(k)}</button>`;
-const viewTools = two => [['solo', `${S.solo ? 'Wróć do okna' : two ? 'Same zdjęcia na całym ekranie' : 'Samo zdjęcie na całym ekranie'} (${hint('solo')})`, !!S.solo], ['zoom', `Powiększ 100% (${hint('zoom')})`, !!S.zoom], ['map', `Mapa ostrości: im większa kropka, tym ostrzej (${hint('map')})`, S.over === 'map'], ['grid', `Linie kompozycji (${hint('grid')})`, S.over === 'grid'], ['info', `${two ? 'Nazwy zdjęć' : 'Napisy na zdjęciach'} (${hint('info')})`, S.caps]];
+const viewTools = two => [['solo', `${S.solo ? 'Wróć do okna' : two ? 'Same zdjęcia na całym ekranie' : 'Samo zdjęcie na całym ekranie'} (${hint('solo')})`, !!S.solo], ['zoom', `Powiększ (${hint('zoom')}). Ctrl + klik powiększa dalej`, !!S.zoom], ['map', `Mapa ostrości: im większa kropka, tym ostrzej (${hint('map')})`, S.over === 'map'], ['grid', `Linie kompozycji (${hint('grid')})`, S.over === 'grid'], ['info', `${two ? 'Nazwy zdjęć' : 'Napisy na zdjęciach'} (${hint('info')})`, S.caps]];
 /** `l`: litera zdjęcia w porównaniu. Klawisze działają na A, więc przy B ich nie podajemy. */
 const fixTools = (id, l = '') => S.shots[id].jpg ? [['crop', 'Kadruj JPG'], ['light', 'Popraw światło JPG'], ['color', 'Styl i kolor JPG'], ['sign', 'Znak wodny'], ['file', 'Zapisz jako plik']].map(([k, t]) => [k, t + (l && `, zdjęcie ${l}`) + (l === 'B' ? '' : ` (${hint(k)})`)]) : [];
 
@@ -694,11 +694,16 @@ function renderEdit(ids) {
     <button class="soft" data-edit="${i}">Zdejmij oznaczenie</button></div>`).join('')}</div>`);
 }
 
+/** Następny stan powiększenia. Bez `closer` (Ctrl) powiększone wraca do całości. `k` ustala dopiero `pan`, bo zależy od rozmiaru zdjęcia. */
+function nextZoom(closer, at = S.zoom ?? { x: .5, y: .5 }) {
+  if (!S.zoom) return { x: at.x, y: at.y, k: 0, seen: document.querySelector('.photo')?.clientWidth ?? 0 };
+  return closer ? { ...S.zoom, x: at.x, y: at.y, k: S.zoom.k && closerZoom(S.zoom.k) } : null;
+}
 function applyZoom() {
   for (const b of document.querySelectorAll('.photo')) {
     b.classList.toggle('zoom', !!S.zoom);
     const view = b.querySelector('.full');
-    if (!S.zoom) { view.style.cssText = ''; continue; }
+    if (!S.zoom) { for (const i of b.querySelectorAll('.low,.full')) i.style.cssText = ''; continue; }
     if (b.querySelector('.exact')) continue;
     // podgląd od razu w skali 100%, a na nim oryginał, gdy tylko się wczyta
     const exact = new Image();
@@ -714,10 +719,18 @@ function applyZoom() {
 /** Ustawia powiększone zdjęcia pod kursorem. Najpierw odczyty, potem zapisy, żeby nie liczyć układu dwa razy. */
 function pan() {
   if (!S.zoom) return;
-  const k = devicePixelRatio, place = (box, img, f) => (img <= box ? (box - img) / 2 : -(img - box) * f) + 'px';
-  const todo = [...document.querySelectorAll('.photo')].map(b => {
-    const view = b.querySelector('.full'), exact = b.querySelector('.exact'), id = +b.dataset.zoom, a = sizeOf(id);
-    const c = editOf(id)?.crop, [gx, gy] = frameGrow(photoAspect(id), editOf(id)?.effects), w = (exact.naturalWidth || a?.width * (c?.w ?? 1) * gx || view.naturalWidth) / k, h = (exact.naturalHeight || a?.height * (c?.h ?? 1) * gy || view.naturalHeight) / k;
+  const place = (box, img, f) => (img <= box ? (box - img) / 2 : -(img - box) * f) + 'px';
+  const all = [...document.querySelectorAll('.photo')].map(b => {
+    // bez podglądu zostaje miniatura
+    const view = b.classList.contains('broken') && b.querySelector('.low') || b.querySelector('.full'), exact = b.querySelector('.exact'), id = +b.dataset.zoom, a = sizeOf(id);
+    const c = editOf(id)?.crop, [gx, gy] = frameGrow(photoAspect(id), editOf(id)?.effects), told = [a?.width * (c?.w ?? 1) * gx, a?.height * (c?.h ?? 1) * gy];
+    return { b, view, exact, real: told[0] || exact.naturalWidth, w: exact.naturalWidth || told[0] || view.naturalWidth, h: exact.naturalHeight || told[1] || view.naturalHeight };
+  });
+  // w porównaniu oba zdjęcia mają ten sam stopień
+  if (!S.zoom.k && all.length && all.every(x => x.real)) S.zoom.k = firstZoom(Math.max(...all.map(x => x.real)), S.zoom.seen);
+  const k = devicePixelRatio / (S.zoom.k || 1);
+  const todo = all.map(({ b, view, exact, w: pw, h: ph }) => {
+    const w = pw / k, h = ph / k;
     return { b, view, exact, css: { width: w + 'px', height: h + 'px', left: place(b.clientWidth, w, S.zoom.x), top: place(b.clientHeight, h, S.zoom.y) }, ready: exact.naturalWidth > 0, known: w > 0 };
   });
   for (const { b, view, exact, css, ready, known } of todo) {
@@ -855,14 +868,14 @@ async function setFront(id) {
   render();
   try { await invoke('session_cover', { turn: S.turn, id, on }); } catch (e) { S.front = was; showError(e); render(); }
 }
-function toggle(tool, id = S.cur) {
+function toggle(tool, id = S.cur, closer = false) {
   if (tool === 'crop') return openCrop(id);
   if (tool === 'light' || tool === 'color') return openLight(id, tool);
   if (tool === 'sign') return openMany('sign', id);
   if (tool === 'file') return openFile(id);
   if (tool === 'title') return setFront(id);
   if (tool === 'solo') { solo(!S.solo); return render(); }
-  if (tool === 'zoom') S.zoom = S.zoom ? null : { x: .5, y: .5 };
+  if (tool === 'zoom') S.zoom = nextZoom(closer);
   else if (tool === 'info') S.caps = !S.caps;
   else { S.over = S.over === tool ? '' : tool; S.zoom = null; }
   remember();
@@ -1177,7 +1190,7 @@ document.addEventListener('click', e => {
   else if (b.id === 'reset') reset();
   else if (d.level) { S.level = +d.level; remember(); render(); refresh().catch(showError); }
   else if (d.ask) { S.asked = S.asked === d.ask ? null : d.ask; S.keyNote = ''; renderKeys(); }
-  else if (d.tool) toggle(d.tool, d.id ? +d.id : undefined);
+  else if (d.tool) toggle(d.tool, d.id ? +d.id : undefined, e.ctrlKey);
   else if ('win' in d) openWin('win', !!d.win);
   else if ('rack' in d) openWin('rack', !!d.rack);
   else if ('mug' in d) openWin('mug', !S.mug.open);
@@ -1210,17 +1223,20 @@ document.addEventListener('click', e => {
   else if (b.id === 'copyLoad') loadCopy();
   else if (b.id === 'log') invoke('show_log').catch(showError);
   else if (d.drop) drop(+d.drop);
-  else if (d.zoom) { const r = b.getBoundingClientRect(), bar = b.querySelector('.kindbox')?.offsetHeight ?? 0; S.zoom = S.zoom ? null : { x: (e.clientX - r.left) / r.width, y: Math.min(1, (e.clientY - r.top) / (r.height - bar)) }; render(); }
+  else if (d.zoom) { const r = b.getBoundingClientRect(), bar = b.querySelector('.kindbox')?.offsetHeight ?? 0; S.zoom = nextZoom(e.ctrlKey, { x: (e.clientX - r.left) / r.width, y: Math.min(1, (e.clientY - r.top) / (r.height - bar)) }); render(); }
   if (b.tagName === 'BUTTON' && e.detail && !S.lib) b.blur();
 });
 document.addEventListener('error', e => {
-  if (e.target.matches?.('img.full')) e.target.parentNode?.classList.add('broken');
+  const i = e.target, box = i.matches?.('img.full') && i.parentNode; if (!box) return;
+  // bez podglądu wystarczy oryginał; dopiero gdy i jego nie da się wczytać, zostaje miniatura z napisem
+  const own = url('full', box.dataset.zoom);
+  if (i.src !== own) i.src = own; else { box.classList.add('broken'); pan(); }
 }, true);
 document.addEventListener('mousemove', e => {
   // po zmianie zdjęcia przeglądarka sama zgłasza ruch myszy, która stoi w miejscu
   if (e.movementX || e.movementY) wake();
   const b = S.zoom && e.target.closest('.photo'); if (!b) return;
-  const r = b.getBoundingClientRect(); S.zoom = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; pan();
+  const r = b.getBoundingClientRect(); Object.assign(S.zoom, { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }); pan();
 });
 window.addEventListener('resize', () => { fit(); pan(); placeWins(); });
 // proporcje zdjęcia, zanim przyjdzie jego ocena

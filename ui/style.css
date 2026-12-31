@@ -205,9 +205,8 @@ body:not(.nocaps,.solo) #stage>figure .photo:not(.zoom){--k:28px}
 body:not(.nocaps,.solo) #stage>figure .badges .tag:is(.keep,.edit,.drop){display:none}
 .photo.zoom{width:100%;height:100%;cursor:zoom-out}
 .photo.zoom>img{inset:auto;width:auto;height:auto;max-width:none;object-fit:fill}
-.photo.zoom>img.low,.photo.zoom .over,.photo:not(.zoom) :is(.exact,.state),.photo.broken .full,.unavailable,.state:empty{display:none}
-.photo.broken .unavailable{display:block}
-.photo.broken .full+*{display:none}
+.photo.zoom:not(.broken)>img.low,.photo.zoom .over,.photo:not(.zoom) :is(.exact,.state),.photo.broken .full,.unavailable,.state:empty{display:none}
+.photo.broken:not(.zoom) .unavailable{display:block}
 .state,.unavailable{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);max-width:90%;padding:8px 18px;border-radius:20px;background:rgba(12,13,16,.86);color:#ffd98a;font-weight:600;text-align:center;pointer-events:none}
 .photo.zoom .state{top:auto;bottom:16px;transform:translateX(-50%)}
 .cap{position:absolute;inset:auto 0 var(--k);display:flex;align-items:flex-end;gap:12px;padding:70px 20px 16px;background:linear-gradient(transparent,rgba(0,0,0,.7));pointer-events:none;text-shadow:0 1px 8px rgba(0,0,0,.6)}

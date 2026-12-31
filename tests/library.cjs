@@ -386,8 +386,12 @@ async function photos(browser) {
   await key('o'); assert.deepEqual([(await calls('library_cover')).at(-1).on, (await front())[1]], [false, 'Ustaw jako okładkę']);
   assert.ok(Number.isInteger(auto));
   await key(' ');
-  await page.waitForFunction(() => document.querySelector('#look .exact')?.style.width === '900px' || document.querySelector('#look .exact')?.style.width === '600px');
-  await key(' ');
+  // małe zdjęcie rośnie od razu, z Ctrl jeszcze bardziej, a zwykły klik wraca do całości
+  const big = () => page.waitForFunction(() => { const i = document.querySelector('#look .exact'), z = B.look.zoom; return z?.k && i.naturalWidth && i.style.width === i.naturalWidth * z.k + 'px' && i.naturalWidth * z.k > z.seen; });
+  await big(); const first1 = await at(() => B.look.zoom.k);
+  await page.keyboard.down('Control'); await page.mouse.click(700, 450); await page.keyboard.up('Control'); await big();
+  assert.equal(await at(() => B.look.zoom.k), Math.min(4, first1 * 2));
+  await page.mouse.click(700, 450); assert.equal(await at(() => B.look.zoom), null);
   // szybkie zamknięcie i otwarcie nie może zostawić pustego podglądu
   await at(() => { const id = B.look.id; look.close(); openLook(id); });
   await page.waitForTimeout(100);

@@ -155,6 +155,9 @@ async function history(page, key, slide) {
   await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
   await page.waitForFunction(() => L.parts.edit);
   assert.deepEqual([await page.locator('#lightZoom [aria-pressed=true]').innerText(), (await part()).color.style, (await part()).bare], ['100%', 'mono', false]);
+  const mid = [b.x + b.width / 2, b.y + b.height / 2];
+  await page.keyboard.down('Control'); await page.mouse.click(...mid); await page.keyboard.up('Control'); assert.equal(await page.evaluate(() => L.zoom.k), 2);
+  await page.mouse.click(...mid); assert.equal(await page.evaluate(() => L.zoom), null); await page.mouse.click(...mid); await page.waitForFunction(() => L.parts.edit && L.zoom.k === 1);
   const from = await page.evaluate(() => L.zoom.x);
   await page.mouse.move(b.x + 200, b.y + 200); await page.mouse.down(); await page.mouse.move(b.x + 100, b.y + 200, { steps: 3 }); await page.mouse.up();
   assert.ok(Math.abs(await page.evaluate(() => L.zoom.x) - from - 100 / 6000) < .002);
@@ -753,7 +756,41 @@ async function late(browser) {
   assert.equal(await page.evaluate(() => document.querySelector('.photo .full').style.width), 6240 / 1 + 'px');
   await page.keyboard.press('p');
   assert.equal(await page.locator('.photo .state:visible').count(), 0);
+  // bez podglądu na ekranie jest oryginał, a bez obu miniatura z napisem, która też się powiększa
+  const plain = () => page.locator('#stage .photo > img').evaluateAll(l => l.filter(i => i.getClientRects().length && getComputedStyle(i).visibility !== 'hidden' && i.naturalWidth).map(i => i.className + (i.src.includes('/full/') ? ' oryginał' : '')));
+  // nowy adres, bo raz wczytany obrazek przeglądarka bierze z pamięci
+  const again = () => page.evaluate(() => { for (const x of S.shots) x.edited = (x.edited ?? 0) + 1; render(); });
+  await page.route('**/view/**', route => route.fulfill({ status: 404 }));
+  await again(); await page.waitForSelector('#stage .photo.broken');
+  assert.ok(await page.locator('#stage .unavailable').isVisible()); assert.deepEqual(await plain(), ['low']);
+  await page.locator('#stage .photo').click({ position: { x: 200, y: 200 } });
+  await page.waitForFunction(() => document.querySelector('.photo .low').style.width === '6240px' && document.querySelector('.photo .state').textContent.includes('Nie udało się wczytać oryginału'));
+  assert.deepEqual(await plain(), ['low']); assert.ok(await page.locator('#stage .unavailable').isHidden());
+  await page.keyboard.press('p'); assert.equal(await page.evaluate(() => document.querySelector('.photo .low').style.width), '');
+  await page.unroute('**/full/**');
+  await again(); await page.waitForFunction(() => { const i = document.querySelector('.photo .full'); return i.src.includes('/full/') && i.naturalWidth; });
+  assert.equal(await page.locator('#stage .photo.broken').count(), 0);
+  await page.keyboard.press('p'); await page.waitForFunction(() => document.querySelector('.photo .exact')?.naturalWidth);
+  assert.ok((await plain()).some(x => x.startsWith('exact'))); await page.keyboard.press('p');
+  await page.unroute('**/view/**'); await page.route('**/full/**', route => route.fulfill({ status: 404 }));
+  await again();
   assert.equal((await calls('show_log')).length, 1);
+  // Ctrl + klik idzie dalej, a zwykły klik wraca; małe zdjęcie od razu rośnie bardziej, bo w 100% byłoby mniejsze niż w oknie
+  await page.unroute('**/full/**');
+  const wide = () => page.evaluate(() => [S.zoom?.k ?? 0, Math.round(document.querySelector('.photo .full').getBoundingClientRect().width)]);
+  const press = (...modifiers) => page.locator('#stage .photo').click({ position: { x: 200, y: 200 }, modifiers });
+  const sizes = await page.evaluate(() => S.info.map(a => a && [a.width, a.height]));
+  await page.evaluate(() => { for (const a of S.info) if (a) { a.width = 900; a.height = 600; } render(); });
+  const whole = (await wide())[1], start = [1, 2, 4].find(k => 900 * k > whole * 1.1);
+  await press(); assert.deepEqual(await wide(), [start, 900 * start]); assert.ok(900 * start > whole);
+  await press('Control'); assert.deepEqual(await wide(), [start * 2, 1800 * start]);
+  await page.mouse.move(700, 400); assert.equal((await wide())[0], start * 2);
+  await press('Control'); await press('Control'); assert.deepEqual(await wide(), [4, 3600]);
+  await press(); assert.deepEqual(await wide(), [0, whole]);
+  await press('Control'); assert.equal((await wide())[0], start); await press();
+  assert.ok((await page.locator('#stage .photo').getAttribute('title')).includes('Ctrl + klik'));
+  await page.evaluate(l => { l.forEach((s, i) => { if (s) [S.info[i].width, S.info[i].height] = s; }); render(); }, sizes);
+  await page.route('**/full/**', route => route.fulfill({ status: 404 }));
   await page.click('[data-view="drop"]');
   assert.equal(await page.locator('.review .card').count(), 2);
   await page.setViewportSize({ width: 900, height: 600 });
