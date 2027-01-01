@@ -864,7 +864,8 @@ async function hop(browser) {
   assert.equal(await at(() => [...document.querySelectorAll('#hopSheet button')].indexOf(document.activeElement)), 11);
   await page.keyboard.press('ArrowUp'); await page.keyboard.press('Enter');
   await page.locator('#hop').waitFor({ state: 'hidden' });
-  assert.deepEqual(await at(() => [S.cur, document.activeElement === document.body]), [48, true]);
+  // okno znika od razu, a fokus zwalnia dopiero jego zdarzenie `close`
+  await page.waitForFunction(() => document.activeElement === document.body); assert.equal(await at(() => S.cur), 48);
   // Esc i klik obok zamykają bez zmiany serii i nie wychodzą z sesji
   await page.click('#hopOpen'); await page.keyboard.press('Escape'); await page.locator('#hop').waitFor({ state: 'hidden' });
   await page.click('#hopOpen'); await page.mouse.click(10, 10); await page.locator('#hop').waitFor({ state: 'hidden' });
