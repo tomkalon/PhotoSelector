@@ -4,10 +4,9 @@
  * Ta sama treść jest na GitHubie w `upgrades.md` (pilnuje tego `tests/ui.cjs`), a obrazki w `ui/news`.
  */
 const NEWS = {
-  version: '0.18.0',
+  version: '0.18.1',
   items: [
-    { title: 'Wszystkie serie w jednym oknie', text: 'Okrągły przycisk nad listą serii otwiera okno, z którego jednym kliknięciem przejdziesz do dowolnej serii. Ustawisz w nim kolejność i wielkość kafelków, a z boku wysuniesz daty z postępem przeglądania. Program zapamięta te ustawienia.', pics: [['serie-przycisk', 'Przycisk nad listą serii'], ['serie-okno', 'Okno z wysuniętymi datami']] },
-    { title: 'Ctrl zmienia lupkę na plus', text: 'Na powiększonym zdjęciu od razu widać, co zrobi klik: minus wraca do całości, a plus z wciśniętym Ctrl powiększa dalej.', pics: [['lupka-bez', 'Zwykły klik'], ['lupka-ctrl', 'Z wciśniętym Ctrl']] },
+    { title: 'Foldery z datą układają się po kolei', text: 'Przy imporcie z aparatu i odbieraniu zdjęć z telefonu program podpowiada nazwę nowego folderu od roku: 2027-01-01. Nadal możesz ją zmienić, a dotychczasowe foldery zostają bez zmian.', pics: [['data-przed', 'Dotąd'], ['data-po', 'Teraz']] },
   ],
 };
 /** Po aktualizacji z wersji `old`. Nowy użytkownik nie potrzebuje listy zmian. */

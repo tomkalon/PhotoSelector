@@ -2,6 +2,16 @@
 
 Najnowsza wersja jest na górze.
 
+## 0.18.1
+
+### Foldery z datą układają się po kolei
+
+Przy imporcie z aparatu i odbieraniu zdjęć z telefonu program podpowiada nazwę nowego folderu od roku: 2027-01-01. Nadal możesz ją zmienić, a dotychczasowe foldery zostają bez zmian.
+
+| Dotąd | Teraz |
+| --- | --- |
+| ![Dotąd](upgrades/0.18.1/data-przed.webp) | ![Teraz](upgrades/0.18.1/data-po.webp) |
+
 ## 0.18.0
 
 ### Wszystkie serie w jednym oknie

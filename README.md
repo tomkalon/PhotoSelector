@@ -103,6 +103,7 @@ Dalej jest tak samo dla obu marek:
    Zdjęcia, które masz już w bibliotece albo wcześniej usunąłeś, są podpisane.
 2. Format jest jeden dla całej kolejki: **JPG**, **RAW** albo **JPG + RAW**. Pliki trafiają do nowej sesji
    albo do istniejącej. Przy obu formatach najpierw idą JPG-i.
+   Nazwę nowej sesji program podpowiada z dzisiejszej daty, od roku: `2027-01-01`. Można ją zmienić.
 3. **Brakuje RAW** dogrywa RAW-y do zdjęć, które zostały po selekcji. Każdy trafia do sesji swojego JPG.
 
 - Nic nie jest nadpisywane, a z aparatu nic nie jest kasowane.

@@ -107,6 +107,8 @@ const metric = (id, by) => {
 const labels = {total: 'Ocena łączna', sharp: 'Ostrość', face: 'Ostrość twarzy', expo: 'Ekspozycja', frame: 'Kadr', comp: 'Kompozycja', noise: 'Szum', time: 'Czas wykonania'};
 const format = o => { const f = new Intl.DateTimeFormat('pl-PL', { timeZone: 'UTC', ...o }); return t => t == null ? '' : f.format(t * 1000); };
 const hour = format({ hour: '2-digit', minute: '2-digit' }), day = format({ day: 'numeric', month: 'long', year: 'numeric' });
+/** Dzisiejsza data do nazw plików i folderów: od roku, więc po nazwie układają się po kolei. */
+const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'); };
 
 const ICONS = {
   alert: 'M12 4.500 20.500 19h-17zM12 10v4M12 16.500v.010',
@@ -1077,8 +1079,7 @@ const saved = async () => { while (pending.length) await new Promise(r => setTim
 async function saveCopy() {
   try {
     await saved();
-    const d = new Date(), date = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
-    const path = await busy('Zapisuję kopię danych', () => invoke('backup_save', { name: `PhotoSelector-kopia-${date}.json`, settings: settingsNow() }));
+    const path = await busy('Zapisuję kopię danych', () => invoke('backup_save', { name: `PhotoSelector-kopia-${today()}.json`, settings: settingsNow() }));
     if (path) { S.note = `Zapisano kopię danych: ${path}`; note(); }
   } catch (e) { showError(e); }
 }

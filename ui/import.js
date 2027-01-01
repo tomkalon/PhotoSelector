@@ -109,7 +109,7 @@ const camDo = async (method, args) => { await invoke(method, args); await camAsk
 /* Dokąd */
 /** Nazwa z dzisiejszą datą, która jeszcze się nie powtarza. */
 function camTitle() {
-  const base = day(Date.now() / 1000 - new Date().getTimezoneOffset() * 60), taken = new Set(B.sessions.map(s => s.name.toLowerCase()));
+  const base = today(), taken = new Set(B.sessions.map(s => s.name.toLowerCase()));
   for (let n = 1; ; n++) { const t = n > 1 ? `${base} (${n})` : base; if (!taken.has(t.toLowerCase())) return t; }
 }
 const camHome = () => IM.see === 'raw' && IM.screen === 'pick';

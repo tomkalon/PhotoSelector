@@ -811,7 +811,7 @@ async function camera(browser) {
   await page.click(go('camera'));
   await page.waitForSelector(c('connect'));
   assert.ok(await page.locator('#library').isHidden());
-  assert.ok((await page.inputValue('#camName')).length > 8);
+  assert.match(await page.inputValue('#camName'), /^\d{4}-\d\d-\d\d$/);
   // marki podaje program: obsługiwana jest wybrana, a następna tylko widoczna
   await page.waitForSelector(c('make:canon'));
   assert.deepEqual(await page.locator('#camera .mk').evaluateAll(l => l.map(b => [b.getAttribute('aria-pressed'), b.disabled])), [['true', false], ['false', false], ['false', true]]);
